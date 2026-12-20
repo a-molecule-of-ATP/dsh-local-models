@@ -1,7 +1,7 @@
 # Phase 1 报告：dsh-local-models 运行时骨架
 
 日期：2026-12-20
-状态：**实现完成，87/87 自测通过，真实 llama-server 联调通过；DSH UI 最终验收待重启宿主。**
+状态：**实现完成，87/87 自测通过；DSH 插件页、bridge、宿主内模型启停已实测通过；DSH 对话链路待用户最终确认。**
 
 ## 1. 本阶段交付
 
@@ -67,7 +67,14 @@ node packages/dsh-local-models/test/verify.mjs --quiet
 - 已在 profile `package.json` 增加 `dsh-local-models` 的 `link:` 依赖，并加入 `dsh.profile.bundles`。
 - `pnpm install` 成功，`node_modules/dsh-local-models` 链接到本仓库。
 - 已生成 `~/.dsh/local-models/config.json`（4B/9B/R1 三条，引擎指向 `D:/llama-poc/engine/llama-server.exe`）。
-- **未验证项**：DSH 桌面进程当前未热加载新 bundle（bridge 请求仍被宿主 401 拦截）；需要重启 DSH，或在插件管理页刷新后启用该 bundle，再验收「本地模型」标签与真实对话。
+- **DSH 内已验证**：
+  - 插件页出现「本地模型」标签，引擎状态显示“正常”，三张模型卡均已渲染；
+  - 宿主日志：`apply start → before registerAdapter → after registerAdapter → bridge registered: 7 routes → apply complete`；
+  - `POST /api/dsh-local-models/state` 返回 200 与三条模型状态；
+  - 通过 bridge 在 DSH 宿主内启动 4B：`state:running, pid:1812, port:14034, contextWindow:32768`，`/v1/models` 可访问；
+  - 通过 bridge 停止 4B：状态恢复 `stopped`，`runningModelId:null`；
+  - 修复了首次激活失败：鸭子类型适配器缺少 `providerRetryPolicy`，已显式补齐 `providerRetryPolicy` / `imageRequestPricing` / `imageRequestTarget` / `prepareCall` 并新增回归测试。
+- **剩余验收**：在 DSH 对话页的模型选择器中选择「本地模型（llama.cpp）」下的模型，发送一条消息，确认实际对话与工具调用；随后可进入 Phase 2。
 
 ## 3. 已知限制
 
