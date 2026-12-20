@@ -127,6 +127,23 @@ test('providerInfo / listModels / resolveModel：视觉与非视觉的 inputModa
   }
 })
 
+test('鸭子类型适配器显式实现 LlmAdapter 可选方法（防止 providerRetryPolicy 激活失败）', async () => {
+  const { adapter } = makeAdapter([visionModel], { port: 1 })
+  assert.equal(typeof adapter.providerRetryPolicy, 'function')
+  assert.equal(adapter.providerRetryPolicy('local-native'), undefined)
+  assert.equal(typeof adapter.imageRequestPricing, 'function')
+  assert.equal(adapter.imageRequestPricing('local-native', visionModel.id), undefined)
+  assert.equal(typeof adapter.imageRequestTarget, 'function')
+  assert.deepEqual(
+    adapter.imageRequestTarget('local-native', visionModel.id, { width: 640, height: 480, bytes: 12345 }),
+    { width: 640, height: 480, maxImageBytes: 12345, imageTargetBytes: 12345 },
+  )
+  assert.equal(typeof adapter.prepareCall, 'function')
+  const prepared = await adapter.prepareCall('local-native', visionModel.id)
+  assert.equal(prepared.model.id, visionModel.id)
+  assert.equal(typeof prepared.stream, 'function')
+})
+
 test('stream 联调假 llama-server：真实 SSE 响应、请求体正确、chunk 顺序完整', async (t) => {
   const server = await startFakeServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' })

@@ -1,7 +1,7 @@
 # Phase 1 报告：dsh-local-models 运行时骨架
 
 日期：2026-12-20
-状态：**实现完成，86/86 自测通过，真实 llama-server 联调通过；DSH UI 最终验收待重启宿主。**
+状态：**实现完成，87/87 自测通过，真实 llama-server 联调通过；DSH UI 最终验收待重启宿主。**
 
 ## 1. 本阶段交付
 
@@ -32,14 +32,14 @@
 
 ```text
 node packages/dsh-local-models/test/verify.mjs --quiet
-文件：7/7 通过；测试：86/86 通过，0 失败
+文件：7/7 通过；测试：87/87 通过，0 失败
 ```
 
 覆盖：
 
 - SSE：UTF-8 跨 chunk、文本/思考/工具分片、usage 先于 finish、stop/length/tool_calls、空响应、`[DONE]`、断流、abort、并发隔离。
 - 请求体：消息角色、图片、工具 schema、思考档位、max_tokens、temperature/stop。
-- 适配器：假 llama-server 的 SSE/HTTP 错误、图片读取、模型目录与 resolveModel。
+- 适配器：假 llama-server 的 SSE/HTTP 错误、图片读取、模型目录与 resolveModel；显式覆盖 `providerRetryPolicy` / `imageRequestPricing` / `imageRequestTarget` / `prepareCall`，避免鸭子类型适配器缺少基类方法导致 DSH 激活失败。
 - bridge：回环/Host/Origin 校验、7 路由成功形状与错误传播。
 - store：模型校验、损坏 JSON 回退、原子写与临时目录往返。
 - 插件注册：`local-native` adapter 与 7 条路由在 stub host 上注册并清理。

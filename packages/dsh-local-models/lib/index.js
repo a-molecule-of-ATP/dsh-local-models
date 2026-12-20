@@ -1,15 +1,26 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import { Config, resolveConfig } from './config.js'
 import { createAdapter, PROVIDER_ID } from './adapter.js'
 import { createBridgeRoutes } from './bridge.js'
 import { createSupervisor } from './supervisor.js'
-import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, saveConfig, validateModel } from './store.js'
+import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, saveConfig, stateDir, validateModel } from './store.js'
 
 export const name = 'dsh-local-models'
 export const inject = ['llm']
 export { Config }
 
 export function apply(ctx, config) {
+  const pluginLog = () => path.join(stateDir(), 'plugin.log')
+  const log = (line) => {
+    try {
+      fs.mkdirSync(stateDir(), { recursive: true })
+      fs.appendFileSync(pluginLog(), `[${new Date().toISOString()}] ${line}\n`, 'utf8')
+    } catch {
+      /* logging must never break the plugin */
+    }
+  }
+  log('apply start')
   const liveConfig = () => normalizeConfig(resolveConfig(config))
 
   const getConfig = () => {
@@ -167,7 +178,9 @@ export function apply(ctx, config) {
     attachments,
   })
 
+  log('before registerAdapter')
   const registration = ctx.llm.registerAdapter([PROVIDER_ID], adapter)
+  log('after registerAdapter')
 
   try {
     if (typeof ctx.llm.registerConfigurableProviders === 'function') {
@@ -187,21 +200,55 @@ export function apply(ctx, config) {
   }
 
   // Bridge routes (loopback-guarded POST endpoints; see docs/CONTRACT-phase1.md).
+  // Register both eagerly (when the service is already available) and via injection;
+  // the flag prevents duplicate route registration.
+  let bridgeRegistered = false
   const registerBridge = (sctx) => {
     const ws = sctx?.webServer
-    if (!ws || typeof ws.register !== 'function') return
-    const routes = createBridgeRoutes(manager)
-    if (typeof sctx.effect === 'function') sctx.effect(() => routes.map((route) => ws.register(route)))
-    else for (const route of routes) ws.register(route)
+    if (!ws || typeof ws.register !== 'function') {
+      log('bridge: webServer unavailable')
+      return
+    }
+    if (bridgeRegistered) return
+    try {
+      const routes = createBridgeRoutes(manager)
+      if (typeof sctx.effect === 'function') sctx.effect(() => routes.map((route) => ws.register(route)))
+      else for (const route of routes) ws.register(route)
+      bridgeRegistered = true
+      log(`bridge registered: ${routes.length} routes`)
+    } catch (error) {
+      log(`bridge register failed: ${error?.stack ?? error}`)
+    }
   }
   try {
-    if (typeof ctx.inject === 'function') ctx.inject(['webServer'], registerBridge)
-    else {
-      const ws = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
-      if (ws) registerBridge({ webServer: ws })
+    const ws = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
+    if (ws) registerBridge({ webServer: ws, effect: ctx.effect?.bind(ctx) })
+  } catch (error) {
+    log(`bridge eager lookup failed: ${error?.stack ?? error}`)
+  }
+  if (!bridgeRegistered && typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['webServer'], registerBridge)
+      log('bridge injection scheduled')
+    } catch (error) {
+      log(`bridge inject failed: ${error?.stack ?? error}`)
     }
-  } catch {
-    /* non-web hosts: bridge is optional */
+  }
+  if (!bridgeRegistered && typeof ctx.on === 'function') {
+    try {
+      ctx.on('ready', () => {
+        if (bridgeRegistered) return
+        try {
+          const ws = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
+          if (ws) registerBridge({ webServer: ws, effect: ctx.effect?.bind(ctx) })
+        } catch (error) {
+          log(`bridge ready retry failed: ${error?.stack ?? error}`)
+        }
+      })
+      log('bridge ready retry scheduled')
+    } catch (error) {
+      log(`bridge ready hook failed: ${error?.stack ?? error}`)
+    }
   }
 
   const idleTimer = setInterval(() => {
@@ -232,6 +279,7 @@ export function apply(ctx, config) {
       /* ignore */
     }
   }
+  log('apply complete')
   if (typeof ctx.effect === 'function') ctx.effect(() => dispose)
   else if (typeof ctx.on === 'function') ctx.on('dispose', dispose)
 }

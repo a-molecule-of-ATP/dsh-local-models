@@ -359,6 +359,31 @@ export function createAdapter(deps) {
       return { id: provider, name: PROVIDER_NAME }
     },
 
+    // LlmAdapter 基类的这些方法在鸭子类型适配器上不会自动继承，必须显式实现。
+    providerRetryPolicy(_provider) {
+      return undefined
+    },
+
+    imageRequestPricing(_provider, _model) {
+      return undefined
+    },
+
+    imageRequestTarget(_provider, _model, image) {
+      return {
+        width: image.width,
+        height: image.height,
+        maxImageBytes: image.bytes,
+        imageTargetBytes: image.bytes,
+      }
+    },
+
+    async prepareCall(provider, model, signal) {
+      return {
+        model: await this.resolveModel(provider, model, signal),
+        stream: (options) => this.stream(options),
+      }
+    },
+
     async listModels(provider) {
       return listModels().map((model) => ({
         provider,
