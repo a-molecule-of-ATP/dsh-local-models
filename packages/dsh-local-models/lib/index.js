@@ -23,6 +23,14 @@ export function apply(ctx, config) {
     }
   }
   log('apply start')
+  try {
+    const settings = typeof ctx.get === 'function' ? ctx.get('settings') : undefined
+    const rows = settings?.describe?.(undefined)
+    const row = Array.isArray(rows) ? rows.find((item) => item?.ns === 'compaction-basic') : undefined
+    log(`compaction runtime config: ${JSON.stringify(row ?? null)}`)
+  } catch (error) {
+    log(`compaction runtime config read failed: ${error?.message ?? error}`)
+  }
   const liveConfig = () => normalizeConfig(resolveConfig(config))
 
   const getConfig = () => {
