@@ -1,7 +1,7 @@
 # Phase 1 报告：dsh-local-models 运行时骨架
 
 日期：2026-12-20
-状态：**实现完成，87/87 自测通过；DSH 插件页、bridge、宿主内模型启停已实测通过；DSH 对话链路待用户最终确认。**
+状态：**实现完成，87/87 自测通过；DSH 插件页、bridge、宿主内模型启停与真实对话链路均已实测通过。**
 
 ## 1. 本阶段交付
 
@@ -74,7 +74,12 @@ node packages/dsh-local-models/test/verify.mjs --quiet
   - 通过 bridge 在 DSH 宿主内启动 4B：`state:running, pid:1812, port:14034, contextWindow:32768`，`/v1/models` 可访问；
   - 通过 bridge 停止 4B：状态恢复 `stopped`，`runningModelId:null`；
   - 修复了首次激活失败：鸭子类型适配器缺少 `providerRetryPolicy`，已显式补齐 `providerRetryPolicy` / `imageRequestPricing` / `imageRequestTarget` / `prepareCall` 并新增回归测试。
-- **剩余验收**：在 DSH 对话页的模型选择器中选择「本地模型（llama.cpp）」下的模型，发送一条消息，确认实际对话与工具调用；随后可进入 Phase 2。
+- **DSH 真实对话已通过**：
+  - 在对话页选择「本地模型（llama.cpp）」→ Qwen3.5 4B 视觉，发送“只回一个字：好”；
+  - 2 秒完成，回复“好”，用量 5.1K tokens，`finish:stop`；
+  - `dsh-local-trim` 实测：工具 109 → 2，系统提示词正文 30,561 → 4,120 字符；
+  - 为让 Phase 1 立即可用，已将 `local-native` 加入现有 `dsh-local-trim.routes`，并补齐三个 `local-native` 模型的 `compaction-basic.modelPolicies`；备份为 `cordis.patch.yml.bak-local-native-trim-20261220`。Phase 3 再由 `dsh-local-profile` 接管。
+- **Phase 2 可开始**：引擎下载/校验、GGUF/Ollama 导入、显存预算与更完整的设置页。
 
 ## 3. 已知限制
 
