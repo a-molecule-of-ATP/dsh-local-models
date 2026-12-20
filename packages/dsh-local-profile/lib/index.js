@@ -8,10 +8,38 @@ export const inject = ['tools', 'systemPrompt', 'agents']
 
 const LOG_MAX_BYTES = 2 * 1024 * 1024
 
-// 精简层 v3：按用途给每个本地模型分配对口工具集；不注入提示词、不注入 skill 目录。
-// 提示词与 runtime-context 全部交给 DSH 原生流程。
+// 精简层 v3：按用途给每个本地模型分配对口工具集；不注入提示词、删掉 DSH 原生无用段落、
+// 屏蔽 skill 目录。注意区分：不注入 = 我们不加正文；删段 = 移除 DSH 原生段落。
 // 工具集按 2026-12-20 定义：4B=视觉 OCR / R1=长文压缩推理 / 9B=中文与代码初筛。
-// 只有 profile 显式声明了对应字段才启用该能力，缺省即不干预。
+// 只有 profile 显式声明了对应字段才启用该能力，缺省即用下面的默认清单。
+
+// 从 dsh-local-trim 的默认清单照搬（已在生产环境验证，删错段会让宿主重建或报错）。
+export const DEFAULT_DROP_SECTIONS = [
+  'ui:deliverable-file-references',
+  'app:web-surface',
+  'tool:goal',
+  'tool:ralph',
+  'tool:session-query',
+  'tool:pty',
+  'harness:source',
+  'tool:mindmap',
+  'free-search:engines',
+  'dshpg-capabilities',
+  'mnemon:routing',
+  'plugin:dsh-imagegen',
+  'dsh-excel-chat:interaction',
+  'dsh-ops:repository-tooling:mode-standard',
+  'dsh-ops:repository-tooling:mode-ptc',
+  'dsh-ops:repository-tooling:mode-cordis',
+  'timeline:planning',
+  'computer-use:dsh-cua',
+  'soul:memory',
+  'soul:persona',
+  'soul:recall',
+]
+
+export const DEFAULT_DROP_CONTEXTS = ['mnemon:memory-view', 'mnemon:runtime-memory', 'soul:recall']
+
 const DEFAULT_PROFILES = [
   {
     id: 'vision-ocr',
@@ -259,10 +287,49 @@ export function apply(ctx, config = {}) {
     }
   }, { global: true, prepend: true })
 
-  // 提示词完全不注入：原样放行。保留 pass-through 钩子以维持 assemble 链顺序稳定。
+  // 删段：不注入任何正文，只移除 DSH 原生系统提示词里的无用段落与 context。
+  // 由 profile 的 dropSections / dropContexts 控制；未声明时用默认清单。
+  // 注意：带 complete:true 的段由宿主重建，删了无效，跳过（避免徒劳且不留副作用）。
+  const dropList = (value, fallback) => {
+    if (Array.isArray(value)) return new Set(value.map(String))
+    return new Set(fallback)
+  }
   ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const result = await next()
-    return result
+    try {
+      const agent = context?.agent
+      const selection = context?.modelSelection ?? (agent ? modelOf(agent) : undefined)
+      if (!selection) return result
+      const profile = resolveProfile(selection.provider, selection.model)
+      if (!profile) return result
+      const sections = Array.isArray(result?.sections) ? result.sections : null
+      if (!sections) return result
+      const dropSections = dropList(profile.dropSections, DEFAULT_DROP_SECTIONS)
+      const dropContexts = dropList(profile.dropContexts, DEFAULT_DROP_CONTEXTS)
+      let dropped = 0
+      const keptSections = []
+      for (const section of sections) {
+        if (section?.complete === true) { keptSections.push(section); continue }
+        if (dropSections.has(String(section?.name ?? ''))) {
+          dropped += String(section?.text ?? '').length
+          continue
+        }
+        keptSections.push(section)
+      }
+      const contexts = Array.isArray(result.contexts) ? result.contexts : null
+      let contextsChanged = false
+      let keptContexts = result.contexts
+      if (contexts) {
+        const filtered = contexts.filter((entry) => !dropContexts.has(String(entry?.name ?? '')))
+        if (filtered.length !== contexts.length) { contextsChanged = true; keptContexts = filtered }
+      }
+      if (dropped === 0 && !contextsChanged) return result
+      log(`${profile.id}: dropped ${dropped} chars, ${contextsChanged ? 'contexts trimmed' : 'contexts unchanged'}`)
+      return { ...result, sections: keptSections, contexts: keptContexts }
+    } catch (error) {
+      log(`assemble drop: ${error?.message ?? error}`)
+      return result
+    }
   }, { global: true, prepend: true })
 
   const dispose = () => {

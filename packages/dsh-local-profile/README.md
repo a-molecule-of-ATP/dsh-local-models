@@ -22,18 +22,22 @@
 
 | 能力 | 默认 | 说明 |
 |---|---|---|
-| 提示词注入 | 关闭 | 完全不注入，用 DSH 原生系统提示词（v2 起移除该能力） |
+| 提示词注入 | 关闭 | **不额外注入任何正文**（v2 起移除该能力） |
+| DSH 原生段删除 | 开启 | 删掉 21 个无用段 + 3 个 context（见下），降低系统提示词体积 |
 | skill 目录 | 屏蔽 | 过滤 `source.kind === 'skill-catalog'` 消息，不向本地模型注入技能清单 |
-| runtime-context | 全保留 | 不裁剪；只有 profile 显式声明 `contexts.keep` 才按白名单裁剪 |
 | 子代理后缀 | 不加 | 不注入任何额外提示词 |
 
-> 注意区分：**不注入 skill 目录** ≠ **不给 skill 工具**。9B 仍保留 `skill` 工具用于按需读专用模板，只是不把技能清单自动塞进上下文。若连 `skill` 工具也不要，从 `text-code` 的 `tools.allow` 里删掉即可。
+> **关键点：不注入 ≠ 不删。** 我们不往提示词里加自己的正文，但会删掉 DSH 原生系统提示词里对本地小模型无用的段落（goal / ralph / pty / web-surface / soul:memory/persona/recall / computer-use:dsh-cua / timeline 等 21 段），以及 3 个 context（mnemon:memory-view / runtime-memory / soul:recall）。删段清单照搬旧 `dsh-local-trim` 的生产配置；带 `complete:true` 的段删不掉（宿主会重建），自动跳过。这样系统提示词从原生约 30,561 字符降下来，同时不牺牲原生提示词的主体。
+
+> **不注入 skill 目录** ≠ **不给 skill 工具**。9B 仍保留 `skill` 工具用于按需读专用模板，只是不把技能清单自动塞进上下文。若连 `skill` 工具也不要，从 `text-code` 的 `tools.allow` 里删掉即可。
+
+**自定义删段**：profile 里写 `dropSections: [...]` / `dropContexts: [...]` 覆盖默认清单；设 `[]` 表示不删。
 
 ## 实现机制
 
 - `agent/created`：按命中 profile 的 `tools.allow` 调用 `tools.restrict({allow})` 收紧继承工具；未知工具名会从错误里学习后剔除重试（优雅降级）。只有显式 `tools.guard` 才拦截 restrict 管不到的工具（如 `cua` / `cua_run_code`）。
 - `agent/pre-step`：过滤 `skill-catalog` 消息，保留用户消息与全部 `runtime-context`。只有显式 `contexts.keep` 才按白名单裁剪。
-- `system-prompt/assemble`：pass-through，不注入提示词。
+- `system-prompt/assemble`：只删不写——按 `dropSections` / `dropContexts` 移除 DSH 原生段与 context，不注入任何正文；`complete:true` 段跳过。
 - 匹配按 `(provider, model)`，profile 存储顺序即优先级。
 
 ## 文件

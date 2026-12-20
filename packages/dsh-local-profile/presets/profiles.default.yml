@@ -3,9 +3,18 @@
 本文件是 `dsh-local-profile` 的参考配置；实际启用规则来自代码内 `DEFAULT_PROFILES`
 （`cordis.patch.yml` 的 `local-profile.config.profiles` 可覆盖）。
 
-v3 行为：按用途给每个本地模型分配对口工具集；不注入提示词、不注入 skill 目录。
-提示词与 runtime-context 全部交给 DSH 原生流程。
-只有 profile 显式声明了对应字段才启用该能力，缺省即不干预。
+v3 行为：按用途给每个本地模型分配对口工具集；不注入提示词、删除 DSH 原生无用段落、
+屏蔽 skill 目录。注意区分：不注入 = 我们不加正文；删段 = 移除 DSH 原生段落。
+只有 profile 显式声明了对应字段才启用该能力（工具/段清单有默认清单，缺省即用）。
+
+# 默认删段清单（从 dsh-local-trim 生产配置照搬，21 段 + 3 context）：
+#   dropSections: ui:deliverable-file-references, app:web-surface, tool:goal, tool:ralph,
+#     tool:session-query, tool:pty, harness:source, tool:mindmap, free-search:engines,
+#     dshpg-capabilities, mnemon:routing, plugin:dsh-imagegen, dsh-excel-chat:interaction,
+#     dsh-ops:repository-tooling:{mode-standard,mode-ptc,mode-cordis}, timeline:planning,
+#     computer-use:dsh-cua, soul:memory, soul:persona, soul:recall
+#   dropContexts: mnemon:memory-view, mnemon:runtime-memory, soul:recall
+# 带 complete:true 的段无法删除（宿主会重建），自动跳过。
 
 profiles:
   - id: vision-ocr
@@ -28,7 +37,9 @@ profiles:
     skillCatalog: { mode: hide }
 
 # 说明：
-#   - skillCatalog.mode: hide = 不向本地模型注入技能目录（v2 起唯一默认屏蔽项）。
+#   - skillCatalog.mode: hide = 不向本地模型注入技能目录（消息层过滤）。
+#   - 删段由 dropSections / dropContexts 控制；profile 显式声明则覆盖默认清单，
+#     设为空数组 [] 表示不删任何段/context。
 #   - 工具白名单若含当前 profile 未加载的工具名，installRestrict 会从错误里学习并剔除后重试，
 #     不会导致激活失败；只是该工具实际不可用。
-#   - 提示词注入能力已在 v2 移除，不再读取 promptFile。
+#   - 提示词注入能力已在 v2 移除，不再读取 promptFile；本插件只删不写。

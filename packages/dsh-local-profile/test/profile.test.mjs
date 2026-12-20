@@ -181,7 +181,7 @@ test('agent/created：显式 tools.guard 时拦截指定工具，disposed 释放
   ctx.dispose()
 })
 
-test('assemble：默认不注入提示词，原样放行', async (t) => {
+test('assemble：不注入正文；非清单段原样放行', async (t) => {
   const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
   const { ctx } = setup(t, [made.agent])
   const original = { sections: [{ name: 'old', text: 'old' }], contexts: [] }
@@ -191,6 +191,81 @@ test('assemble：默认不注入提示词，原样放行', async (t) => {
     async () => original,
   )
   assert.equal(result, original)
+  ctx.dispose()
+})
+
+test('assemble：按默认清单删除 DSH 原生段与 context，不注入任何正文', async (t) => {
+  const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
+  const { ctx } = setup(t, [made.agent])
+  const original = {
+    sections: [
+      { name: 'base', text: 'keep me' },
+      { name: 'tool:goal', text: 'x'.repeat(500) },
+      { name: 'computer-use:dsh-cua', text: 'y'.repeat(300) },
+      { name: 'soul:persona', text: 'z'.repeat(200) },
+    ],
+    contexts: [
+      { name: 'mnemon:memory-view' },
+      { name: 'keep-this' },
+    ],
+  }
+  const result = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('qwen3.5-4b') },
+    async () => original,
+  )
+  // 默认 21 段清单删 tool:goal / computer-use:dsh-cua / soul:persona，只留 base
+  assert.deepEqual(result.sections.map((s) => s.name), ['base'])
+  assert.deepEqual(result.contexts.map((c) => c.name), ['keep-this'])
+  // 绝不新增任何注入段
+  assert.equal(result.sections.some((s) => s.name === 'local-profile:prompt'), false)
+  ctx.dispose()
+})
+
+test('assemble：complete 段不被删除（宿主会重建），且仍删其它段', async (t) => {
+  const made = makeAgent('a1', 'local-native', 'qwen3.5-9b')
+  const { ctx } = setup(t, [made.agent])
+  const original = {
+    sections: [
+      { name: 'dsh-purge', text: 'complete body', complete: true },
+      { name: 'tool:ralph', text: 'drop me' },
+    ],
+    contexts: [],
+  }
+  const result = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('qwen3.5-9b') },
+    async () => original,
+  )
+  assert.deepEqual(result.sections.map((s) => s.name), ['dsh-purge'])
+  assert.equal(result.sections[0].complete, true)
+  ctx.dispose()
+})
+
+test('assemble：profile 显式 dropSections 覆盖默认清单', async (t) => {
+  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
+  const ctx = makeCtx([made.agent])
+  apply(ctx, {
+    enabled: true,
+    logPath: path.join(os.tmpdir(), 'dsh-lp-drop.log'),
+    profiles: [{
+      id: 'custom',
+      match: { provider: 'local-native', model: '*' },
+      dropSections: ['custom-drop'],
+      dropContexts: [],
+    }],
+  })
+  const original = {
+    sections: [{ name: 'custom-drop', text: 'x' }, { name: 'tool:goal', text: 'y' }],
+    contexts: [{ name: 'mnemon:memory-view' }],
+  }
+  const result = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('deepseek-r1-8b') },
+    async () => original,
+  )
+  assert.deepEqual(result.sections.map((s) => s.name), ['tool:goal'])
+  assert.equal(result.contexts.length, 1)
   ctx.dispose()
 })
 
