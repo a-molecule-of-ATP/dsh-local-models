@@ -28,6 +28,42 @@ const LOCAL_MODELS_MODULE = {
     const React = require('react')
     const h = React.createElement
 
+    // 原生 <select>/<option> 的下拉弹出层由浏览器渲染，不受 --card 变量控制。
+    // 用 color-scheme 让它跟随宿主的深浅主题：读 html 上的 data-theme/class，
+    // 再退回 prefers-color-scheme；默认按深色（DSH 桌面端默认深色）。
+    const detectColorScheme = () => {
+      if (typeof document === 'undefined' || !document.documentElement) return 'dark'
+      const el = document.documentElement
+      // 1) 宿主显式主题标记优先
+      const hint = `${el.getAttribute('data-theme') || ''} ${el.className || ''}`.toLowerCase()
+      if (/light/.test(hint)) return 'light'
+      if (/dark/.test(hint)) return 'dark'
+      // 2) 读宿主 --card / --background 实际颜色的亮度（最贴近真实主题）
+      try {
+        const cs = typeof window !== 'undefined' && window.getComputedStyle
+          ? window.getComputedStyle(el)
+          : null
+        if (cs) {
+          const raw = cs.getPropertyValue('--card').trim()
+            || cs.getPropertyValue('--background').trim()
+            || cs.backgroundColor
+          const nums = (raw.match(/[\d.]+/g) || []).map(Number)
+          if (nums.length >= 3) {
+            const lum = 0.299 * nums[0] + 0.587 * nums[1] + 0.114 * nums[2]
+            return lum < 128 ? 'dark' : 'light'
+          }
+        }
+      } catch { /* ignore */ }
+      // 3) 退回系统偏好
+      try {
+        if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) {
+          return 'light'
+        }
+      } catch { /* ignore */ }
+      return 'dark'
+    }
+    const COLOR_SCHEME = detectColorScheme()
+
     const BRIDGE = '/api/dsh-local-models'
     const POLL_MS = 2000
     // fetch 没有默认超时：/state 给 15s，/start 要等引擎就绪（宿主最多等 120s）给 150s，其余 60s。
@@ -89,6 +125,7 @@ const LOCAL_MODELS_MODULE = {
         color: 'var(--foreground)',
         fontSize: '13px',
         lineHeight: 1.5,
+        colorScheme: COLOR_SCHEME,
       },
       headerRow: {
         display: 'flex',
@@ -582,7 +619,15 @@ const LOCAL_MODELS_MODULE = {
             style: { ...S.select, ...(busyAny || disabled === true ? S.buttonDisabled : null) },
             onChange: (event) => update(key, event && event.target ? event.target.value : ''),
           },
-          options.map(([value, label]) => h('option', { key: value, value }, label)),
+          options.map(([value, label]) => h(
+            'option',
+            {
+              key: value,
+              value,
+              style: { color: 'var(--foreground)', background: 'var(--card)' },
+            },
+            label,
+          )),
         )
       const checkbox = (key, label, disabled) =>
         h(
@@ -593,6 +638,7 @@ const LOCAL_MODELS_MODULE = {
             type: 'checkbox',
             checked: form[key] === true,
             disabled: busyAny || disabled === true,
+            style: { accentColor: 'var(--status-info, var(--foreground))', cursor: 'pointer' },
             onChange: (event) => update(key, !!(event && event.target && event.target.checked)),
           }),
           h('span', { style: S.label }, label),
@@ -696,6 +742,7 @@ const LOCAL_MODELS_MODULE = {
               type: 'checkbox',
               checked: autoStart,
               disabled: busyAny,
+              style: { accentColor: 'var(--status-info, var(--foreground))', cursor: 'pointer' },
               onChange: (event) => setAutoStart(!!(event && event.target && event.target.checked)),
             }),
             h('span', { style: S.label }, '首条消息自动启动模型'),
