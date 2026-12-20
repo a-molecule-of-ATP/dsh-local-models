@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Local models",
+    "description": "Host local GGUF models inside DSH: llama.cpp engine management, model library, process lifecycle, and a chat adapter."
+  }
+}

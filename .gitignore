@@ -1,0 +1,41 @@
+# ── 依赖与临时目录 ─────────────────────────────────────────────
+node_modules/
+packages/dsh-local-models/node_modules_tmp/
+
+# ── vendored 依赖（需要提交）：@deepseek-ai/schemastery 与 @deepseek-ai/cosmokit ──
+# 上面的 `node_modules/` 会忽略整棵目录树。git 无法在被忽略的父目录里“重新包含”文件，
+# 所以这里逐层用 `!` 放行父目录，只保留这两个 vendored 包（其余 node_modules 仍然忽略）。
+# 提交前可用 `git status --ignored` 或 `git check-ignore -v <路径>` 确认。
+!packages/dsh-local-models/node_modules/
+packages/dsh-local-models/node_modules/*
+!packages/dsh-local-models/node_modules/@deepseek-ai/
+packages/dsh-local-models/node_modules/@deepseek-ai/*
+!packages/dsh-local-models/node_modules/@deepseek-ai/schemastery/
+!packages/dsh-local-models/node_modules/@deepseek-ai/cosmokit/
+
+# ── 日志与运行产物 ─────────────────────────────────────────────
+*.log
+logs/
+npm-debug.log*
+pnpm-debug.log*
+
+# ── 备份与临时文件（脚本与工具生成的备份不提交）──────────────────
+*.bak
+*.bak-*
+*.tmp
+*.tmp-*
+*.orig
+*.rej
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ── 本地环境与测试临时目录 ─────────────────────────────────────
+.env
+.env.*
+!.env.example
+.tmp/
+tmp/
+coverage/

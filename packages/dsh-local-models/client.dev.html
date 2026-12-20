@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>dsh-local-models · 本地模型标签页（静态预览）</title>
+    <!--
+      仅开发预览用：不随插件发布（package.json 的 files/exports 都不含本文件）。
+      直接双击打开即可：内置迷你 React 运行时 + mock 的 /api/dsh-local-models/* bridge，
+      不连真实 DSH、不起真实引擎。这里的 CSS 变量只是模拟宿主主题（浅色/深色）。
+    -->
+    <style>
+      :root {
+        color-scheme: light;
+        --card: #ffffff;
+        --muted: #eef1f4;
+        --border: #d5dbe1;
+        --foreground: #1f2328;
+        --muted-foreground: #5b6670;
+        --status-success: #1a7f37;
+        --status-success-surface: #e6f4ea;
+        --status-warning: #9a6700;
+        --status-warning-surface: #fff3d1;
+        --status-danger: #c62828;
+        --status-danger-surface: #fdecea;
+        --status-info: #1f6feb;
+        --status-info-surface: #e7f0fd;
+        --border-radius-md: 6px;
+        --border-radius-lg: 12px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --card: #1c2128;
+          --muted: #2a313a;
+          --border: #3a434e;
+          --foreground: #e6edf3;
+          --muted-foreground: #9aa7b4;
+          --status-success: #4cc26b;
+          --status-success-surface: #1b3324;
+          --status-warning: #e0b341;
+          --status-warning-surface: #3a2f14;
+          --status-danger: #f47067;
+          --status-danger-surface: #3d1f1f;
+          --status-info: #6cb6ff;
+          --status-info-surface: #1c2f47;
+        }
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--muted);
+        color: var(--foreground);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+      }
+      #root {
+        min-height: 60vh;
+      }
+      .dev-bar {
+        position: fixed;
+        right: 12px;
+        bottom: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        max-width: 520px;
+        padding: 8px 10px;
+        font-size: 12px;
+        color: var(--muted-foreground);
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: var(--border-radius-md);
+      }
+      .dev-bar button {
+        font: inherit;
+        font-size: 12px;
+        padding: 2px 8px;
+        color: var(--foreground);
+        background: var(--muted);
+        border: 1px solid var(--border);
+        border-radius: var(--border-radius-md);
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div class="dev-bar">
+      <span>静态预览 · mock bridge</span>
+      <button type="button" id="dev-sample">示例数据</button>
+      <button type="button" id="dev-empty">空态</button>
+      <button type="button" id="dev-noengine">引擎未找到</button>
+      <button type="button" id="dev-fail">状态接口失败：开/关</button>
+      <span>（约 2 秒内随轮询刷新）</span>
+    </div>
+
+    <script>
+      window.__ModuleLoader__ = {
+        load: function (mod) {
+          window.__devModule = mod
+        },
+      }
+    </script>
+    <script src="./client.js"></script>
+    <script>
+      ;(function () {
+        'use strict'
+
+        // ---------- 迷你 React 运行时（仅支持本页面用到的 hooks） ----------
+        function createRuntime() {
+          var hooks = []
+          var hookIndex = 0
+          var component = null
+          var scheduled = false
+          var pendingEffects = []
+
+          function depsChanged(prev, next) {
+            if (!prev || !next) return true
+            if (prev.length !== next.length) return true
+            for (var i = 0; i < prev.length; i += 1) {
+              if (!Object.is(prev[i], next[i])) return true
+            }
+            return false
+          }
+
+          function scheduleRender() {
+            if (scheduled) return
+            scheduled = true
+            queueMicrotask(function () {
+              scheduled = false
+              draw()
+            })
+          }
+
+          var React = {
+            createElement: function (type, props) {
+              var flat = []
+              var push = function (c) {
+                if (c === null || c === undefined || c === false || c === true) return
+                if (Array.isArray(c)) {
+                  c.forEach(push)
+                  return
+                }
+                flat.push(c)
+              }
+              for (var i = 2; i < arguments.length; i += 1) push(arguments[i])
+              return { type: type, props: props || {}, children: flat }
+            },
+            useState: function (initial) {
+              var i = hookIndex++
+              if (!(i in hooks)) hooks[i] = { value: typeof initial === 'function' ? initial() : initial }
+              var cell = hooks[i]
+              return [
+                cell.value,
+                function (next) {
+                  var value = typeof next === 'function' ? next(cell.value) : next
+                  if (Object.is(value, cell.value)) return
+                  cell.value = value
+                  scheduleRender()
+                },
+              ]
+            },
+            useRef: function (initial) {
+              var i = hookIndex++
+              if (!(i in hooks)) hooks[i] = { current: initial }
+              return hooks[i]
+            },
+            useCallback: function (fn, deps) {
+              var i = hookIndex++
+              var cell = hooks[i]
+              if (!cell || depsChanged(cell.deps, deps)) hooks[i] = { fn: fn, deps: deps }
+              return hooks[i].fn
+            },
+            useEffect: function (fn, deps) {
+              var i = hookIndex++
+              var cell = hooks[i]
+              if (!cell || depsChanged(cell.deps, deps)) pendingEffects.push({ index: i, fn: fn, deps: deps })
+            },
+          }
+
+          function kebab(name) {
+            return name.replace(/[A-Z]/g, function (m) {
+              return '-' + m.toLowerCase()
+            })
+          }
+
+          function build(node) {
+            if (node === null || node === undefined || typeof node === 'boolean') {
+              return document.createTextNode('')
+            }
+            if (typeof node === 'string' || typeof node === 'number') {
+              return document.createTextNode(String(node))
+            }
+            if (Array.isArray(node)) {
+              var frag = document.createDocumentFragment()
+              node.forEach(function (n) {
+                frag.appendChild(build(n))
+              })
+              return frag
+            }
+            var el = document.createElement(node.type)
+            var props = node.props || {}
+            Object.keys(props).forEach(function (k) {
+              var v = props[k]
+              if (v === undefined || v === null) return
+              if (k === 'style') {
+                Object.keys(v).forEach(function (sk) {
+                  var sv = v[sk]
+                  if (sv === undefined || sv === null) return
+                  el.style.setProperty(kebab(sk), String(sv))
+                })
+                return
+              }
+              if (k === 'onClick') {
+                el.addEventListener('click', v)
+                return
+              }
+              if (k === 'onChange') {
+                el.addEventListener('input', function (event) {
+                  v(event)
+                })
+                return
+              }
+              if (k === 'disabled') {
+                el.disabled = !!v
+                return
+              }
+              if (k === 'value') {
+                el.value = v === null || v === undefined ? '' : String(v)
+                return
+              }
+              if (k === 'htmlFor') {
+                el.htmlFor = String(v)
+                return
+              }
+              if (k === 'key') return
+              el.setAttribute(k, String(v))
+            })
+            ;(node.children || []).forEach(function (child) {
+              el.appendChild(build(child))
+            })
+            return el
+          }
+
+          function paint(container, tree) {
+            var active = document.activeElement
+            var activeId = active && active.id ? active.id : ''
+            container.replaceChildren(build(tree))
+            if (activeId) {
+              var again = document.getElementById(activeId)
+              if (again && typeof again.focus === 'function') {
+                try {
+                  again.focus()
+                } catch (e) {}
+              }
+            }
+          }
+
+          function draw() {
+            if (!component) return
+            hookIndex = 0
+            pendingEffects = []
+            var tree = component()
+            paint(document.getElementById('root'), tree)
+            var toRun = pendingEffects
+            pendingEffects = []
+            toRun.forEach(function (eff) {
+              var prev = hooks[eff.index]
+              if (prev && typeof prev.cleanup === 'function') {
+                try {
+                  prev.cleanup()
+                } catch (e) {}
+              }
+              var cell = { deps: eff.deps, cleanup: undefined }
+              hooks[eff.index] = cell
+              var res = eff.fn()
+              if (typeof res === 'function') cell.cleanup = res
+            })
+          }
+
+          return {
+            React: React,
+            start: function (comp) {
+              component = comp
+              draw()
+            },
+          }
+        }
+
+        // ---------- mock bridge ----------
+        function runtimeStopped() {
+          return { state: 'stopped', pid: null, port: null, contextWindow: null, startedAt: null, lastError: null }
+        }
+
+        function sampleDb() {
+          return {
+            engine: { path: 'D:/llama-poc/engine/llama-server.exe', exists: true, runningModelId: 'qwen3.5-4b' },
+            idleMinutes: 10,
+            autoStartOnRequest: true,
+            models: [
+              {
+                id: 'qwen3.5-4b',
+                name: 'Qwen3.5 4B 视觉',
+                gguf: 'D:/models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf',
+                mmproj: 'D:/models/qwen3.5-4b/mmproj-F16.gguf',
+                contextWindow: 32768,
+                maxTokens: 4096,
+                vision: true,
+                thinking: 'toggle',
+                extraArgs: [],
+                runtime: {
+                  state: 'running',
+                  pid: 4321,
+                  port: 18080,
+                  contextWindow: 32768,
+                  startedAt: '2026-12-20T10:00:00Z',
+                  lastError: null,
+                },
+              },
+              {
+                id: 'gemma3-12b',
+                name: 'Gemma 3 12B',
+                gguf: 'D:/models/gemma3-12b/gemma-3-12b-it-Q4_K_M.gguf',
+                mmproj: null,
+                contextWindow: 8192,
+                maxTokens: 2048,
+                vision: false,
+                thinking: 'none',
+                extraArgs: [],
+                runtime: runtimeStopped(),
+              },
+              {
+                id: 'deepseek-r1-distill-14b',
+                name: 'DeepSeek R1 Distill 14B',
+                gguf: 'D:/models/deepseek-r1-14b/DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf',
+                mmproj: null,
+                contextWindow: 16384,
+                maxTokens: 4096,
+                vision: false,
+                thinking: 'always',
+                extraArgs: [],
+                runtime: {
+                  state: 'error',
+                  pid: null,
+                  port: null,
+                  contextWindow: null,
+                  startedAt: null,
+                  lastError: '引擎退出（exit code 1）：显存不足，无法分配 KV cache',
+                },
+              },
+            ],
+          }
+        }
+
+        var db = sampleDb()
+        var failState = false
+
+        function clone(v) {
+          return JSON.parse(JSON.stringify(v))
+        }
+
+        function respond(payload, status) {
+          var code = status || 200
+          return Promise.resolve({
+            ok: code >= 200 && code < 300,
+            status: code,
+            text: function () {
+              return Promise.resolve(JSON.stringify(payload))
+            },
+          })
+        }
+
+        function mockFetch(url, init) {
+          var route = String(url).indexOf('/api/dsh-local-models/') === 0 ? String(url).slice('/api/dsh-local-models/'.length) : String(url)
+          var body = {}
+          try {
+            body = JSON.parse((init && init.body) || '{}')
+          } catch (e) {
+            body = {}
+          }
+          if (route === 'state') {
+            if (failState) return respond({ ok: false, error: '模拟：宿主 bridge 暂时不可用' })
+            return respond({ ok: true, state: clone(db) })
+          }
+          if (route === 'start') {
+            var target = db.models.filter(function (m) {
+              return m.id === body.id
+            })[0]
+            if (!target) return respond({ ok: false, error: '模型未找到：' + body.id })
+            return new Promise(function (resolve) {
+              setTimeout(function () {
+                target.runtime = {
+                  state: 'running',
+                  pid: 5000 + Math.floor(Math.random() * 1000),
+                  port: 18081,
+                  contextWindow: target.contextWindow,
+                  startedAt: new Date().toISOString(),
+                  lastError: null,
+                }
+                db.engine.runningModelId = target.id
+                resolve(respond({ ok: true, runtime: clone(target.runtime) }))
+              }, 600)
+            })
+          }
+          if (route === 'stop') {
+            db.models.forEach(function (m) {
+              if (!body.id || m.id === body.id) m.runtime = runtimeStopped()
+            })
+            db.engine.runningModelId = null
+            return respond({ ok: true })
+          }
+          if (route === 'save-model') {
+            var model = body.model || {}
+            var idx = -1
+            db.models.forEach(function (m, i) {
+              if (m.id === model.id) idx = i
+            })
+            var existing = idx >= 0 ? db.models[idx] : { runtime: runtimeStopped() }
+            var next = Object.assign({}, existing, model, { runtime: existing.runtime || runtimeStopped() })
+            if (idx >= 0) db.models[idx] = next
+            else db.models.push(next)
+            return respond({ ok: true, state: clone(db) })
+          }
+          if (route === 'delete-model') {
+            db.models = db.models.filter(function (m) {
+              return m.id !== body.id
+            })
+            if (db.engine.runningModelId === body.id) db.engine.runningModelId = null
+            return respond({ ok: true, state: clone(db) })
+          }
+          if (route === 'save-settings') {
+            if (typeof body.idleMinutes === 'number') db.idleMinutes = body.idleMinutes
+            return respond({ ok: true, state: clone(db) })
+          }
+          return respond({ ok: false, error: '未知路由：' + route }, 404)
+        }
+
+        // ---------- 挂载 ----------
+        window.fetch = mockFetch
+
+        var runtime = createRuntime()
+        var mod = window.__devModule
+        if (!mod || typeof mod.factory !== 'function') {
+          document.getElementById('root').textContent = '未能加载 client.js（请确认与本文件同目录）'
+          return
+        }
+        var plugin = mod.factory(function () {
+          return runtime.React
+        })
+        var Tab = null
+        plugin.apply({
+          slots: {
+            inject: function (name, fn) {
+              return fn()
+            },
+            register: function (config, component) {
+              Tab = component
+              return function () {}
+            },
+          },
+        })
+        if (Tab === null) {
+          document.getElementById('root').textContent = '插件未注册组件'
+          return
+        }
+        runtime.start(Tab)
+
+        document.getElementById('dev-sample').addEventListener('click', function () {
+          db = sampleDb()
+          failState = false
+        })
+        document.getElementById('dev-empty').addEventListener('click', function () {
+          db = {
+            engine: { path: 'D:/llama-poc/engine/llama-server.exe', exists: true, runningModelId: null },
+            idleMinutes: 10,
+            autoStartOnRequest: true,
+            models: [],
+          }
+          failState = false
+        })
+        document.getElementById('dev-noengine').addEventListener('click', function () {
+          db = sampleDb()
+          db.engine.exists = false
+          db.engine.path = 'D:/llama-poc/engine-missing/llama-server.exe'
+          db.engine.runningModelId = null
+          db.models.forEach(function (m) {
+            m.runtime = runtimeStopped()
+          })
+          failState = false
+        })
+        document.getElementById('dev-fail').addEventListener('click', function () {
+          failState = !failState
+        })
+      })()
+    </script>
+  </body>
+</html>

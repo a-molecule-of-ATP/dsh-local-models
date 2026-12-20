@@ -1,0 +1,282 @@
+import fs from 'node:fs'
+import net from 'node:net'
+import path from 'node:path'
+import { spawn, spawnSync } from 'node:child_process'
+import { logPath, stateDir } from './store.js'
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function tailFile(file, bytes) {
+  try {
+    const stat = fs.statSync(file)
+    const size = stat.size
+    const want = Math.min(Math.max(0, bytes), size)
+    if (want === 0) return ''
+    const fd = fs.openSync(file, 'r')
+    try {
+      const buffer = Buffer.allocUnsafe(want)
+      fs.readSync(fd, buffer, 0, want, size - want)
+      return buffer.toString('utf8')
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    return ''
+  }
+}
+
+function killTree(pid) {
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+    } else {
+      process.kill(pid, 'SIGTERM')
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export function createSupervisor({ getEnginePath }) {
+  /** @type {Map<string, any>} */
+  const runtimes = new Map()
+
+  function snapshot(id) {
+    const rt = runtimes.get(id)
+    if (!rt) {
+      return { state: 'stopped', pid: null, port: null, contextWindow: null, startedAt: null, lastError: null }
+    }
+    return {
+      state: rt.state,
+      pid: rt.pid,
+      port: rt.port,
+      contextWindow: rt.contextWindow,
+      startedAt: rt.startedAt,
+      lastError: rt.lastError,
+    }
+  }
+
+  function listRuntime() {
+    const out = {}
+    for (const id of runtimes.keys()) out[id] = snapshot(id)
+    return out
+  }
+
+  function buildArgs(model, port) {
+    const args = [
+      '-m', model.gguf,
+      ...(model.mmproj ? ['--mmproj', model.mmproj] : []),
+      '-c', String(model.contextWindow),
+      '-ngl', '99',
+      '-fa', 'on',
+      '-ctk', 'q8_0',
+      '-ctv', 'q8_0',
+      '-np', '1',
+      '--host', '127.0.0.1',
+      '--port', String(port),
+      '--jinja',
+      '--no-webui',
+      '--metrics',
+      ...(Array.isArray(model.extraArgs) ? model.extraArgs : []),
+    ]
+    return args
+  }
+
+  async function waitReady(rt, port, timeoutMs) {
+    const deadline = Date.now() + timeoutMs
+    const url = `http://127.0.0.1:${port}/v1/models`
+    while (Date.now() < deadline) {
+      if (rt.child.exitCode !== null || rt.exited) {
+        throw new Error(`llama-server 提前退出（code=${rt.child.exitCode ?? 'unknown'}）\n${tailFile(rt.logFile, 1500)}`)
+      }
+      try {
+        const response = await fetch(url, { method: 'GET' })
+        if (response.ok) return
+      } catch {
+        /* not ready yet */
+      }
+      await sleep(400)
+    }
+    throw new Error(`等待 llama-server 就绪超时（${Math.round(timeoutMs / 1000)}s）`)
+  }
+
+  async function start(model) {
+    const existing = runtimes.get(model.id)
+    if (existing?.state === 'running') return snapshot(model.id)
+    if (existing?.state === 'starting' && existing.readyPromise) {
+      await existing.readyPromise
+      return snapshot(model.id)
+    }
+    if (existing?.state === 'stopping' && existing.stopPromise) await existing.stopPromise
+
+    const enginePath = String(getEnginePath() ?? '').trim()
+    if (enginePath.length === 0) throw new Error('未配置 llama-server 引擎路径（enginePath）')
+    if (!fs.existsSync(enginePath)) throw new Error(`找不到 llama-server 引擎：${enginePath}`)
+    if (!fs.existsSync(model.gguf)) throw new Error(`找不到模型文件：${model.gguf}`)
+    if (model.mmproj && !fs.existsSync(model.mmproj)) throw new Error(`找不到视觉投影文件：${model.mmproj}`)
+
+    const port = await freePort()
+    const dir = path.join(stateDir(), 'logs')
+    fs.mkdirSync(dir, { recursive: true })
+    const logFile = logPath(model.id)
+    const logStream = fs.createWriteStream(logFile, { flags: 'a' })
+    const args = buildArgs(model, port)
+    logStream.write(`\n[${new Date().toISOString()}] spawn ${enginePath} ${args.join(' ')}\n`)
+
+    const rt = {
+      id: model.id,
+      state: 'starting',
+      pid: null,
+      port,
+      contextWindow: model.contextWindow,
+      startedAt: null,
+      lastError: null,
+      child: null,
+      logFile,
+      logStream,
+      exited: false,
+      readyPromise: null,
+      stopPromise: null,
+    }
+    runtimes.set(model.id, rt)
+
+    let child
+    try {
+      child = spawn(enginePath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    } catch (error) {
+      rt.state = 'error'
+      rt.lastError = String(error?.message ?? error)
+      logStream.end()
+      throw new Error(`无法启动 llama-server：${rt.lastError}`)
+    }
+    rt.child = child
+    rt.pid = child.pid ?? null
+    const append = (chunk) => {
+      try {
+        logStream.write(chunk)
+      } catch {
+        /* ignore log errors */
+      }
+    }
+    child.stdout?.on('data', append)
+    child.stderr?.on('data', append)
+    child.once('error', (error) => {
+      rt.exited = true
+      if (rt.state === 'starting' || rt.state === 'running') {
+        rt.state = 'error'
+        rt.lastError = String(error?.message ?? error)
+      }
+    })
+    child.once('exit', (code, signal) => {
+      rt.exited = true
+      rt.child.exitCode = code
+      const wasStopping = rt.state === 'stopping' || rt.stopRequested === true
+      if (wasStopping) {
+        rt.state = 'stopped'
+        rt.pid = null
+        rt.port = null
+        rt.exited = false
+      } else if (rt.state === 'running' || rt.state === 'starting') {
+        rt.state = 'error'
+        rt.lastError = `llama-server 意外退出（code=${code ?? 'null'}, signal=${signal ?? 'null'}）\n${tailFile(logFile, 1200)}`
+      }
+      try {
+        logStream.end()
+      } catch {
+        /* ignore */
+      }
+      if (rt.resolveStop) rt.resolveStop()
+    })
+
+    rt.readyPromise = (async () => {
+      try {
+        await waitReady(rt, port, 120000)
+        if (rt.state !== 'starting') throw new Error(rt.lastError ?? 'llama-server 启动被中断')
+        rt.state = 'running'
+        rt.startedAt = Date.now()
+      } catch (error) {
+        rt.state = 'error'
+        rt.lastError = String(error?.message ?? error)
+        if (rt.pid !== null) killTree(rt.pid)
+        throw error
+      }
+    })()
+    try {
+      await rt.readyPromise
+    } finally {
+      rt.readyPromise = null
+    }
+    return snapshot(model.id)
+  }
+
+  async function stop(id) {
+    const rt = runtimes.get(id)
+    if (!rt) return
+    if (rt.readyPromise) {
+      try {
+        await rt.readyPromise
+      } catch {
+        /* start failed */
+      }
+    }
+    if (rt.pid === null || rt.exited || rt.state === 'stopped') {
+      rt.state = 'stopped'
+      rt.pid = null
+      rt.port = null
+      return
+    }
+    rt.state = 'stopping'
+    rt.stopRequested = true
+    const pid = rt.pid
+    rt.stopPromise = new Promise((resolve) => {
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        rt.stopPromise = null
+        resolve()
+      }
+      rt.resolveStop = finish
+      const timer = setTimeout(() => {
+        killTree(pid)
+        finish()
+      }, 8000)
+      killTree(pid)
+      rt.child.once('exit', finish)
+    })
+    await rt.stopPromise
+    rt.state = 'stopped'
+    rt.pid = null
+    rt.port = null
+    try {
+      rt.logStream.end()
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function stopAll() {
+    for (const id of [...runtimes.keys()]) {
+      try {
+        await stop(id)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  return { start, stop, stopAll, snapshot, listRuntime }
+}

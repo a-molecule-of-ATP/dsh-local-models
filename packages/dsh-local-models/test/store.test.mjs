@@ -1,0 +1,199 @@
+// Validation and persistence tests for lib/store.js (validateModel / loadConfig / saveConfig).
+// All persistence happens in a per-test temp directory via DSH_LOCAL_MODELS_STATE_DIR.
+import test, { beforeEach, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { loadLib, makeTempDir, removeDir } from './helpers.mjs'
+
+const { validateModel, loadConfig, saveConfig } = await loadLib('store.js')
+
+let previousStateDir
+let tempStateDir
+
+beforeEach(() => {
+  previousStateDir = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  tempStateDir = makeTempDir('dsh-local-models-store-')
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = tempStateDir
+})
+
+afterEach(() => {
+  if (previousStateDir === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+  else process.env.DSH_LOCAL_MODELS_STATE_DIR = previousStateDir
+  if (tempStateDir) removeDir(tempStateDir)
+})
+
+const validModel = {
+  id: 'qwen3.5-4b',
+  name: 'Qwen3.5 4B 视觉',
+  gguf: 'C:/models/qwen3.5-4b.gguf',
+  mmproj: 'C:/models/qwen3.5-4b-mmproj.gguf',
+  contextWindow: 32768,
+  maxTokens: 4096,
+  vision: true,
+  thinking: 'toggle',
+  extraArgs: ['--no-mmap', '--flash-attn'],
+}
+
+function expectThrows(input, pattern, label) {
+  assert.throws(() => validateModel(input), (error) => error instanceof Error && error.message.length > 0, label)
+  if (pattern) {
+    assert.throws(() => validateModel(input), pattern, label)
+  }
+}
+
+test('validateModel：完整合法模型规范化并保留全部字段', () => {
+  const model = validateModel({ ...validModel, gguf: `  ${validModel.gguf}  ` })
+  assert.deepEqual(model, { ...validModel, gguf: validModel.gguf })
+})
+
+test('validateModel：最小模型补全默认值', () => {
+  const model = validateModel({ id: 'mini', gguf: 'C:/models/mini.gguf' })
+  assert.equal(model.id, 'mini')
+  assert.equal(model.name, 'mini')
+  assert.equal(model.gguf, 'C:/models/mini.gguf')
+  assert.equal(model.mmproj, null)
+  assert.equal(model.vision, false)
+  assert.equal(model.thinking, 'toggle')
+  assert.deepEqual(model.extraArgs, [])
+  assert.ok(Number.isInteger(model.contextWindow) && model.contextWindow > 0)
+  assert.ok(Number.isInteger(model.maxTokens) && model.maxTokens > 0)
+  assert.ok(model.maxTokens <= model.contextWindow)
+})
+
+test('validateModel：mmproj 为空串/空白/省略都归一为 null', () => {
+  for (const mmproj of [undefined, null, '', '   ']) {
+    const model = validateModel({ id: 'm1', gguf: 'C:/m/1.gguf', mmproj })
+    assert.equal(model.mmproj, null, `mmproj=${JSON.stringify(mmproj)}`)
+  }
+  assert.equal(validateModel({ id: 'm1', gguf: 'C:/m/1.gguf', mmproj: ' C:/m/p.gguf ' }).mmproj, 'C:/m/p.gguf')
+})
+
+test('validateModel：合法 id 边界（1 字符、64 字符、点/下划线/短横线）', () => {
+  for (const id of ['a', 'A', '0', '0start', 'qwen3.5-4b', 'A_1.b-c', 'a'.repeat(64)]) {
+    assert.equal(validateModel({ id, gguf: 'C:/m/x.gguf' }).id, id)
+  }
+})
+
+test('validateModel：拒绝非法 id', () => {
+  const badIds = ['', '   ', 'bad id', '-leading', '.leading', '_leading', 'a/b', 'a\\b', 'a:b', 'a b', '模型', 'a'.repeat(65)]
+  for (const id of badIds) {
+    expectThrows({ id, gguf: 'C:/m/x.gguf' }, undefined, `id=${JSON.stringify(id)}`)
+  }
+  expectThrows({ gguf: 'C:/m/x.gguf' }, undefined, '缺少 id')
+  expectThrows(null, undefined, 'null 输入')
+  expectThrows([], undefined, '数组输入')
+  expectThrows('model', undefined, '字符串输入')
+})
+
+test('validateModel：拒绝非法 thinking，接受 toggle/always/none', () => {
+  for (const thinking of ['toggle', 'always', 'none']) {
+    assert.equal(validateModel({ id: 'm1', gguf: 'C:/m/1.gguf', thinking }).thinking, thinking)
+  }
+  for (const thinking of ['auto', 'TOGGLE', 'Always', 'off', 'true', '', 'null']) {
+    expectThrows({ id: 'm1', gguf: 'C:/m/1.gguf', thinking }, undefined, `thinking=${JSON.stringify(thinking)}`)
+  }
+})
+
+test('validateModel：拒绝空 gguf / 缺失 gguf / 非对象', () => {
+  for (const gguf of [undefined, null, '', '   ']) {
+    expectThrows({ id: 'm1', gguf }, undefined, `gguf=${JSON.stringify(gguf)}`)
+  }
+  expectThrows({ id: 'm1' }, undefined, '缺 gguf')
+})
+
+test('validateModel：extraArgs 只接受数组且每个参数以 - 开头', () => {
+  assert.deepEqual(validateModel({ id: 'm1', gguf: 'C:/m/1.gguf', extraArgs: ['--no-mmap'] }).extraArgs, ['--no-mmap'])
+  assert.deepEqual(validateModel({ id: 'm1', gguf: 'C:/m/1.gguf', extraArgs: ['--no-mmap', '', '   '] }).extraArgs, ['--no-mmap'])
+  expectThrows({ id: 'm1', gguf: 'C:/m/1.gguf', extraArgs: '--no-mmap' }, undefined, 'extraArgs 非数组')
+  expectThrows({ id: 'm1', gguf: 'C:/m/1.gguf', extraArgs: ['threads'] }, undefined, '不以 - 开头的值')
+  expectThrows({ id: 'm1', gguf: 'C:/m/1.gguf', extraArgs: [8] }, undefined, '数字参数')
+})
+
+test('validateModel：拒绝非正的 contextWindow / maxTokens', () => {
+  for (const contextWindow of [0, -1, -32768]) {
+    expectThrows({ id: 'm1', gguf: 'C:/m/1.gguf', contextWindow }, undefined, `contextWindow=${contextWindow}`)
+  }
+  for (const maxTokens of [0, -1, -4096]) {
+    expectThrows({ id: 'm1', gguf: 'C:/m/1.gguf', maxTokens }, undefined, `maxTokens=${maxTokens}`)
+  }
+})
+
+test('loadConfig：目录/文件不存在时返回默认配置', () => {
+  const config = loadConfig()
+  assert.deepEqual(config, { version: 1, enginePath: '', idleMinutes: 10, autoStartOnRequest: true, models: [] })
+})
+
+test('saveConfig/loadConfig：临时目录往返一致，写入 <stateDir>/config.json 且无临时文件残留', () => {
+  const config = {
+    version: 1,
+    enginePath: 'D:/llama-poc/engine/llama-server.exe',
+    idleMinutes: 15,
+    autoStartOnRequest: false,
+    models: [
+      validModel,
+      {
+        id: 'text-7b',
+        name: 'Text 7B',
+        gguf: 'C:/models/text-7b.gguf',
+        mmproj: null,
+        contextWindow: 8192,
+        maxTokens: 2048,
+        vision: false,
+        thinking: 'always',
+        extraArgs: [],
+      },
+    ],
+  }
+  const saved = saveConfig(config)
+  assert.deepEqual(saved, config)
+
+  const file = path.join(tempStateDir, 'config.json')
+  assert.equal(fs.existsSync(file), true, 'config.json 应写入 DSH_LOCAL_MODELS_STATE_DIR')
+  const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.deepEqual(onDisk, config)
+
+  const leftovers = fs.readdirSync(tempStateDir).filter((name) => name !== 'config.json')
+  assert.deepEqual(leftovers, [], '原子写不应留下临时文件')
+
+  const loaded = loadConfig()
+  assert.deepEqual(loaded, config)
+})
+
+test('saveConfig 覆盖旧配置：第二次保存后只保留新内容', () => {
+  saveConfig({
+    version: 1,
+    enginePath: 'D:/a/llama-server.exe',
+    idleMinutes: 10,
+    autoStartOnRequest: true,
+    models: [validModel, { ...validModel, id: 'second-model' }],
+  })
+  const next = saveConfig({ version: 1, enginePath: 'D:/b/llama-server.exe', idleMinutes: 0, autoStartOnRequest: false, models: [] })
+  assert.deepEqual(loadConfig(), next)
+  assert.equal(loadConfig().models.length, 0)
+  assert.equal(loadConfig().enginePath, 'D:/b/llama-server.exe')
+  assert.deepEqual(fs.readdirSync(tempStateDir).filter((name) => name !== 'config.json'), [])
+})
+
+test('loadConfig：config.json 损坏时安全退回默认配置而不抛异常', () => {
+  fs.writeFileSync(path.join(tempStateDir, 'config.json'), '{ this is not json', 'utf8')
+  const config = loadConfig()
+  assert.equal(config.version, 1)
+  assert.deepEqual(config.models, [])
+})
+
+test('loadConfig：磁盘上的非法模型条目被跳过，合法条目保留', () => {
+  const onDisk = {
+    version: 1,
+    enginePath: 'D:/engine/llama-server.exe',
+    idleMinutes: 5,
+    autoStartOnRequest: false,
+    models: [validModel, { id: 'bad id', gguf: 'C:/m/x.gguf' }, { id: 'ok-2', gguf: 'C:/m/2.gguf', thinking: 'none' }],
+  }
+  fs.writeFileSync(path.join(tempStateDir, 'config.json'), JSON.stringify(onDisk), 'utf8')
+  const config = loadConfig()
+  assert.deepEqual(config.models.map((m) => m.id), [validModel.id, 'ok-2'])
+  assert.equal(config.enginePath, 'D:/engine/llama-server.exe')
+  assert.equal(config.idleMinutes, 5)
+  assert.equal(config.autoStartOnRequest, false)
+})

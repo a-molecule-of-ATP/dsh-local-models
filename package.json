@@ -1,0 +1,17 @@
+{
+  "name": "dsh-local-models-repo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local GGUF models inside DSH: llama.cpp runtime adapter and per-model slim profiles",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "verify": "node packages/dsh-local-models/test/verify.mjs",
+    "link-dev": "node scripts/link-dev.mjs",
+    "seed-dev": "node scripts/seed-dev-state.mjs"
+  },
+  "author": "dafeiyu",
+  "license": "MIT"
+}

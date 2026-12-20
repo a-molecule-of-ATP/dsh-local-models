@@ -1,0 +1,49 @@
+{
+  "name": "dsh-local-models",
+  "version": "0.1.0",
+  "description": "在 DSH 内托管本地 GGUF 模型：llama.cpp 引擎管理、模型库、进程启停与 OpenAI 兼容对话适配器。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/",
+    "icon.svg",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    },
+    "engines": {
+      "dsh": ">=0.3.0-rc.1"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "llama.cpp",
+    "gguf",
+    "local-llm"
+  ],
+  "license": "MIT",
+  "author": "dafeiyu"
+}

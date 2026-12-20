@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "本地模型",
+    "description": "在 DSH 内托管本地 GGUF 模型：llama.cpp 引擎管理、模型库、进程启停与对话适配器。"
+  }
+}

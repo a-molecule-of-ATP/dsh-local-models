@@ -1,0 +1,893 @@
+/**
+ * dsh-local-models 客户端面板（Phase 1）。
+ *
+ * 挂在 DSH Web「插件」页的 `plugins.tab` 槽位上，作为「本地模型」标签页出现。
+ * 浏览器里拿不到 cordis 服务，所有读写都走宿主注册的 HTTP bridge（全部 POST，
+ * JSON）：`/api/dsh-local-models/<route>`，路由与响应形状见 docs/CONTRACT-phase1.md §2。
+ *
+ * 功能（只做 Phase 1 最小可用，不做导入向导 / 引擎下载）：
+ *   - 顶部标题 + 引擎路径与是否存在（正常 / 未找到）
+ *   - 模型卡：名称、id、上下文 -c 可编辑保存、运行状态（含端口 / PID）、启动 / 停止 / 删除
+ *   - 空态提示 + 刷新
+ *   - 全局设置：空闲卸载分钟数（idleMinutes）可改保存
+ *   - 挂载即拉 /state，之后每 2 秒轮询一次（页面不可见时跳过），操作成功后重拉
+ *   - 所有请求带 AbortController 超时：state 15s、start 150s、其它 60s
+ *
+ * 约定：
+ *   - 样式只用内联样式 + 宿主 CSS 变量（--card、--muted、--border、--foreground、
+ *     --muted-foreground、--status-* / --status-*-surface、--border-radius-md/lg），
+ *     不写死颜色、不用渐变与阴影。
+ *   - 不用 JSX，全部 React.createElement；不引入宿主 UI 组件包，只用 require('react')。
+ *   - 容错：state 缺字段、接口失败、宿主没给 slots 都不能让页面白屏。
+ *   - 文案只有中文。
+ */
+
+const LOCAL_MODELS_MODULE = {
+  id: 'dsh-local-models',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+
+    const BRIDGE = '/api/dsh-local-models'
+    const POLL_MS = 2000
+    // fetch 没有默认超时：/state 给 15s，/start 要等引擎就绪（宿主最多等 120s）给 150s，其余 60s。
+    const TIMEOUT_STATE_MS = 15000
+    const TIMEOUT_START_MS = 150000
+    const TIMEOUT_DEFAULT_MS = 60000
+
+    const RUNTIME_LABELS = {
+      stopped: '已停止',
+      starting: '启动中',
+      running: '运行中',
+      stopping: '停止中',
+      error: '出错',
+    }
+    const RUNTIME_TONES = {
+      stopped: 'neutral',
+      starting: 'warning',
+      running: 'success',
+      stopping: 'warning',
+      error: 'danger',
+    }
+    const TONE_COLORS = {
+      success: {
+        color: 'var(--status-success)',
+        background: 'var(--status-success-surface)',
+        borderColor: 'var(--status-success)',
+      },
+      warning: {
+        color: 'var(--status-warning)',
+        background: 'var(--status-warning-surface)',
+        borderColor: 'var(--status-warning)',
+      },
+      danger: {
+        color: 'var(--status-danger)',
+        background: 'var(--status-danger-surface)',
+        borderColor: 'var(--status-danger)',
+      },
+      info: {
+        color: 'var(--status-info)',
+        background: 'var(--status-info-surface)',
+        borderColor: 'var(--status-info)',
+      },
+      neutral: {
+        color: 'var(--muted-foreground)',
+        background: 'var(--muted)',
+        borderColor: 'var(--border)',
+      },
+    }
+
+    const S = {
+      page: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '16px',
+        padding: '20px 24px',
+        boxSizing: 'border-box',
+        width: '100%',
+        maxWidth: '960px',
+        color: 'var(--foreground)',
+        fontSize: '13px',
+        lineHeight: 1.5,
+      },
+      headerRow: {
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: '12px',
+        flexWrap: 'wrap',
+      },
+      header: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
+      grow: { flex: '1 1 auto' },
+      title: {
+        margin: 0,
+        fontSize: '20px',
+        fontWeight: 600,
+        color: 'var(--foreground)',
+        lineHeight: 1.3,
+      },
+      subtitle: { margin: 0, fontSize: '13px', color: 'var(--muted-foreground)' },
+      offline: { fontSize: '12px', color: 'var(--status-warning)', alignSelf: 'center' },
+      card: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px',
+        boxSizing: 'border-box',
+        padding: '12px 16px',
+        background: 'var(--card)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--border-radius-lg)',
+      },
+      cardTitle: { fontSize: '14px', fontWeight: 600, color: 'var(--foreground)' },
+      list: { display: 'flex', flexDirection: 'column', gap: '12px' },
+      row: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        flexWrap: 'wrap',
+        minWidth: 0,
+      },
+      name: { fontSize: '15px', fontWeight: 600, color: 'var(--foreground)' },
+      idChip: {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: '12px',
+        padding: '1px 6px',
+        color: 'var(--muted-foreground)',
+        background: 'var(--muted)',
+        borderRadius: 'var(--border-radius-md)',
+      },
+      muted: { fontSize: '12px', color: 'var(--muted-foreground)' },
+      label: { fontSize: '13px', color: 'var(--foreground)' },
+      path: {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: '12px',
+        color: 'var(--muted-foreground)',
+        overflowWrap: 'anywhere',
+        wordBreak: 'break-all',
+      },
+      pill: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: '1px 8px',
+        fontSize: '12px',
+        lineHeight: 1.5,
+        whiteSpace: 'nowrap',
+        border: '1px solid transparent',
+        borderRadius: 'var(--border-radius-md)',
+      },
+      button: {
+        font: 'inherit',
+        fontSize: '13px',
+        lineHeight: 1.4,
+        padding: '4px 12px',
+        color: 'var(--foreground)',
+        background: 'var(--muted)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--border-radius-md)',
+        cursor: 'pointer',
+        whiteSpace: 'nowrap',
+      },
+      buttonPrimary: { fontWeight: 600 },
+      buttonDanger: { color: 'var(--status-danger)', borderColor: 'var(--status-danger)' },
+      buttonDisabled: { opacity: 0.5, cursor: 'not-allowed' },
+      input: {
+        font: 'inherit',
+        fontSize: '13px',
+        width: '120px',
+        boxSizing: 'border-box',
+        padding: '4px 8px',
+        color: 'var(--foreground)',
+        background: 'var(--card)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--border-radius-md)',
+      },
+      errorText: {
+        fontSize: '12px',
+        color: 'var(--status-danger)',
+        whiteSpace: 'pre-wrap',
+        overflowWrap: 'anywhere',
+      },
+      errorBar: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        padding: '8px 12px',
+        fontSize: '13px',
+        color: 'var(--status-danger)',
+        background: 'var(--status-danger-surface)',
+        border: '1px solid var(--status-danger)',
+        borderRadius: 'var(--border-radius-md)',
+        overflowWrap: 'anywhere',
+      },
+      successBar: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        padding: '8px 12px',
+        fontSize: '13px',
+        color: 'var(--status-success)',
+        background: 'var(--status-success-surface)',
+        border: '1px solid var(--status-success)',
+        borderRadius: 'var(--border-radius-md)',
+        overflowWrap: 'anywhere',
+      },
+      barClose: {
+        font: 'inherit',
+        fontSize: '12px',
+        padding: '0 4px',
+        color: 'inherit',
+        background: 'transparent',
+        border: 'none',
+        cursor: 'pointer',
+        textDecoration: 'underline',
+        whiteSpace: 'nowrap',
+      },
+      emptyCard: { alignItems: 'center', padding: '28px 16px', textAlign: 'center', gap: '8px' },
+      emptyTitle: { fontSize: '15px', fontWeight: 600, color: 'var(--foreground)' },
+    }
+
+    function describeError(error) {
+      if (error && typeof error.message === 'string' && error.message) return error.message
+      if (typeof error === 'string' && error) return error
+      return '未知错误'
+    }
+
+    function timeoutFor(route) {
+      if (route === 'state') return TIMEOUT_STATE_MS
+      if (route === 'start') return TIMEOUT_START_MS
+      return TIMEOUT_DEFAULT_MS
+    }
+
+    /**
+     * 调一条 bridge 路由。成功后返回 payload；HTTP 非 2xx、payload.ok === false、
+     * 超时、网络失败都抛带中文信息的 Error。
+     */
+    async function call(route, body) {
+      const limitMs = timeoutFor(route)
+      const controller = typeof AbortController === 'function' ? new AbortController() : null
+      const timer = controller === null ? null : setTimeout(() => controller.abort(), limitMs)
+      const aborted = (error) => {
+        if (error && error.name === 'AbortError') return true
+        return controller !== null && controller.signal.aborted === true
+      }
+      const timeoutError = () => {
+        const error = new Error('请求超时（' + Math.round(limitMs / 1000) + ' 秒未响应）：' + route)
+        error.timeout = true
+        return error
+      }
+      try {
+        if (typeof fetch !== 'function') throw new Error('当前环境不支持 fetch，无法访问本地模型接口')
+        let response
+        try {
+          response = await fetch(BRIDGE + '/' + route, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body === undefined ? {} : body),
+            ...(controller === null ? {} : { signal: controller.signal }),
+          })
+        } catch (error) {
+          if (aborted(error)) throw timeoutError()
+          throw new Error('无法连接本地模型接口（' + route + '）：' + describeError(error))
+        }
+        let rawText = ''
+        try {
+          rawText = await response.text()
+        } catch (error) {
+          if (aborted(error)) throw timeoutError()
+          rawText = ''
+        }
+        let payload = null
+        if (rawText) {
+          try {
+            payload = JSON.parse(rawText)
+          } catch (error) {
+            payload = null
+          }
+        }
+        if (!response.ok) {
+          const detail =
+            payload && typeof payload.error === 'string' && payload.error
+              ? payload.error
+              : 'HTTP ' + response.status
+          throw new Error(detail)
+        }
+        if (!payload || typeof payload !== 'object') {
+          throw new Error('接口返回了无法解析的数据（' + route + '）')
+        }
+        if (payload.ok === false) {
+          throw new Error(
+            typeof payload.error === 'string' && payload.error ? payload.error : '操作失败（' + route + '）',
+          )
+        }
+        return payload
+      } finally {
+        if (timer !== null) clearTimeout(timer)
+      }
+    }
+
+    function finiteNumber(value) {
+      return typeof value === 'number' && Number.isFinite(value) ? value : null
+    }
+
+    function asString(value) {
+      return typeof value === 'string' ? value : ''
+    }
+
+    function normalizeModel(raw, index) {
+      if (!raw || typeof raw !== 'object') return null
+      const source = Array.isArray(raw) ? {} : raw
+      const runtimeRaw =
+        source.runtime && typeof source.runtime === 'object' && !Array.isArray(source.runtime)
+          ? source.runtime
+          : {}
+      const id = asString(source.id)
+      const name = asString(source.name)
+      return {
+        raw: source,
+        key: id !== '' ? id : '__model_' + index,
+        id,
+        name: name !== '' ? name : id !== '' ? id : '未命名模型',
+        gguf: asString(source.gguf),
+        vision: source.vision === true,
+        thinking: asString(source.thinking),
+        contextWindow: finiteNumber(source.contextWindow),
+        maxTokens: finiteNumber(source.maxTokens),
+        runtime: {
+          state: typeof runtimeRaw.state === 'string' && runtimeRaw.state ? runtimeRaw.state : 'stopped',
+          pid: finiteNumber(runtimeRaw.pid),
+          port: finiteNumber(runtimeRaw.port),
+          contextWindow: finiteNumber(runtimeRaw.contextWindow),
+          startedAt: runtimeRaw.startedAt === undefined || runtimeRaw.startedAt === null ? null : runtimeRaw.startedAt,
+          lastError: typeof runtimeRaw.lastError === 'string' && runtimeRaw.lastError ? runtimeRaw.lastError : null,
+        },
+      }
+    }
+
+    function normalizeState(raw) {
+      const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+      const engineRaw =
+        source.engine && typeof source.engine === 'object' && !Array.isArray(source.engine) ? source.engine : {}
+      const models = []
+      if (Array.isArray(source.models)) {
+        for (let index = 0; index < source.models.length; index += 1) {
+          const model = normalizeModel(source.models[index], index)
+          if (model !== null) models.push(model)
+        }
+      }
+      return {
+        engine: {
+          path: asString(engineRaw.path),
+          exists: engineRaw.exists === true,
+          runningModelId: typeof engineRaw.runningModelId === 'string' && engineRaw.runningModelId ? engineRaw.runningModelId : null,
+        },
+        idleMinutes: finiteNumber(source.idleMinutes),
+        autoStartOnRequest:
+          typeof source.autoStartOnRequest === 'boolean' ? source.autoStartOnRequest : null,
+        models,
+      }
+    }
+
+    /** 保存模型时提交整张配置对象：复制原对象、去掉只读的 runtime、改 contextWindow。 */
+    function modelForSave(raw, id, contextWindow) {
+      const copy = {}
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const key of Object.keys(raw)) {
+          if (key === 'runtime') continue
+          copy[key] = raw[key]
+        }
+      }
+      if (typeof copy.id !== 'string' || copy.id === '') copy.id = id
+      copy.contextWindow = contextWindow
+      return copy
+    }
+
+    function toneStyle(base, tone) {
+      return { ...base, ...(TONE_COLORS[tone] || TONE_COLORS.neutral) }
+    }
+
+    function pill(text, tone) {
+      return h('span', { style: toneStyle(S.pill, tone) }, text)
+    }
+
+    function uiButton(label, onClick, options) {
+      const opts = options || {}
+      const style = { ...S.button }
+      if (opts.variant === 'primary') Object.assign(style, S.buttonPrimary)
+      if (opts.variant === 'danger') Object.assign(style, S.buttonDanger)
+      if (opts.disabled) Object.assign(style, S.buttonDisabled)
+      const props = {
+        type: 'button',
+        style,
+        onClick,
+        disabled: !!opts.disabled,
+      }
+      if (typeof opts.title === 'string' && opts.title) props.title = opts.title
+      if (typeof opts.label === 'string' && opts.label) props['aria-label'] = opts.label
+      return h('button', props, label)
+    }
+
+    function LocalModelsTab() {
+      const [data, setData] = React.useState(null)
+      const [loading, setLoading] = React.useState(true)
+      const [message, setMessage] = React.useState(null)
+      const [busy, setBusy] = React.useState(null)
+      const [offline, setOffline] = React.useState(false)
+      const [drafts, setDrafts] = React.useState({})
+      const [idleDraft, setIdleDraft] = React.useState('')
+
+      const busyRef = React.useRef(null)
+      const seqRef = React.useRef(0)
+      const mountedRef = React.useRef(false)
+      const idleDirtyRef = React.useRef(false)
+
+      const loadState = React.useCallback(async (options) => {
+        const opts = options || {}
+        const silent = opts.silent === true
+        const manual = opts.manual === true
+        if (manual) {
+          if (busyRef.current !== null) return
+          busyRef.current = 'reload'
+          setBusy('reload')
+        }
+        const seq = ++seqRef.current
+        try {
+          const payload = await call('state', {})
+          if (!mountedRef.current) return
+          if (!payload.state || typeof payload.state !== 'object') {
+            throw new Error('接口返回缺少 state 字段')
+          }
+          // 有更新的请求已经发出（例如轮询）：丢弃这次较旧的结果。
+          if (seq !== seqRef.current) return
+          setData(normalizeState(payload.state))
+          setOffline(false)
+        } catch (error) {
+          if (!mountedRef.current) return
+          if (silent) {
+            // 轮询失败只标记连接状态，不弹错误条，避免每 2 秒刷一条。
+            setOffline(true)
+          } else {
+            setMessage({ tone: 'error', text: '读取状态失败：' + describeError(error) })
+            setOffline(true)
+          }
+        } finally {
+          if (mountedRef.current) {
+            if (manual && busyRef.current === 'reload') {
+              busyRef.current = null
+              setBusy(null)
+            }
+            if (!silent) setLoading(false)
+          }
+        }
+      }, [])
+
+      React.useEffect(() => {
+        mountedRef.current = true
+        loadState({})
+        const timer = setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return
+          loadState({ silent: true })
+        }, POLL_MS)
+        return () => {
+          mountedRef.current = false
+          clearInterval(timer)
+        }
+      }, [loadState])
+
+      // 模型列表变化时，为还没有草稿的模型初始化上下文输入框；不覆盖正在编辑的值。
+      React.useEffect(() => {
+        if (data === null) return
+        setDrafts((prev) => {
+          const previous = prev || {}
+          const next = {}
+          let changed = false
+          const seen = {}
+          for (const model of data.models) {
+            seen[model.key] = true
+            if (Object.prototype.hasOwnProperty.call(previous, model.key)) {
+              next[model.key] = previous[model.key]
+            } else {
+              next[model.key] = model.contextWindow === null ? '' : String(model.contextWindow)
+              changed = true
+            }
+          }
+          for (const key of Object.keys(previous)) {
+            if (!seen[key]) changed = true
+          }
+          return changed ? next : prev
+        })
+      }, [data])
+
+      // 空闲分钟数：用户正在编辑时不覆盖；否则跟随宿主状态。
+      React.useEffect(() => {
+        if (data === null) return
+        if (idleDirtyRef.current) return
+        const next = data.idleMinutes === null ? '' : String(data.idleMinutes)
+        setIdleDraft((prev) => (prev === next ? prev : next))
+      }, [data])
+
+      const runTask = React.useCallback(
+        async (key, work) => {
+          if (busyRef.current !== null) return
+          busyRef.current = key
+          setBusy(key)
+          setMessage(null)
+          let ok = false
+          try {
+            const outcome = await work()
+            if (mountedRef.current) {
+              ok = true
+              if (outcome && typeof outcome.message === 'string' && outcome.message) {
+                setMessage({ tone: 'success', text: outcome.message })
+              }
+            }
+          } catch (error) {
+            if (mountedRef.current) {
+              setMessage({ tone: 'error', text: describeError(error) })
+            }
+          }
+          // 成功后按契约重新拉 /state（失败会显示错误条）；失败时静默刷新，尽量反映半成功状态。
+          await loadState(ok ? {} : { silent: true })
+          if (busyRef.current === key) {
+            busyRef.current = null
+            if (mountedRef.current) setBusy(null)
+          }
+        },
+        [loadState],
+      )
+
+      const onRefresh = React.useCallback(() => {
+        if (busyRef.current !== null) return
+        setMessage(null)
+        loadState({ manual: true })
+      }, [loadState])
+
+      const onStart = React.useCallback(
+        (model) => {
+          runTask('start:' + model.key, async () => {
+            if (!model.id) throw new Error('模型缺少 id，无法启动')
+            await call('start', { id: model.id })
+            return { message: '已启动：' + model.name }
+          })
+        },
+        [runTask],
+      )
+
+      const onStop = React.useCallback(
+        (model) => {
+          runTask('stop:' + model.key, async () => {
+            if (!model.id) throw new Error('模型缺少 id，无法停止')
+            await call('stop', { id: model.id })
+            return { message: '已停止：' + model.name }
+          })
+        },
+        [runTask],
+      )
+
+      const onSaveModel = React.useCallback(
+        (model) => {
+          runTask('save:' + model.key, async () => {
+            if (!model.id) throw new Error('模型缺少 id，无法保存')
+            const text = String(drafts[model.key] === undefined ? '' : drafts[model.key]).trim()
+            const value = Number(text)
+            if (text === '' || !Number.isInteger(value) || value <= 0) {
+              throw new Error('上下文长度需为正整数')
+            }
+            await call('save-model', { model: modelForSave(model.raw, model.id, value) })
+            if (mountedRef.current) {
+              setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(value) }))
+            }
+            return { message: '已保存上下文：' + model.name + ' → ' + value }
+          })
+        },
+        [drafts, runTask],
+      )
+
+      const onDelete = React.useCallback(
+        (model) => {
+          if (busyRef.current !== null) return
+          const caption = model.name + (model.id ? '（' + model.id + '）' : '')
+          if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+            const confirmed = window.confirm(
+              '确定删除模型「' +
+                caption +
+                '」吗？\n只会移除配置；若正在运行会先停止，磁盘上的 GGUF 文件不会被删除。',
+            )
+            if (!confirmed) return
+          }
+          runTask('delete:' + model.key, async () => {
+            if (!model.id) throw new Error('模型缺少 id，无法删除')
+            await call('delete-model', { id: model.id })
+            if (mountedRef.current) {
+              setDrafts((prev) => {
+                if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
+                const next = { ...prev }
+                delete next[model.key]
+                return next
+              })
+            }
+            return { message: '已删除：' + model.name }
+          })
+        },
+        [runTask],
+      )
+
+      const onSaveSettings = React.useCallback(() => {
+        runTask('settings', async () => {
+          const text = String(idleDraft === undefined || idleDraft === null ? '' : idleDraft).trim()
+          const value = Number(text)
+          if (text === '' || !Number.isInteger(value) || value < 0) {
+            throw new Error('空闲卸载分钟数需为非负整数')
+          }
+          await call('save-settings', { idleMinutes: value })
+          idleDirtyRef.current = false
+          if (mountedRef.current) setIdleDraft(String(value))
+          return { message: '已保存全局设置：空闲卸载 ' + value + ' 分钟' }
+        })
+      }, [idleDraft, runTask])
+
+      const busyAny = busy !== null
+
+      const renderModelCard = (model) => {
+        const runtime = model.runtime
+        const stateLabel = RUNTIME_LABELS[runtime.state] || (runtime.state ? runtime.state : '未知')
+        const stateTone = RUNTIME_TONES[runtime.state] || 'neutral'
+        const configuredText = model.contextWindow === null ? '' : String(model.contextWindow)
+        const draft =
+          drafts[model.key] === undefined ? configuredText : String(drafts[model.key] === null ? '' : drafts[model.key])
+        const changed = draft.trim() !== configuredText
+        const canStart =
+          runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
+        const canStop = runtime.state !== 'stopped' && runtime.state !== 'stopping'
+
+        const runtimeBits = []
+        if (runtime.port !== null) runtimeBits.push('端口 ' + runtime.port)
+        if (runtime.pid !== null) runtimeBits.push('PID ' + runtime.pid)
+
+        const metaBits = []
+        if (model.vision) metaBits.push('支持图片')
+        if (model.thinking) metaBits.push('思考：' + model.thinking)
+        if (model.maxTokens !== null) metaBits.push('最大输出：' + model.maxTokens)
+
+        const labelFor = (key, idleLabel, busyLabel) => (busy === key ? busyLabel : idleLabel)
+
+        const headRow = h(
+          'div',
+          { style: S.row },
+          h('span', { style: S.name }, model.name),
+          model.id ? h('code', { style: S.idChip }, model.id) : h('span', { style: S.muted }, '（缺少 id）'),
+          h('span', { style: S.grow }),
+          runtimeBits.length > 0 ? h('span', { style: S.muted }, runtimeBits.join(' · ')) : null,
+          pill(stateLabel, stateTone),
+        )
+
+        const pathRow = model.gguf ? h('div', { style: S.path, title: model.gguf }, 'GGUF：' + model.gguf) : null
+
+        const metaRow = metaBits.length > 0 ? h('div', { style: S.muted }, metaBits.join(' · ')) : null
+
+        const contextRow = h(
+          'div',
+          { style: S.row },
+          h('label', { style: S.label, htmlFor: 'local-models-ctx-' + model.key }, '上下文 (-c)'),
+          h('input', {
+            id: 'local-models-ctx-' + model.key,
+            type: 'number',
+            step: 1024,
+            min: 1,
+            value: draft,
+            style: { ...S.input, ...(busyAny ? S.buttonDisabled : null) },
+            disabled: busyAny,
+            onChange: (event) => {
+              const value = event && event.target ? event.target.value : ''
+              setDrafts((prev) => ({ ...(prev || {}), [model.key]: value }))
+            },
+          }),
+          uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
+            variant: 'primary',
+            disabled: busyAny || !changed,
+            title: changed ? '保存上下文长度到配置' : '上下文未修改',
+          }),
+          runtime.contextWindow !== null
+            ? h('span', { style: S.muted }, '实际 -c：' + runtime.contextWindow)
+            : null,
+        )
+
+        const runtimeErrorRow = runtime.lastError
+          ? h('div', { style: S.errorText }, '最近错误：' + runtime.lastError)
+          : null
+
+        const actionRow = h(
+          'div',
+          { style: S.row },
+          uiButton(labelFor('start:' + model.key, '启动', '启动中…'), () => onStart(model), {
+            variant: 'primary',
+            disabled: busyAny || !canStart,
+          }),
+          uiButton(labelFor('stop:' + model.key, '停止', '停止中…'), () => onStop(model), {
+            disabled: busyAny || !canStop,
+          }),
+          h('span', { style: S.grow }),
+          uiButton(labelFor('delete:' + model.key, '删除', '删除中…'), () => onDelete(model), {
+            variant: 'danger',
+            disabled: busyAny,
+          }),
+        )
+
+        return h(
+          'div',
+          { key: model.key, style: S.card },
+          headRow,
+          pathRow,
+          metaRow,
+          contextRow,
+          runtimeErrorRow,
+          actionRow,
+        )
+      }
+
+      const models = data === null ? [] : data.models
+      const engine = data === null ? null : data.engine
+
+      const header = h(
+        'div',
+        { style: S.headerRow },
+        h(
+          'div',
+          { style: { ...S.header, ...S.grow } },
+          h('h2', { style: S.title }, '本地模型'),
+          h('p', { style: S.subtitle }, 'llama.cpp 引擎与本地 GGUF 模型'),
+        ),
+        offline ? h('span', { style: S.offline }, '连接中断，正在重试…') : null,
+        uiButton(busy === 'reload' ? '刷新中…' : '刷新', onRefresh, {
+          disabled: busyAny,
+          title: '立即重新读取本地模型状态',
+        }),
+      )
+
+      const engineCard =
+        engine === null
+          ? null
+          : h(
+              'div',
+              { style: S.card },
+              h(
+                'div',
+                { style: S.row },
+                h('span', { style: S.label }, '引擎路径'),
+                engine.path
+                  ? h('span', { style: { ...S.path, ...S.grow } }, engine.path)
+                  : h('span', { style: S.muted }, '（未配置引擎路径）'),
+                engine.exists ? pill('正常', 'success') : pill('未找到', 'danger'),
+                engine.runningModelId
+                  ? h('span', { style: S.muted }, '当前接管：' + engine.runningModelId)
+                  : null,
+              ),
+            )
+
+      const messageBar =
+        message === null
+          ? null
+          : h(
+              'div',
+              {
+                style: message.tone === 'error' ? S.errorBar : S.successBar,
+                role: message.tone === 'error' ? 'alert' : 'status',
+              },
+              h('span', { style: S.grow }, message.text),
+              h(
+                'button',
+                { type: 'button', style: S.barClose, onClick: () => setMessage(null), 'aria-label': '关闭提示' },
+                '关闭',
+              ),
+            )
+
+      const loadingBlock =
+        data === null && loading
+          ? h('div', { style: { ...S.card, ...S.emptyCard } }, h('span', { style: S.muted }, '正在读取本地模型状态…'))
+          : null
+
+      const emptyBlock =
+        data !== null && models.length === 0
+          ? h(
+              'div',
+              { style: { ...S.card, ...S.emptyCard } },
+              h('div', { style: S.emptyTitle }, '还没有配置模型'),
+              h(
+                'div',
+                { style: S.muted },
+                '可以通过帖子/脚本写入配置，或调用 API（POST /api/dsh-local-models/save-model）添加模型，然后点「刷新」。',
+              ),
+              uiButton(busy === 'reload' ? '刷新中…' : '刷新', onRefresh, {
+                disabled: busyAny,
+                title: '重新读取本地模型状态',
+              }),
+            )
+          : null
+
+      const listBlock =
+        models.length > 0 ? h('div', { style: S.list }, models.map((model) => renderModelCard(model))) : null
+
+      const settingsCard =
+        data === null
+          ? null
+          : h(
+              'div',
+              { style: S.card },
+              h(
+                'div',
+                { style: S.row },
+                h('span', { style: S.cardTitle }, '全局设置'),
+                data.autoStartOnRequest === null
+                  ? null
+                  : h(
+                      'span',
+                      { style: S.muted },
+                      '按需自动启动：' + (data.autoStartOnRequest ? '开启' : '关闭'),
+                    ),
+              ),
+              h(
+                'div',
+                { style: S.row },
+                h('label', { style: S.label, htmlFor: 'local-models-idle-minutes' }, '空闲卸载'),
+                h('input', {
+                  id: 'local-models-idle-minutes',
+                  type: 'number',
+                  step: 1,
+                  min: 0,
+                  value: idleDraft,
+                  style: { ...S.input, ...(busyAny ? S.buttonDisabled : null) },
+                  disabled: busyAny,
+                  onChange: (event) => {
+                    idleDirtyRef.current = true
+                    setIdleDraft(event && event.target ? event.target.value : '')
+                  },
+                }),
+                h('span', { style: S.muted }, '分钟'),
+                uiButton(busy === 'settings' ? '保存中…' : '保存', onSaveSettings, {
+                  variant: 'primary',
+                  disabled: busyAny,
+                  title: '保存空闲卸载分钟数',
+                }),
+                h(
+                  'span',
+                  { style: S.muted },
+                  data.idleMinutes === null
+                    ? '空闲超过该时长后自动停止引擎进程'
+                    : '当前生效：' + data.idleMinutes + ' 分钟',
+                ),
+              ),
+            )
+
+      return h('div', { style: S.page }, header, engineCard, messageBar, loadingBlock, emptyBlock, listBlock, settingsCard)
+    }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        if (
+          !ctx ||
+          !ctx.slots ||
+          typeof ctx.slots.inject !== 'function' ||
+          typeof ctx.slots.register !== 'function'
+        ) {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn('[dsh-local-models] 宿主没有提供 slots 服务，「本地模型」标签页未注册')
+          }
+          return
+        }
+        ctx.slots.inject('plugins.tab', () =>
+          ctx.slots.register(
+            { name: 'plugins.tab', id: 'local-models', order: 30, label: '本地模型' },
+            LocalModelsTab,
+          ),
+        )
+      },
+    }
+  },
+}
+
+// 宿主把模块加载器注入到 window；缺失时只报一句可读的警告，不让整段脚本求值抛错。
+const localModelsLoader = typeof window !== 'undefined' ? window.__ModuleLoader__ : undefined
+if (localModelsLoader && typeof localModelsLoader.load === 'function') {
+  localModelsLoader.load(LOCAL_MODELS_MODULE)
+} else if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+  console.warn('[dsh-local-models] 未找到 window.__ModuleLoader__.load，「本地模型」标签页未注册')
+}
