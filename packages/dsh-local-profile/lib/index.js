@@ -8,13 +8,31 @@ export const inject = ['tools', 'systemPrompt', 'agents']
 
 const LOG_MAX_BYTES = 2 * 1024 * 1024
 
-// 精简层 v2：默认只做一件事——不向本地模型注入 skill 目录。
-// 提示词、工具集、上下文、子代理后缀全部交给 DSH 原生流程，不干预。
-// 只有 profile 显式声明了对应字段，才启用该能力（向后兼容 v1 配置）。
+// 精简层 v3：按用途给每个本地模型分配对口工具集；不注入提示词、不注入 skill 目录。
+// 提示词与 runtime-context 全部交给 DSH 原生流程。
+// 工具集按 2026-12-20 定义：4B=视觉 OCR / R1=长文压缩推理 / 9B=中文与代码初筛。
+// 只有 profile 显式声明了对应字段才启用该能力，缺省即不干预。
 const DEFAULT_PROFILES = [
   {
-    id: 'local-native',
-    match: { provider: 'local-native', model: '*' },
+    id: 'vision-ocr',
+    match: { provider: 'local-native', model: 'qwen3.5-4b' },
+    // 用途：图片 OCR、截图识别、带图消息读取、图片元数据定位。只读，不写文件、不发送消息。
+    tools: { allow: ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'] },
+    skillCatalog: { mode: 'hide' },
+  },
+  {
+    id: 'long-reason',
+    match: { provider: 'local-native', model: 'deepseek-r1-8b*' },
+    // 用途：长文/长日志压缩、健康指标结构化、群聊摘要。只出压缩要点，不下结论。
+    tools: { allow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'] },
+    skillCatalog: { mode: 'hide' },
+  },
+  {
+    id: 'text-code',
+    match: { provider: 'local-native', model: 'qwen3.5-9b' },
+    // 用途：插件报错归类、代码片段定位、中文解释、素材整理、页面文本提取。
+    // skill 仅用于专用只读提取模板（可选）；skill 目录不注入，模型仅在用户显式调用时可用。
+    tools: { allow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'] },
     skillCatalog: { mode: 'hide' },
   },
 ]

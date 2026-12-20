@@ -1,39 +1,46 @@
 # dsh-local-profile
 
-本地模型精简层。**v2 默认只做一件事：不向本地模型注入 skill 目录**，其余（提示词、工具集、上下文、子代理后缀）全部交给 DSH 原生流程，让每个本地模型都能独立、完整地使用工具。
+本地模型精简层。**v3：按用途给每个本地模型分配对口工具集；不注入提示词、不注入 skill 目录**，让每个模型在自己的角色内独立工作。
 
 ## 当前状态
 
-**已实现，v2（skill-only 模式）。** 独立于 `dsh-local-models` 安装/卸载。启用后应停用 `dsh-local-trim`，避免两套工具策略互相覆盖。
+**已实现，v3。** 独立于 `dsh-local-models` 安装/卸载。启用后应停用 `dsh-local-trim`，避免两套工具策略互相覆盖。
 
-## 默认行为
+## 三个模型的角色与工具集（默认）
 
-| 能力 | v2 默认 | 说明 |
+| profile | 模型 | 允许工具 | 用途 |
+|---|---|---|---|
+| `vision-ocr` | `local-native/qwen3.5-4b` | `read_image`, `read`, `grep`, `glob`, `im_read`, `im_history` | 图片 OCR、截图识别、带图消息读取、图片元数据定位；输出结构化文字/JSON，不写文件、不发送消息 |
+| `long-reason` | `local-native/deepseek-r1-8b*` | `read`, `grep`, `glob`, `im_read`, `im_history`, `web_fetch`, `read_mcp_resource` | 长文/长日志压缩、健康指标结构化、群聊摘要；输出压缩要点/表格/异常清单，不下最终结论 |
+| `text-code` | `local-native/qwen3.5-9b` | `read`, `grep`, `glob`, `im_read`, `im_history`, `web_fetch`, `read_mcp_resource`, `skill` | 插件报错归类、代码片段定位、中文解释、公众号素材整理、学习通页面文本提取；输出问题定位包与建议，不改真实文件 |
+
+`match.model` 支持末尾 `*`（R1 用 `deepseek-r1-8b*`）。按顺序取第一个命中；未命中时原样放行。
+
+**约束说明**：`web_fetch` / `read_mcp_resource` 在职责上限定为"仅 Leader 给定 URL" / "仅只读"；`skill` 仅供 9B 使用专用只读提取模板（可选）。这些是**用途约定**，靠模型遵循，插件只做工具集裁剪，不强制拦截 URL 或读范围。
+
+## 其它默认行为
+
+| 能力 | 默认 | 说明 |
 |---|---|---|
-| 提示词注入 | **关闭** | 完全不注入，用 DSH 原生完整系统提示词 |
-| 工具集 | **全放开** | 不调用 `tools.restrict` / `tools.guard`，每个模型能用全部继承工具 |
-| skill 目录 | **屏蔽** | 过滤 `source.kind === 'skill-catalog'` 消息（唯一默认生效的行为） |
-| runtime-context | **全保留** | 不裁剪 |
-| 子代理后缀 | **不加** | 不注入任何额外提示词 |
+| 提示词注入 | 关闭 | 完全不注入，用 DSH 原生系统提示词（v2 起移除该能力） |
+| skill 目录 | 屏蔽 | 过滤 `source.kind === 'skill-catalog'` 消息，不向本地模型注入技能清单 |
+| runtime-context | 全保留 | 不裁剪；只有 profile 显式声明 `contexts.keep` 才按白名单裁剪 |
+| 子代理后缀 | 不加 | 不注入任何额外提示词 |
 
-匹配规则默认用一个通配 profile：`{ provider: local-native, model: '*' }`，即所有本地模型一律同等对待。
+> 注意区分：**不注入 skill 目录** ≠ **不给 skill 工具**。9B 仍保留 `skill` 工具用于按需读专用模板，只是不把技能清单自动塞进上下文。若连 `skill` 工具也不要，从 `text-code` 的 `tools.allow` 里删掉即可。
 
 ## 实现机制
 
-- `agent/pre-step`：过滤 `skill-catalog` 消息（默认），保留用户消息与全部 `runtime-context`。只有 profile 显式声明 `contexts.keep` 才按白名单裁剪。
-- `agent/created`：默认不安装任何工具限制；只有 profile 显式声明 `tools.allow` 才调用 `tools.restrict`，显式声明 `tools.guard` 才拦截（`cua` / `cua_run_code` 这类 restrict 管不到的工具）。
+- `agent/created`：按命中 profile 的 `tools.allow` 调用 `tools.restrict({allow})` 收紧继承工具；未知工具名会从错误里学习后剔除重试（优雅降级）。只有显式 `tools.guard` 才拦截 restrict 管不到的工具（如 `cua` / `cua_run_code`）。
+- `agent/pre-step`：过滤 `skill-catalog` 消息，保留用户消息与全部 `runtime-context`。只有显式 `contexts.keep` 才按白名单裁剪。
 - `system-prompt/assemble`：pass-through，不注入提示词。
-- 所有能力都是"显式声明才启用"，缺省即不干预。
-
-## 向后兼容
-
-v1 的按模型裁剪仍可通过显式配置恢复（例如给 4B 配 `tools.allow: [read_image, web_search]`），但**提示词注入已在 v2 移除**，不再读取 `promptFile`。
+- 匹配按 `(provider, model)`，profile 存储顺序即优先级。
 
 ## 文件
 
 - 日志：`~/.dsh/local-llm/profile.log`，2 MiB 轮转 `.1`。
 - 参考模板：`presets/profiles.default.yml`（说明默认行为与可选裁剪写法）。
-- 配置规则写在 `cordis.patch.yml` 的 `local-profile.config`（可选；缺省使用内置默认 `local-native` profile）。
+- 配置规则写在 `cordis.patch.yml` 的 `local-profile.config`（可选；缺省使用内置默认 profiles）。当前 DSH profile 未设覆盖，走内置默认。
 
 ## 配置示例
 
@@ -48,7 +55,7 @@ v1 的按模型裁剪仍可通过显式配置恢复（例如给 4B 配 `tools.al
     profiles: []
 ```
 
-`profiles: []` 表示使用内置默认规则（只屏蔽 skill）。当前 profile 未导出 Config schema，配置是普通对象。
+`profiles: []` 表示使用内置默认规则。当前 profile 未导出 Config schema，配置是普通对象。
 
 ## 测试
 

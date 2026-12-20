@@ -134,8 +134,26 @@ test('pre-step：显式 contexts.keep 时按白名单裁剪 runtime-context', as
   ctx.dispose()
 })
 
-test('agent/created：默认不 restrict、不 guard（工具全放开）', (t) => {
-  const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
+test('agent/created：三个模型各按用途分配对口工具集', (t) => {
+  const cases = [
+    ['qwen3.5-4b', ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history']],
+    ['deepseek-r1-8b', ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource']],
+    ['qwen3.5-9b', ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill']],
+  ]
+  for (const [model, allow] of cases) {
+    const made = makeAgent('a1', 'local-native', model)
+    const ctx = makeCtx([made.agent])
+    apply(ctx, { enabled: true, logPath: path.join(os.tmpdir(), `dsh-lp-tools-${model}.log`) })
+    ctx.handlers.get('agent/created').fn({ agent: made.agent })
+    assert.equal(made.calls.restrict.length, 1, model)
+    assert.deepEqual(made.calls.restrict[0].allow, allow, model)
+    assert.equal(made.calls.guard.length, 0, `${model}: 默认不加 guard`)
+    ctx.dispose()
+  }
+})
+
+test('agent/created：非本地模型不裁剪工具', (t) => {
+  const made = makeAgent('a1', 'cloud', 'gpt-5')
   const { ctx } = setup(t, [made.agent])
   ctx.handlers.get('agent/created').fn({ agent: made.agent })
   assert.equal(made.calls.restrict.length, 0)
@@ -143,7 +161,7 @@ test('agent/created：默认不 restrict、不 guard（工具全放开）', (t) 
   ctx.dispose()
 })
 
-test('agent/created：显式 tools.allow 时仍可裁剪（向后兼容 v1）', (t) => {
+test('agent/created：显式 tools.guard 时拦截指定工具，disposed 释放', (t) => {
   const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
   const { ctx } = setup(t, [made.agent], {
     profiles: [{

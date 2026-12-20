@@ -1,26 +1,34 @@
-# 默认 profile 配置模板（v2：只屏蔽 skill）
+# 默认 profile 配置模板（v3：按用途分配工具集）
 
 本文件是 `dsh-local-profile` 的参考配置；实际启用规则来自代码内 `DEFAULT_PROFILES`
 （`cordis.patch.yml` 的 `local-profile.config.profiles` 可覆盖）。
 
-v2 行为：默认**只做一件事**——不向本地模型注入 skill 目录。
-提示词、工具集、上下文、子代理后缀全部交给 DSH 原生流程，不干预：
-  - 提示词：完全不注入（v2 已移除该能力，不读 promptFile）。
-  - 工具集：默认全放开；只有 profile 显式声明 tools.allow 才裁剪（向后兼容）。
-  - 上下文：默认全保留；只有 profile 显式声明 contexts.keep 才裁剪。
-  - skill 目录：默认屏蔽（唯一默认生效的行为）。
+v3 行为：按用途给每个本地模型分配对口工具集；不注入提示词、不注入 skill 目录。
+提示词与 runtime-context 全部交给 DSH 原生流程。
+只有 profile 显式声明了对应字段才启用该能力，缺省即不干预。
 
 profiles:
-  - id: local-native
-    match: { provider: local-native, model: '*' }
+  - id: vision-ocr
+    match: { provider: local-native, model: qwen3.5-4b }
+    # 用途：图片 OCR、截图识别、带图消息读取、图片元数据定位。只读，不写文件、不发送消息。
+    tools: { allow: [read_image, read, grep, glob, im_read, im_history] }
     skillCatalog: { mode: hide }
-    # 以下字段均未设置 → 不生效：
-    #   tools: { allow: [...] }   # 显式设置才裁剪工具
-    #   contexts: { keep: [...] } # 显式设置才裁剪 runtime-context
 
-# 如需对某模型裁剪工具，可显式写成：
-# profiles:
-#   - id: vision-fast
-#     match: { provider: local-native, model: qwen3.5-4b }
-#     tools: { allow: [read_image, web_search], guard: [cua_run_code, cua] }
-#     skillCatalog: { mode: hide }
+  - id: long-reason
+    match: { provider: local-native, model: 'deepseek-r1-8b*' }
+    # 用途：长文/长日志压缩、健康指标结构化、群聊摘要。只出压缩要点，不下结论。
+    tools: { allow: [read, grep, glob, im_read, im_history, web_fetch, read_mcp_resource] }
+    skillCatalog: { mode: hide }
+
+  - id: text-code
+    match: { provider: local-native, model: qwen3.5-9b }
+    # 用途：插件报错归类、代码片段定位、中文解释、素材整理、页面文本提取。
+    # skill 仅专用只读提取模板（可选）；skill 目录不注入，仅用户显式调用时可用。
+    tools: { allow: [read, grep, glob, im_read, im_history, web_fetch, read_mcp_resource, skill] }
+    skillCatalog: { mode: hide }
+
+# 说明：
+#   - skillCatalog.mode: hide = 不向本地模型注入技能目录（v2 起唯一默认屏蔽项）。
+#   - 工具白名单若含当前 profile 未加载的工具名，installRestrict 会从错误里学习并剔除后重试，
+#     不会导致激活失败；只是该工具实际不可用。
+#   - 提示词注入能力已在 v2 移除，不再读取 promptFile。
