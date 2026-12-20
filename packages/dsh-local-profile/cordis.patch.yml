@@ -1,3 +1,4 @@
 - insert:
     - id: local-profile
       name: dsh-local-profile
+      inject: [ tools, systemPrompt, agents ]

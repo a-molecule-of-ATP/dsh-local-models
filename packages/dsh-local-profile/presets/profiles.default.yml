@@ -1,0 +1,30 @@
+# 默认 profile 配置模板
+
+本文件是 `dsh-local-profile` 的参考配置；实际启用规则写在 `cordis.patch.yml` 的 `local-profile.config`。
+提示词正文在 `prompts/`，首次启用会复制到 `~/.dsh/local-llm/profiles/`（不覆盖已有文件）。
+
+profiles:
+  - id: vision-fast
+    match: { provider: local-native, model: qwen3.5-4b }
+    promptFile: vision-fast.md
+    tools: { allow: [read_image, web_search], guard: [cua_run_code, cua] }
+    skillCatalog: { mode: hide }
+    contexts: { keep: [subagent:delegation] }
+    subagentSuffix: true
+    complete: true
+  - id: daily-text
+    match: { provider: local-native, model: qwen3.5-9b }
+    promptFile: daily-text.md
+    tools: { allow: [web_search], guard: [cua_run_code, cua] }
+    skillCatalog: { mode: hide }
+    contexts: { keep: [subagent:delegation] }
+    subagentSuffix: true
+    complete: true
+  - id: math-reason
+    match: { provider: local-native, model: deepseek-r1-8b* }
+    promptFile: math-reason.md
+    tools: { allow: [], guard: [cua_run_code, cua] }
+    skillCatalog: { mode: hide }
+    contexts: { keep: [subagent:delegation] }
+    subagentSuffix: true
+    complete: true

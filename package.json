@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "verify": "node packages/dsh-local-models/test/verify.mjs",
+    "verify": "node packages/dsh-local-models/test/verify.mjs && node packages/dsh-local-profile/test/verify.mjs",
     "link-dev": "node scripts/link-dev.mjs",
     "seed-dev": "node scripts/seed-dev-state.mjs"
   },
