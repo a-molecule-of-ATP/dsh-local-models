@@ -200,6 +200,8 @@ test('assemble：按默认清单删除 DSH 原生段与 context，不注入任�
   const original = {
     sections: [
       { name: 'base', text: 'keep me' },
+      { name: 'harness:identity', text: 'You are an AI agent.' },
+      { name: 'deployment:persona-prefix', text: 'You are a coding agent.' },
       { name: 'tool:goal', text: 'x'.repeat(500) },
       { name: 'computer-use:dsh-cua', text: 'y'.repeat(300) },
       { name: 'soul:persona', text: 'z'.repeat(200) },
@@ -214,7 +216,7 @@ test('assemble：按默认清单删除 DSH 原生段与 context，不注入任�
     { agent: made.agent, modelSelection: localSelection('qwen3.5-4b') },
     async () => original,
   )
-  // 默认 21 段清单删 tool:goal / computer-use:dsh-cua / soul:persona，只留 base
+  // 默认清单删身份段 / tool:goal / computer-use:dsh-cua / soul:persona，只留 base
   assert.deepEqual(result.sections.map((s) => s.name), ['base'])
   assert.deepEqual(result.contexts.map((c) => c.name), ['keep-this'])
   // 绝不新增任何注入段

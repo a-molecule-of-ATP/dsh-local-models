@@ -15,6 +15,10 @@ const LOG_MAX_BYTES = 2 * 1024 * 1024
 
 // 从 dsh-local-trim 的默认清单照搬（已在生产环境验证，删错段会让宿主重建或报错）。
 export const DEFAULT_DROP_SECTIONS = [
+  // 身份段：DSH 原生把本地模型当 coding agent，会把"汇报工具集"这类问句误判成构建任务。
+  // 只删掉身份暗示，不注入任何替代正文。
+  'harness:identity',
+  'deployment:persona-prefix',
   'ui:deliverable-file-references',
   'app:web-surface',
   'tool:goal',

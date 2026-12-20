@@ -27,7 +27,9 @@
 | skill 目录 | 屏蔽 | 过滤 `source.kind === 'skill-catalog'` 消息，不向本地模型注入技能清单 |
 | 子代理后缀 | 不加 | 不注入任何额外提示词 |
 
-> **关键点：不注入 ≠ 不删。** 我们不往提示词里加自己的正文，但会删掉 DSH 原生系统提示词里对本地小模型无用的段落（goal / ralph / pty / web-surface / soul:memory/persona/recall / computer-use:dsh-cua / timeline 等 21 段），以及 3 个 context（mnemon:memory-view / runtime-memory / soul:recall）。删段清单照搬旧 `dsh-local-trim` 的生产配置；带 `complete:true` 的段删不掉（宿主会重建），自动跳过。这样系统提示词从原生约 30,561 字符降下来，同时不牺牲原生提示词的主体。
+> **关键点：不注入 ≠ 不删。** 我们不往提示词里加自己的正文，但会删掉 DSH 原生系统提示词里对本地小模型无用的段落（身份段 harness:identity / deployment:persona-prefix，以及 goal / ralph / pty / web-surface / soul:memory/persona/recall / computer-use:dsh-cua / timeline 等，共 23 段），以及 3 个 context（mnemon:memory-view / runtime-memory / soul:recall）。删段清单照搬旧 `dsh-local-trim` 的生产配置并额外删两个身份段；带 `complete:true` 的段删不掉（宿主会重建），自动跳过。
+
+> **为什么删身份段**：DSH 原生写的是 "You are a coding agent powered by …"，会把本地小模型带成"用户说个东西我就去建出来"——实测把"汇报工具集"误判成"做个汇报工具集界面"。删掉身份暗示、不加任何替代正文，小模型更可能老实回答问题。
 
 > **不注入 skill 目录** ≠ **不给 skill 工具**。9B 仍保留 `skill` 工具用于按需读专用模板，只是不把技能清单自动塞进上下文。若连 `skill` 工具也不要，从 `text-code` 的 `tools.allow` 里删掉即可。
 

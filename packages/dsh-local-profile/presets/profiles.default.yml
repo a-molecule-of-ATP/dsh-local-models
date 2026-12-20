@@ -7,8 +7,9 @@ v3 行为：按用途给每个本地模型分配对口工具集；不注入提�
 屏蔽 skill 目录。注意区分：不注入 = 我们不加正文；删段 = 移除 DSH 原生段落。
 只有 profile 显式声明了对应字段才启用该能力（工具/段清单有默认清单，缺省即用）。
 
-# 默认删段清单（从 dsh-local-trim 生产配置照搬，21 段 + 3 context）：
-#   dropSections: ui:deliverable-file-references, app:web-surface, tool:goal, tool:ralph,
+# 默认删段清单（从 dsh-local-trim 生产配置照搬，另加 2 个身份段，共 23 段 + 3 context）：
+#   dropSections: harness:identity, deployment:persona-prefix,
+#     ui:deliverable-file-references, app:web-surface, tool:goal, tool:ralph,
 #     tool:session-query, tool:pty, harness:source, tool:mindmap, free-search:engines,
 #     dshpg-capabilities, mnemon:routing, plugin:dsh-imagegen, dsh-excel-chat:interaction,
 #     dsh-ops:repository-tooling:{mode-standard,mode-ptc,mode-cordis}, timeline:planning,
@@ -42,4 +43,6 @@ profiles:
 #     设为空数组 [] 表示不删任何段/context。
 #   - 工具白名单若含当前 profile 未加载的工具名，installRestrict 会从错误里学习并剔除后重试，
 #     不会导致激活失败；只是该工具实际不可用。
+#   - 身份段 harness:identity / deployment:persona-prefix 也删：DSH 原生把本地模型
+#     设定成 coding agent，会把"汇报工具集"这类问句误判成构建任务；只删不加替代正文。
 #   - 提示词注入能力已在 v2 移除，不再读取 promptFile；本插件只删不写。
