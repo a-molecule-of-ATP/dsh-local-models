@@ -24,18 +24,16 @@ function abortedFailure() {
  */
 export function buildRequestBody(model, options, extra = {}) {
   const imageUrls = extra.imageUrls
-  const messages = []
+  const systemTexts = []
+  const rest = []
   const mapped = Array.isArray(options.messages) ? options.messages : []
-  let hasLeadingSystem = false
   for (const message of mapped) {
     if (message === null || typeof message !== 'object') continue
     const role = String(message.role ?? 'user')
     const blocks = Array.isArray(message.content) ? message.content : []
     if (role === 'system' || role === 'developer') {
       const text = typeof message.content === 'string' ? message.content : textOf(blocks)
-      if (text.length === 0) continue
-      if (messages.length === 0) hasLeadingSystem = true
-      messages.push({ role: 'system', content: text })
+      if (text.length > 0) systemTexts.push(text)
       continue
     }
     if (role === 'assistant') {
@@ -58,9 +56,9 @@ export function buildRequestBody(model, options, extra = {}) {
       }
       const text = textParts.join('')
       if (toolCalls.length === 0) {
-        if (text.length > 0) messages.push({ role: 'assistant', content: text })
+        if (text.length > 0) rest.push({ role: 'assistant', content: text })
       } else {
-        messages.push({ role: 'assistant', content: text.length > 0 ? text : null, tool_calls: toolCalls })
+        rest.push({ role: 'assistant', content: text.length > 0 ? text : null, tool_calls: toolCalls })
       }
       continue
     }
@@ -69,7 +67,7 @@ export function buildRequestBody(model, options, extra = {}) {
       const text = typeof message.content === 'string' ? message.content : textOf(blocks)
       const entry = { role: 'tool', tool_call_id: callId, content: text }
       if (message.isError === true) entry.content = text.length > 0 ? text : '工具调用失败'
-      messages.push(entry)
+      rest.push(entry)
       continue
     }
     // user (and anything unknown treated as user)
@@ -88,16 +86,22 @@ export function buildRequestBody(model, options, extra = {}) {
       }
     }
     if (parts.length === 0) {
-      messages.push({ role: 'user', content: '' })
+      rest.push({ role: 'user', content: '' })
     } else if (parts.length === 1 && parts[0].type === 'text') {
-      messages.push({ role: 'user', content: parts[0].text })
+      rest.push({ role: 'user', content: parts[0].text })
     } else {
-      messages.push({ role: 'user', content: parts })
+      rest.push({ role: 'user', content: parts })
     }
   }
-  if (typeof options.system === 'string' && options.system.length > 0 && !hasLeadingSystem) {
-    messages.unshift({ role: 'system', content: options.system })
+  if (typeof options.system === 'string' && options.system.length > 0) {
+    systemTexts.unshift(options.system)
   }
+  // llama.cpp's Jinja template requires every system message at the beginning.
+  // DSH may emit system-prompt updates mid-history, so merge them into one leading system message.
+  const messages = [
+    ...(systemTexts.length > 0 ? [{ role: 'system', content: systemTexts.join('\n') }] : []),
+    ...rest,
+  ]
 
   const body = {
     model: model.id,

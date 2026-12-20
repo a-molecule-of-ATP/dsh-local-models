@@ -83,12 +83,11 @@ test('消息转换：system/developer→system、user 文本、assistant 文本+
   const before = structuredClone(options.messages)
   const body = buildRequestBody(visionModel, options)
 
-  assert.deepEqual(body.messages.map((m) => m.role), ['system', 'system', 'user', 'assistant', 'tool', 'user'])
-  assert.deepEqual(body.messages[0], { role: 'system', content: '你是本地助手。' })
-  assert.deepEqual(body.messages[1], { role: 'system', content: '开发者补充说明。' })
-  assert.deepEqual(body.messages[2], { role: 'user', content: '帮我查天气' })
+  assert.deepEqual(body.messages.map((m) => m.role), ['system', 'user', 'assistant', 'tool', 'user'])
+  assert.deepEqual(body.messages[0], { role: 'system', content: '你是本地助手。\n开发者补充说明。' })
+  assert.deepEqual(body.messages[1], { role: 'user', content: '帮我查天气' })
 
-  const assistant = body.messages[3]
+  const assistant = body.messages[2]
   assert.equal(assistant.role, 'assistant')
   assert.equal(assistant.content, '我来查一下。')
   assert.deepEqual(assistant.tool_calls, [
@@ -99,8 +98,8 @@ test('消息转换：system/developer→system、user 文本、assistant 文本+
     },
   ])
 
-  assert.deepEqual(body.messages[4], { role: 'tool', tool_call_id: 'call_1', content: '{"temp":21}' })
-  assert.deepEqual(body.messages[5], { role: 'user', content: '谢谢' })
+  assert.deepEqual(body.messages[3], { role: 'tool', tool_call_id: 'call_1', content: '{"temp":21}' })
+  assert.deepEqual(body.messages[4], { role: 'user', content: '谢谢' })
 
   const serialized = JSON.stringify(body)
   assert.equal(serialized.includes('这段内部思考绝不能被回放'), false, 'reasoning 块不得出现在请求体中')
@@ -229,7 +228,7 @@ test('思考档位（thinking=always/none）：不接受 off/low 的开关字段
   }
 })
 
-test('options.system 在消息前无 system 时作为首条 system 消息下发；已有首条 system 时不重复插入', () => {
+test('options.system 与历史 system 合并为一条首条 system 消息', () => {
   const noSystem = buildRequestBody(visionModel, baseOptions({ system: '顶层系统提示' }))
   assert.deepEqual(noSystem.messages[0], { role: 'system', content: '顶层系统提示' })
   assert.deepEqual(noSystem.messages[1], { role: 'user', content: '你好' })
@@ -245,5 +244,20 @@ test('options.system 在消息前无 system 时作为首条 system 消息下发�
     }),
   )
   assert.deepEqual(withSystem.messages.map((m) => m.role), ['system', 'user'])
-  assert.equal(withSystem.messages[0].content, '历史 system 提示')
+  assert.equal(withSystem.messages[0].content, '顶层系统提示\n历史 system 提示')
+})
+
+test('中途出现的 system 消息会被移到请求开头（满足 llama.cpp Jinja 约束）', () => {
+  const options = baseOptions({
+    messages: [
+      message('user', [{ type: 'text', text: '第一句' }]),
+      message('system', [{ type: 'text', text: '系统提示词更新' }]),
+      message('user', [{ type: 'text', text: '第二句' }]),
+    ],
+  })
+  const body = buildRequestBody(visionModel, options)
+  assert.deepEqual(body.messages.map((m) => m.role), ['system', 'user', 'user'])
+  assert.equal(body.messages[0].content, '系统提示词更新')
+  assert.equal(body.messages[1].content, '第一句')
+  assert.equal(body.messages[2].content, '第二句')
 })
