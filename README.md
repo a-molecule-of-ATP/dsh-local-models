@@ -3,7 +3,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态：Phase 1（0.1.0）**。实现契约见 [`docs/CONTRACT-phase1.md`](docs/CONTRACT-phase1.md)，
+> **当前状态：Phase 1 已完成；Phase 2 的显存预算与完整模型设置已实现，下载/导入仍待后续。** 实现契约见 [`docs/CONTRACT-phase1.md`](docs/CONTRACT-phase1.md)，
 > 阶段报告见 [`docs/phase1-report.md`](docs/phase1-report.md)。Phase 2/3 内容尚未实现。
 
 ## 两个插件包
@@ -43,8 +43,8 @@ dsh-local-models/
 ## Phase 1 能做什么
 
 - **插件页「本地模型」标签**：在 DSH 的「插件」页新增「本地模型」标签（`plugins.tab` 槽位，order 30）。
-  顶部显示标题与引擎路径状态（存在/未找到）；下面是模型卡列表（名称、id、上下文 `-c` 可编辑保存、
-  运行状态/端口/PID、启动/停止/删除）；可改「空闲卸载分钟数」；有「刷新」按钮、空态提示与错误提示条。
+  顶部显示标题、引擎路径与 GPU 显存状态；下面是模型卡列表（名称、id、显存预算条与建议、上下文 `-c`、
+  高级参数、运行状态/端口/PID、启动/停止/删除）；可改引擎路径、自动启动与空闲卸载分钟数。
   **没有**导入向导、引擎下载和模型下载。
 - **引擎 / 模型库**：状态目录为 `DSH_LOCAL_MODELS_STATE_DIR`，否则 `${DSH_HOME:-~/.dsh}/local-models`；
   配置文件 `<stateDir>/config.json` 保存 `enginePath`、`idleMinutes`、`autoStartOnRequest` 与 `models[]`。
@@ -153,7 +153,8 @@ vendored 包，让插件在宿主之外（如 `npm run verify`）也能解析到
 ## 当前限制（Phase 1）
 
 - **不做导入向导 / 引擎下载 / 模型下载**：新增模型目前只能手改 `config.json` 或用
-  `scripts/seed-dev-state.mjs` 生成；界面只支持改上下文 `-c`、空闲卸载分钟数，以及启动/停止/删除已有模型。
+  `scripts/seed-dev-state.mjs` 生成；界面支持修改 GGUF/mmproj 路径、上下文、输出上限、GPU 层数、
+  Flash Attention、KV 类型、并行槽数、图片 token、思考模式与额外参数。
 - **不做模型元数据探测**：`contextWindow`、`maxTokens`、`vision`、`thinking` 都取自配置，不读 GGUF 头。
 - **仅本机可用**：bridge 只接受回环地址请求；无鉴权、无远程访问、无多用户隔离。
 - **进程生命周期简单**：运行时状态在内存里，重启 DSH 不会自动恢复上次运行的模型（需要在面板或对话里重新触发）；

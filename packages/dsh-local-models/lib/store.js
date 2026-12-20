@@ -45,18 +45,61 @@ export function validateModel(input) {
   const thinking = input.thinking === undefined ? 'toggle' : String(input.thinking)
   if (!THINKING_MODES.has(thinking)) throw new Error('thinking 只能是 toggle / always / none')
   const vision = input.vision === undefined ? mmproj !== null : Boolean(input.vision)
+  if (vision && !mmproj) throw new Error('视觉模型需要配置 mmproj 投影文件')
+  const ngl = toInt(input.ngl, 99)
+  if (ngl < 0 || ngl > 999) throw new Error('ngl 需在 0–999 之间')
+  const fit = input.fit === undefined ? false : Boolean(input.fit)
+  const flashAttention = input.flashAttention === undefined ? 'on' : String(input.flashAttention)
+  if (!['on', 'off', 'auto'].includes(flashAttention)) throw new Error('flashAttention 只能是 on / off / auto')
+  const kvType = input.kvType === undefined ? 'q8_0' : String(input.kvType)
+  if (!['q8_0', 'f16'].includes(kvType)) throw new Error('kvType 只能是 q8_0 / f16')
+  const parallel = toInt(input.parallel, 1)
+  if (parallel < 1 || parallel > 8) throw new Error('parallel 需在 1–8 之间')
+  const imageMinTokens = optionalInt(input.imageMinTokens, 0, 4096, 'imageMinTokens')
+  const imageMaxTokens = optionalInt(input.imageMaxTokens, 0, 8192, 'imageMaxTokens')
+  if (imageMinTokens !== null && imageMaxTokens !== null && imageMinTokens > imageMaxTokens) {
+    throw new Error('imageMinTokens 不能大于 imageMaxTokens')
+  }
   const extraArgs = []
   if (input.extraArgs !== undefined) {
     if (!Array.isArray(input.extraArgs)) throw new Error('extraArgs 必须是字符串数组')
-    for (const arg of input.extraArgs) {
-      const text = String(arg ?? '').trim()
+    for (let index = 0; index < input.extraArgs.length; index++) {
+      const text = String(input.extraArgs[index] ?? '').trim()
       if (text.length === 0) continue
-      if (!text.startsWith('--')) throw new Error(`extraArgs 只接受以 -- 开头的参数：${text}`)
+      if (extraArgs.length === 0 && !text.startsWith('--')) {
+        throw new Error(`extraArgs 必须以 -- 参数开头：${text}`)
+      }
       extraArgs.push(text)
     }
     if (extraArgs.length > 32) throw new Error('extraArgs 最多 32 项')
   }
-  return { id, name, gguf, mmproj, contextWindow, maxTokens, vision, thinking, extraArgs }
+  return {
+    id,
+    name,
+    gguf,
+    mmproj,
+    contextWindow,
+    maxTokens,
+    vision,
+    thinking,
+    ngl,
+    fit,
+    flashAttention,
+    kvType,
+    parallel,
+    imageMinTokens,
+    imageMaxTokens,
+    extraArgs,
+  }
+}
+
+function optionalInt(value, min, max, label) {
+  if (value === undefined || value === null || value === '') return null
+  const num = Number(value)
+  if (!Number.isFinite(num)) throw new Error(`${label} 必须是数字`)
+  const int = Math.trunc(num)
+  if (int < min || int > max) throw new Error(`${label} 需在 ${min}–${max} 之间`)
+  return int
 }
 
 function toInt(value, fallback) {

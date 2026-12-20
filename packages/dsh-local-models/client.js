@@ -223,6 +223,58 @@ const LOCAL_MODELS_MODULE = {
       },
       emptyCard: { alignItems: 'center', padding: '28px 16px', textAlign: 'center', gap: '8px' },
       emptyTitle: { fontSize: '15px', fontWeight: 600, color: 'var(--foreground)' },
+      fieldGrid: {
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+        gap: '10px 14px',
+        padding: '10px 0',
+      },
+      field: { display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 },
+      inputWide: {
+        font: 'inherit',
+        fontSize: '13px',
+        width: '100%',
+        boxSizing: 'border-box',
+        padding: '4px 8px',
+        color: 'var(--foreground)',
+        background: 'var(--card)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--border-radius-md)',
+      },
+      select: {
+        font: 'inherit',
+        fontSize: '13px',
+        width: '100%',
+        boxSizing: 'border-box',
+        padding: '4px 8px',
+        color: 'var(--foreground)',
+        background: 'var(--card)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--border-radius-md)',
+      },
+      textarea: {
+        font: 'inherit',
+        fontSize: '12px',
+        width: '100%',
+        boxSizing: 'border-box',
+        minHeight: '64px',
+        padding: '6px 8px',
+        color: 'var(--foreground)',
+        background: 'var(--card)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--border-radius-md)',
+        resize: 'vertical',
+      },
+      budgetTrack: {
+        height: '8px',
+        width: '100%',
+        background: 'var(--muted)',
+        borderRadius: '999px',
+        overflow: 'hidden',
+      },
+      budgetFill: { height: '100%', borderRadius: '999px' },
+      details: { borderTop: '1px solid var(--border)', paddingTop: '8px' },
+      summary: { cursor: 'pointer', color: 'var(--muted-foreground)', fontSize: '12px' },
     }
 
     function describeError(error) {
@@ -331,6 +383,14 @@ const LOCAL_MODELS_MODULE = {
         thinking: asString(source.thinking),
         contextWindow: finiteNumber(source.contextWindow),
         maxTokens: finiteNumber(source.maxTokens),
+        ngl: finiteNumber(source.ngl),
+        fit: source.fit === true,
+        flashAttention: asString(source.flashAttention),
+        kvType: asString(source.kvType),
+        parallel: finiteNumber(source.parallel),
+        imageMinTokens: finiteNumber(source.imageMinTokens),
+        imageMaxTokens: finiteNumber(source.imageMaxTokens),
+        budget: source.budget && typeof source.budget === 'object' ? source.budget : null,
         runtime: {
           state: typeof runtimeRaw.state === 'string' && runtimeRaw.state ? runtimeRaw.state : 'stopped',
           pid: finiteNumber(runtimeRaw.pid),
@@ -362,6 +422,13 @@ const LOCAL_MODELS_MODULE = {
         idleMinutes: finiteNumber(source.idleMinutes),
         autoStartOnRequest:
           typeof source.autoStartOnRequest === 'boolean' ? source.autoStartOnRequest : null,
+        gpu: source.gpu && typeof source.gpu === 'object'
+          ? {
+              name: asString(source.gpu.name),
+              totalMiB: finiteNumber(source.gpu.totalMiB),
+              freeMiB: finiteNumber(source.gpu.freeMiB),
+            }
+          : null,
         models,
       }
     }
@@ -403,6 +470,242 @@ const LOCAL_MODELS_MODULE = {
       if (typeof opts.title === 'string' && opts.title) props.title = opts.title
       if (typeof opts.label === 'string' && opts.label) props['aria-label'] = opts.label
       return h('button', props, label)
+    }
+
+    function BudgetBar({ budget, contextWindow, onApplySuggestion }) {
+      if (!budget || budget.estimatedMiB === null || budget.estimatedMiB === undefined) {
+        return h('div', { style: S.muted }, '显存预算：' + (budget?.note || '暂时无法估算'))
+      }
+      const free = budget.freeMiB
+      const total = budget.totalMiB
+      const pct = free !== null && free !== undefined && free > 0
+        ? Math.min(100, Math.max(0, Math.round((budget.estimatedMiB / free) * 100)))
+        : 0
+      const tone = budget.fits === false ? 'danger' : budget.fits === true ? 'info' : 'neutral'
+      const fillColor = tone === 'danger'
+        ? 'var(--status-danger)'
+        : tone === 'info'
+          ? 'var(--status-info)'
+          : 'var(--muted-foreground)'
+      const canSuggest = budget.fits === false && budget.suggestedContextWindow &&
+        budget.suggestedContextWindow !== contextWindow
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+        h(
+          'div',
+          { style: S.row },
+          h('span', { style: S.label }, '显存预算'),
+          pill(
+            budget.fits === false ? '超出空闲显存' : budget.fits === true ? '可容纳' : '未探测到 GPU',
+            tone,
+          ),
+          h(
+            'span',
+            { style: S.muted },
+            '预计 ' + budget.estimatedMiB + ' MiB' +
+              (free !== null && free !== undefined ? ' / 空闲 ' + free + ' MiB' : '') +
+              (total !== null && total !== undefined ? ' / 总计 ' + total + ' MiB' : ''),
+          ),
+        ),
+        h(
+          'div',
+          { style: S.budgetTrack },
+          h('div', { style: { ...S.budgetFill, width: pct + '%', background: fillColor } }),
+        ),
+        h(
+          'div',
+          { style: S.muted },
+          '权重 ' + (budget.weightsMiB ?? '?') + ' MiB · KV ' + (budget.kvMiB ?? '?') +
+            ' MiB · 安全余量 ' + (budget.safetyMiB ?? '?') + ' MiB' +
+            (budget.architectureNote ? ' · ' + budget.architectureNote : ''),
+        ),
+        budget.note ? h('div', { style: S.errorText }, budget.note) : null,
+        canSuggest
+          ? uiButton('应用建议上下文 ' + budget.suggestedContextWindow, onApplySuggestion, {
+              disabled: false,
+              title: '把建议值填入上面的上下文输入框，再点保存',
+            })
+          : null,
+      )
+    }
+
+    function ModelAdvancedEditor({ model, contextDraft, busyAny, onSave }) {
+      const raw = model.raw || {}
+      const [form, setForm] = React.useState(() => ({
+        name: raw.name === undefined ? model.name : String(raw.name),
+        gguf: raw.gguf === undefined ? '' : String(raw.gguf),
+        mmproj: raw.mmproj === undefined || raw.mmproj === null ? '' : String(raw.mmproj),
+        maxTokens: raw.maxTokens === undefined || raw.maxTokens === null ? '' : String(raw.maxTokens),
+        vision: raw.vision === true,
+        thinking: raw.thinking || 'toggle',
+        ngl: raw.ngl === undefined || raw.ngl === null ? '99' : String(raw.ngl),
+        fit: raw.fit === true,
+        flashAttention: raw.flashAttention || 'on',
+        kvType: raw.kvType || 'q8_0',
+        parallel: raw.parallel === undefined || raw.parallel === null ? '1' : String(raw.parallel),
+        imageMinTokens: raw.imageMinTokens === undefined || raw.imageMinTokens === null ? '' : String(raw.imageMinTokens),
+        imageMaxTokens: raw.imageMaxTokens === undefined || raw.imageMaxTokens === null ? '' : String(raw.imageMaxTokens),
+        extraArgs: Array.isArray(raw.extraArgs) ? raw.extraArgs.join('\n') : '',
+      }))
+      const update = (key, value) => setForm((prev) => ({ ...prev, [key]: value }))
+      const prefix = 'local-models-adv-' + model.key + '-'
+      const field = (label, id, control) =>
+        h('label', { key: id, style: S.field }, h('span', { style: S.muted }, label), control)
+      const numberInput = (key, suffix, min, step, disabled) =>
+        h('input', {
+          id: prefix + key,
+          type: 'number',
+          min,
+          step: step === undefined ? 1 : step,
+          value: form[key],
+          disabled: busyAny || disabled === true,
+          style: { ...S.inputWide, ...(busyAny || disabled === true ? S.buttonDisabled : null) },
+          onChange: (event) => update(key, event && event.target ? event.target.value : ''),
+        })
+      const textInput = (key, disabled) =>
+        h('input', {
+          id: prefix + key,
+          type: 'text',
+          value: form[key],
+          disabled: busyAny || disabled === true,
+          style: { ...S.inputWide, ...(busyAny || disabled === true ? S.buttonDisabled : null) },
+          onChange: (event) => update(key, event && event.target ? event.target.value : ''),
+        })
+      const selectInput = (key, options, disabled) =>
+        h(
+          'select',
+          {
+            id: prefix + key,
+            value: form[key],
+            disabled: busyAny || disabled === true,
+            style: { ...S.select, ...(busyAny || disabled === true ? S.buttonDisabled : null) },
+            onChange: (event) => update(key, event && event.target ? event.target.value : ''),
+          },
+          options.map(([value, label]) => h('option', { key: value, value }, label)),
+        )
+      const checkbox = (key, label, disabled) =>
+        h(
+          'label',
+          { style: { ...S.row, cursor: 'pointer' } },
+          h('input', {
+            id: prefix + key,
+            type: 'checkbox',
+            checked: form[key] === true,
+            disabled: busyAny || disabled === true,
+            onChange: (event) => update(key, !!(event && event.target && event.target.checked)),
+          }),
+          h('span', { style: S.label }, label),
+        )
+
+      const submit = () => {
+        const patch = {
+          name: form.name,
+          gguf: form.gguf,
+          mmproj: form.mmproj.trim().length > 0 ? form.mmproj : null,
+          maxTokens: Number(form.maxTokens),
+          vision: form.vision,
+          thinking: form.thinking,
+          ngl: Number(form.ngl),
+          fit: form.fit,
+          flashAttention: form.flashAttention,
+          kvType: form.kvType,
+          parallel: Number(form.parallel),
+          imageMinTokens: form.imageMinTokens === '' ? null : Number(form.imageMinTokens),
+          imageMaxTokens: form.imageMaxTokens === '' ? null : Number(form.imageMaxTokens),
+          extraArgs: form.extraArgs.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0),
+        }
+        const ctx = Number(contextDraft)
+        if (Number.isInteger(ctx) && ctx > 0) patch.contextWindow = ctx
+        onSave(patch)
+      }
+
+      return h(
+        'details',
+        { style: S.details },
+        h('summary', { style: S.summary }, '高级模型设置'),
+        h(
+          'div',
+          { style: S.fieldGrid },
+          field('显示名', prefix + 'name', textInput('name')),
+          field('GGUF 路径', prefix + 'gguf', textInput('gguf')),
+          field('mmproj 路径（视觉模型必填）', prefix + 'mmproj', textInput('mmproj')),
+          field('最大输出 tokens', prefix + 'maxTokens', numberInput('maxTokens', '', 256)),
+          field('GPU 层数 -ngl', prefix + 'ngl', numberInput('ngl', '', 0, 1, form.fit)),
+          field('并行槽数 -np', prefix + 'parallel', numberInput('parallel', '', 1)),
+          field('思考模式', prefix + 'thinking', selectInput('thinking', [['toggle', '可切换（Qwen）'], ['always', '始终思考（R1）'], ['none', '不思考']])),
+          field('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', 'on'], ['off', 'off'], ['auto', 'auto']])),
+          field('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']])),
+          checkbox('vision', '视觉模型（需要 mmproj）'),
+          checkbox('fit', '自动显存适配 --fit（开启后忽略 -ngl）'),
+          form.vision ? field('图片最小 tokens', prefix + 'imageMinTokens', numberInput('imageMinTokens', '', 0)) : null,
+          form.vision ? field('图片最大 tokens', prefix + 'imageMaxTokens', numberInput('imageMaxTokens', '', 0)) : null,
+          h(
+            'label',
+            { key: prefix + 'extraArgs', style: { ...S.field, gridColumn: '1 / -1' } },
+            h('span', { style: S.muted }, '额外 llama-server 参数（每行一个，须以 -- 开头）'),
+            h('textarea', {
+              id: prefix + 'extraArgs',
+              value: form.extraArgs,
+              disabled: busyAny,
+              style: { ...S.textarea, ...(busyAny ? S.buttonDisabled : null) },
+              onChange: (event) => update('extraArgs', event && event.target ? event.target.value : ''),
+            }),
+          ),
+        ),
+        h(
+          'div',
+          { style: S.row },
+          uiButton(busyAny ? '保存中…' : '保存高级设置', submit, {
+            variant: 'primary',
+            disabled: busyAny,
+          }),
+          h('span', { style: S.muted }, '保存后若模型正在运行，会先停止；下次启动按新参数生效。'),
+        ),
+      )
+    }
+
+    function EngineSettingsForm({ data, busyAny, onSave }) {
+      const [engineDraft, setEngineDraft] = React.useState(data?.engine?.path || '')
+      const [autoStart, setAutoStart] = React.useState(data?.autoStartOnRequest !== false)
+      return h(
+        'div',
+        { style: { ...S.card, marginTop: '10px' } },
+        h('div', { style: S.cardTitle }, '引擎与自动启动'),
+        h(
+          'div',
+          { style: S.fieldGrid },
+          h(
+            'label',
+            { style: { ...S.field, gridColumn: '1 / -1' } },
+            h('span', { style: S.muted }, 'llama-server.exe 路径'),
+            h('input', {
+              id: 'local-models-engine-path',
+              type: 'text',
+              value: engineDraft,
+              disabled: busyAny,
+              style: { ...S.inputWide, ...(busyAny ? S.buttonDisabled : null) },
+              onChange: (event) => setEngineDraft(event && event.target ? event.target.value : ''),
+            }),
+          ),
+          h(
+            'label',
+            { style: { ...S.row, cursor: 'pointer' } },
+            h('input', {
+              id: 'local-models-auto-start',
+              type: 'checkbox',
+              checked: autoStart,
+              disabled: busyAny,
+              onChange: (event) => setAutoStart(!!(event && event.target && event.target.checked)),
+            }),
+            h('span', { style: S.label }, '首条消息自动启动模型'),
+          ),
+        ),
+        uiButton(busyAny ? '保存中…' : '保存引擎设置', () => onSave({ enginePath: engineDraft, autoStartOnRequest: autoStart }), {
+          variant: 'primary',
+          disabled: busyAny,
+        }),
+      )
     }
 
     function LocalModelsTab() {
@@ -624,6 +927,28 @@ const LOCAL_MODELS_MODULE = {
         })
       }, [idleDraft, runTask])
 
+      const onSaveAdvanced = React.useCallback(
+        (model, patch) => {
+          runTask('advanced:' + model.key, async () => {
+            if (!model.id) throw new Error('模型缺少 id，无法保存')
+            const base = modelForSave(model.raw, model.id, model.contextWindow)
+            await call('save-model', { model: { ...base, ...patch } })
+            return { message: '已保存高级设置：' + model.name }
+          })
+        },
+        [runTask],
+      )
+
+      const onSaveEngine = React.useCallback(
+        (patch) => {
+          runTask('engine', async () => {
+            await call('save-settings', patch)
+            return { message: '已保存引擎与自动启动设置' }
+          })
+        },
+        [runTask],
+      )
+
       const busyAny = busy !== null
 
       const renderModelCard = (model) => {
@@ -663,6 +988,16 @@ const LOCAL_MODELS_MODULE = {
 
         const metaRow = metaBits.length > 0 ? h('div', { style: S.muted }, metaBits.join(' · ')) : null
 
+        const budgetRow = h(BudgetBar, {
+          budget: model.budget,
+          contextWindow: model.contextWindow,
+          onApplySuggestion: () => {
+            if (model.budget && model.budget.suggestedContextWindow) {
+              setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(model.budget.suggestedContextWindow) }))
+            }
+          },
+        })
+
         const contextRow = h(
           'div',
           { style: S.row },
@@ -689,6 +1024,13 @@ const LOCAL_MODELS_MODULE = {
             ? h('span', { style: S.muted }, '实际 -c：' + runtime.contextWindow)
             : null,
         )
+
+        const advancedEditor = h(ModelAdvancedEditor, {
+          model,
+          contextDraft: draft,
+          busyAny,
+          onSave: (patch) => onSaveAdvanced(model, patch),
+        })
 
         const runtimeErrorRow = runtime.lastError
           ? h('div', { style: S.errorText }, '最近错误：' + runtime.lastError)
@@ -717,7 +1059,9 @@ const LOCAL_MODELS_MODULE = {
           headRow,
           pathRow,
           metaRow,
+          budgetRow,
           contextRow,
+          advancedEditor,
           runtimeErrorRow,
           actionRow,
         )
@@ -760,7 +1104,21 @@ const LOCAL_MODELS_MODULE = {
                   ? h('span', { style: S.muted }, '当前接管：' + engine.runningModelId)
                   : null,
               ),
+              data.gpu
+                ? h(
+                    'div',
+                    { style: S.muted },
+                    'GPU：' + (data.gpu.name || '未知设备') +
+                      (data.gpu.totalMiB !== null ? ' · 总计 ' + data.gpu.totalMiB + ' MiB' : '') +
+                      (data.gpu.freeMiB !== null ? ' · 空闲 ' + data.gpu.freeMiB + ' MiB' : ''),
+                  )
+                : h('div', { style: S.muted }, 'GPU：未探测到 NVIDIA 显存信息'),
             )
+
+      const engineSettingsCard =
+        data === null
+          ? null
+          : h(EngineSettingsForm, { data, busyAny, onSave: onSaveEngine })
 
       const messageBar =
         message === null
@@ -856,7 +1214,7 @@ const LOCAL_MODELS_MODULE = {
               ),
             )
 
-      return h('div', { style: S.page }, header, engineCard, messageBar, loadingBlock, emptyBlock, listBlock, settingsCard)
+      return h('div', { style: S.page }, header, engineCard, engineSettingsCard, messageBar, loadingBlock, emptyBlock, listBlock, settingsCard)
     }
 
     return {

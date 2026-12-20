@@ -49,6 +49,39 @@ function killTree(pid) {
   }
 }
 
+export function buildLaunchArgs(model, port) {
+  const args = [
+    '-m', model.gguf,
+    ...(model.mmproj ? ['--mmproj', model.mmproj] : []),
+    '-c', String(model.contextWindow),
+  ]
+  if (model.fit === true) {
+    args.push('--fit', 'on')
+  } else {
+    args.push('-ngl', String(model.ngl ?? 99))
+  }
+  if (model.flashAttention === 'on' || model.flashAttention === 'off') {
+    args.push('-fa', model.flashAttention)
+  }
+  args.push('-ctk', model.kvType ?? 'q8_0', '-ctv', model.kvType ?? 'q8_0')
+  args.push('-np', String(model.parallel ?? 1))
+  if (model.vision && Number.isInteger(model.imageMinTokens) && model.imageMinTokens > 0) {
+    args.push('--image-min-tokens', String(model.imageMinTokens))
+  }
+  if (model.vision && Number.isInteger(model.imageMaxTokens) && model.imageMaxTokens > 0) {
+    args.push('--image-max-tokens', String(model.imageMaxTokens))
+  }
+  args.push(
+    '--host', '127.0.0.1',
+    '--port', String(port),
+    '--jinja',
+    '--no-webui',
+    '--metrics',
+    ...(Array.isArray(model.extraArgs) ? model.extraArgs : []),
+  )
+  return args
+}
+
 export function createSupervisor({ getEnginePath }) {
   /** @type {Map<string, any>} */
   const runtimes = new Map()
@@ -74,25 +107,6 @@ export function createSupervisor({ getEnginePath }) {
     return out
   }
 
-  function buildArgs(model, port) {
-    const args = [
-      '-m', model.gguf,
-      ...(model.mmproj ? ['--mmproj', model.mmproj] : []),
-      '-c', String(model.contextWindow),
-      '-ngl', '99',
-      '-fa', 'on',
-      '-ctk', 'q8_0',
-      '-ctv', 'q8_0',
-      '-np', '1',
-      '--host', '127.0.0.1',
-      '--port', String(port),
-      '--jinja',
-      '--no-webui',
-      '--metrics',
-      ...(Array.isArray(model.extraArgs) ? model.extraArgs : []),
-    ]
-    return args
-  }
 
   async function waitReady(rt, port, timeoutMs) {
     const deadline = Date.now() + timeoutMs
@@ -132,7 +146,7 @@ export function createSupervisor({ getEnginePath }) {
     fs.mkdirSync(dir, { recursive: true })
     const logFile = logPath(model.id)
     const logStream = fs.createWriteStream(logFile, { flags: 'a' })
-    const args = buildArgs(model, port)
+    const args = buildLaunchArgs(model, port)
     logStream.write(`\n[${new Date().toISOString()}] spawn ${enginePath} ${args.join(' ')}\n`)
 
     const rt = {

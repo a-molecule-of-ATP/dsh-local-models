@@ -3,6 +3,8 @@ import path from 'node:path'
 import { Config, resolveConfig } from './config.js'
 import { createAdapter, PROVIDER_ID } from './adapter.js'
 import { createBridgeRoutes } from './bridge.js'
+import { detectGpu } from './gpu.js'
+import { estimateModelVram } from './gguf.js'
 import { createSupervisor } from './supervisor.js'
 import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, saveConfig, stateDir, validateModel } from './store.js'
 
@@ -35,10 +37,21 @@ export function apply(ctx, config) {
 
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
 
+  const stopOtherModels = async (exceptId) => {
+    const runtimes = supervisor.listRuntime()
+    for (const [id, rt] of Object.entries(runtimes)) {
+      if (id === exceptId) continue
+      if (rt.state === 'running' || rt.state === 'starting') {
+        await supervisor.stop(id)
+      }
+    }
+  }
+
   const manager = {
     async getState() {
       const cfg = getConfig()
       const runtimes = supervisor.listRuntime()
+      const gpu = await detectGpu()
       const runningModelId = Object.entries(runtimes).find(([, rt]) => rt.state === 'running' || rt.state === 'starting')?.[0] ?? null
       const enginePath = String(cfg.enginePath ?? '')
       let engineExists = false
@@ -52,10 +65,12 @@ export function apply(ctx, config) {
       return {
         version: 1,
         engine: { path: enginePath, exists: engineExists, runningModelId },
+        gpu,
         idleMinutes: cfg.idleMinutes,
         autoStartOnRequest: cfg.autoStartOnRequest,
         models: cfg.models.map((model) => ({
           ...model,
+          budget: estimateModelVram(model, gpu),
           runtime: runtimes[model.id] ?? supervisor.snapshot(model.id),
         })),
       }
@@ -64,6 +79,7 @@ export function apply(ctx, config) {
     async start(id) {
       const model = findModel(id)
       if (!model) throw new Error(`没有这个模型：${id}`)
+      await stopOtherModels(id)
       lastUsed.set(id, Date.now())
       return supervisor.start(model)
     },
@@ -159,6 +175,7 @@ export function apply(ctx, config) {
     if (cfg.autoStartOnRequest === false) {
       throw new Error('模型未启动：请在插件页「本地模型」里点击启动，或开启「首条消息自动启动」')
     }
+    await stopOtherModels(id)
     const started = await supervisor.start(model)
     return { port: started.port, contextWindow: started.contextWindow }
   }

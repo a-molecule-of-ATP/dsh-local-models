@@ -56,6 +56,9 @@
   "models": [
     { "id": "…", "name": "…", "gguf": "…", "mmproj": null, "contextWindow": 32768,
       "maxTokens": 4096, "vision": true, "thinking": "toggle", "extraArgs": [],
+      "budget": { "estimatedMiB": 4323, "weightsMiB": 3171, "kvMiB": 512, "safetyMiB": 640,
+                  "freeMiB": 7043, "totalMiB": 8150, "fits": true, "headroomMiB": 2720,
+                  "suggestedContextWindow": 32768, "confidence": "high", "kvType": "q8_0" },
       "runtime": { "state": "stopped", "pid": null, "port": null, "contextWindow": null,
                    "startedAt": null, "lastError": null } }
   ]
@@ -87,7 +90,7 @@
 - `window.__ModuleLoader__.load({ id:'dsh-local-models', factory(require){ return { inject:['slots'], apply(ctx){…} } } })`。
 - 在 `plugins.tab` 槽位注册：`{ name:'plugins.tab', id:'local-models', order:30, label:'本地模型' }`；组件用 `require('react')` 的 `createElement`，**不引入其它 UI 包**；样式只用内联样式 + 宿主 CSS 变量（`--card`、`--muted`、`--border`、`--foreground`、`--muted-foreground`、`--status-*`、`--border-radius-*`）。
 - 所有数据走 bridge：挂载时 POST `/state`，操作后重新拉取；2 秒轮询可接受（页面不可见时可跳过）。
-- 组件展示：顶部标题「本地模型」+ 引擎路径状态；模型卡列表（名称、上下文、状态、启动/停止按钮、上下文 `-c` 编辑、删除）；空态提示；「刷新」按钮；错误提示条。Phase 1 不做导入向导/引擎下载。
+- 组件展示：顶部标题「本地模型」+ 引擎路径/GPU 状态；模型卡列表（名称、上下文、显存预算条与建议、状态、启动/停止、删除）；高级模型设置（GGUF/mmproj、maxTokens、ngl/fit/FA/KV/np、图片 tokens、thinking、extraArgs）；引擎路径与自动启动；空态/错误提示。Phase 1 不做导入向导/引擎下载。
 
 ## 5. 测试夹具（`test/`）
 

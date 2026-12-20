@@ -32,6 +32,13 @@ const validModel = {
   maxTokens: 4096,
   vision: true,
   thinking: 'toggle',
+  ngl: 80,
+  fit: false,
+  flashAttention: 'on',
+  kvType: 'q8_0',
+  parallel: 1,
+  imageMinTokens: null,
+  imageMaxTokens: null,
   extraArgs: ['--no-mmap', '--flash-attn'],
 }
 
@@ -55,6 +62,13 @@ test('validateModel：最小模型补全默认值', () => {
   assert.equal(model.mmproj, null)
   assert.equal(model.vision, false)
   assert.equal(model.thinking, 'toggle')
+  assert.equal(model.ngl, 99)
+  assert.equal(model.fit, false)
+  assert.equal(model.flashAttention, 'on')
+  assert.equal(model.kvType, 'q8_0')
+  assert.equal(model.parallel, 1)
+  assert.equal(model.imageMinTokens, null)
+  assert.equal(model.imageMaxTokens, null)
   assert.deepEqual(model.extraArgs, [])
   assert.ok(Number.isInteger(model.contextWindow) && model.contextWindow > 0)
   assert.ok(Number.isInteger(model.maxTokens) && model.maxTokens > 0)
@@ -141,6 +155,13 @@ test('saveConfig/loadConfig：临时目录往返一致，写入 <stateDir>/confi
         maxTokens: 2048,
         vision: false,
         thinking: 'always',
+        ngl: 99,
+        fit: false,
+        flashAttention: 'on',
+        kvType: 'q8_0',
+        parallel: 1,
+        imageMinTokens: null,
+        imageMaxTokens: null,
         extraArgs: [],
       },
     ],

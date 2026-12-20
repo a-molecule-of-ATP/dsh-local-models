@@ -36,6 +36,13 @@ node scripts/seed-dev-state.mjs --apply
       "maxTokens": 4096,
       "vision": true,
       "thinking": "toggle",
+      "ngl": 99,
+      "fit": false,
+      "flashAttention": "on",
+      "kvType": "q8_0",
+      "parallel": 1,
+      "imageMinTokens": null,
+      "imageMaxTokens": null,
       "extraArgs": []
     }
   ]
@@ -48,14 +55,32 @@ node scripts/seed-dev-state.mjs --apply
 - `contextWindow`：2048–1048576，对应 llama-server `-c`。
 - `maxTokens`：256–32768，对应请求 `max_tokens` 与 DSH `defaultMaxTokens`。
 - `thinking`：`toggle`（Qwen，提供 off/low 思考档）、`always`（R1，不提供关思考档）、`none`。
+- `ngl`：0–999，默认 99；`fit:true` 时使用 `--fit on` 并省略 `-ngl`。
+- `flashAttention`：`on / off / auto`；`kvType`：`q8_0 / f16`；`parallel`：1–8。
+- `imageMinTokens` / `imageMaxTokens`：视觉模型的图片 token 预算，可留空。
 - `mmproj` 非空时通常同时设 `vision: true`。
-- `extraArgs`：只接受 `--` 开头的额外参数，最多 32 项。
+- `extraArgs`：第一项须以 `--` 开头，后续项可以是参数值；最多 32 项。
+
+## 显存预算
+
+设置页会读取 GGUF 头部元数据（层数、KV heads、key/value length、Qwen3.5 全注意力间隔），按以下公式估算：
+
+```text
+权重 + mmproj + KV(q8_0/f16) + 安全余量
+```
+
+- Qwen3.5 是混合注意力，只计算每 `full_attention_interval` 层出现的完整 KV 缓存；
+- 视觉模型额外留 512 MiB 投影/计算缓冲，其余模型留 128 MiB 安全余量；
+- GPU 总/空闲显存通过 `nvidia-smi` 获取（5 秒缓存）；
+- 预计超过空闲显存时，设置页会标红并建议一个更小的上下文；
+- 同一时间只允许一个模型驻留；启动另一个模型前会自动停止当前模型。
 
 ## 默认启动参数
 
 ```text
 -m <gguf> [--mmproj <mmproj>] -c <contextWindow>
--ngl 99 -fa on -ctk q8_0 -ctv q8_0 -np 1
+[-ngl <ngl> | --fit on] [-fa on|off] -ctk <kvType> -ctv <kvType> -np <parallel>
+[--image-min-tokens <n> --image-max-tokens <n>]
 --host 127.0.0.1 --port <随机空闲端口> --jinja --no-webui --metrics
 ```
 
