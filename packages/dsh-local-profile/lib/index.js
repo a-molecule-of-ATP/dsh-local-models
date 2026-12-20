@@ -6,39 +6,16 @@ import { fileURLToPath } from 'node:url'
 export const name = 'dsh-local-profile'
 export const inject = ['tools', 'systemPrompt', 'agents']
 
-const PRESET_DIR = fileURLToPath(new URL('../presets/prompts/', import.meta.url))
 const LOG_MAX_BYTES = 2 * 1024 * 1024
 
+// 精简层 v2：默认只做一件事——不向本地模型注入 skill 目录。
+// 提示词、工具集、上下文、子代理后缀全部交给 DSH 原生流程，不干预。
+// 只有 profile 显式声明了对应字段，才启用该能力（向后兼容 v1 配置）。
 const DEFAULT_PROFILES = [
   {
-    id: 'vision-fast',
-    match: { provider: 'local-native', model: 'qwen3.5-4b' },
-    promptFile: 'vision-fast.md',
-    tools: { allow: ['read_image', 'web_search'], guard: ['cua_run_code', 'cua'] },
+    id: 'local-native',
+    match: { provider: 'local-native', model: '*' },
     skillCatalog: { mode: 'hide' },
-    contexts: { keep: ['subagent:delegation'] },
-    subagentSuffix: true,
-    complete: true,
-  },
-  {
-    id: 'daily-text',
-    match: { provider: 'local-native', model: 'qwen3.5-9b' },
-    promptFile: 'daily-text.md',
-    tools: { allow: ['web_search'], guard: ['cua_run_code', 'cua'] },
-    skillCatalog: { mode: 'hide' },
-    contexts: { keep: ['subagent:delegation'] },
-    subagentSuffix: true,
-    complete: true,
-  },
-  {
-    id: 'math-reason',
-    match: { provider: 'local-native', model: 'deepseek-r1-8b*' },
-    promptFile: 'math-reason.md',
-    tools: { allow: [], guard: ['cua_run_code', 'cua'] },
-    skillCatalog: { mode: 'hide' },
-    contexts: { keep: ['subagent:delegation'] },
-    subagentSuffix: true,
-    complete: true,
   },
 ]
 
@@ -63,7 +40,6 @@ function rotateIfNeeded(file) {
 export function apply(ctx, config = {}) {
   if (config.enabled === false) return
 
-  const dir = expandHome(config.profilesDir || '~/.dsh/local-llm/profiles')
   const logFile = expandHome(config.logPath || '~/.dsh/local-llm/profile.log')
   const onUnmatched = config.onUnmatched === 'warn' ? 'warn' : 'pass'
   const profiles = Array.isArray(config.profiles) && config.profiles.length > 0
@@ -84,22 +60,10 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  // First run: copy prompt templates without overwriting user edits.
-  try {
-    fs.mkdirSync(dir, { recursive: true })
-    for (const file of fs.readdirSync(PRESET_DIR)) {
-      if (!file.endsWith('.md')) continue
-      const target = path.join(dir, file)
-      if (!fs.existsSync(target)) fs.copyFileSync(path.join(PRESET_DIR, file), target)
-    }
-  } catch (error) {
-    log(`seed prompts failed: ${error?.message ?? error}`)
-  }
-
   const matchModel = (pattern, model) => {
     const p = String(pattern ?? '')
     const m = String(model ?? '')
-    if (p === m) return true
+    if (p === '*' || p === m) return true
     if (p.endsWith('*') && m.startsWith(p.slice(0, -1))) return true
     return false
   }
@@ -111,23 +75,6 @@ export function apply(ctx, config = {}) {
     }
     if (onUnmatched === 'warn') log(`unmatched ${provider}/${model}`)
     return undefined
-  }
-
-  const cache = new Map()
-  const readPrompt = (file) => {
-    const full = path.join(dir, path.basename(String(file ?? '')))
-    try {
-      const stat = fs.statSync(full)
-      const stamp = `${stat.mtimeMs}:${stat.size}`
-      const hit = cache.get(full)
-      if (hit?.stamp === stamp) return hit.text
-      const text = fs.readFileSync(full, 'utf8').trim()
-      cache.set(full, { stamp, text })
-      return text
-    } catch (error) {
-      log(`prompt missing: ${file}`)
-      return ''
-    }
   }
 
   const modelOf = (agent) => {
@@ -142,32 +89,6 @@ export function apply(ctx, config = {}) {
       }
     } catch { /* ignore */ }
     return undefined
-  }
-
-  const isSubagent = (agent) => {
-    try {
-      if (agent?.session?.header?.origin === 'subagent') return true
-      const depth = agent?.session?.header?.delegationDepth ?? agent?.options?.subagentDepth ?? 0
-      return Number(depth) > 0
-    } catch {
-      return false
-    }
-  }
-
-  const renderPrompt = (profile, agent) => {
-    let text = readPrompt(profile.promptFile)
-    if (text.length === 0) return ''
-    const model = modelOf(agent)
-    const allow = Array.isArray(profile.tools?.allow) ? profile.tools.allow : []
-    text = text
-      .replaceAll('{{model}}', String(model?.model ?? ''))
-      .replaceAll('{{profile}}', String(profile.id ?? ''))
-      .replaceAll('{{tools}}', allow.join(', '))
-    if (profile.subagentSuffix && isSubagent(agent)) {
-      const suffix = readPrompt('subagent-suffix.md')
-      if (suffix) text += `\n\n${suffix}`
-    }
-    return text
   }
 
   const records = new Map()
@@ -210,6 +131,7 @@ export function apply(ctx, config = {}) {
     return undefined
   }
 
+  // 工具限制只在 profile 显式声明 tools.allow 时启用；默认不干预。
   const plan = (agent) => {
     if (stopped) return
     if (mutating) { planPending = true; return }
@@ -217,8 +139,10 @@ export function apply(ctx, config = {}) {
     const model = modelOf(agent)
     const profile = model ? resolveProfile(model.provider, model.model) : undefined
     const current = records.get(agent)
-    if (!profile) {
-      if (current) { release(agent); log(`${agent?.id ?? 'agent'} → profile off`) }
+    const hasAllow = Array.isArray(profile?.tools?.allow) && profile.tools.allow.length > 0
+    const hasGuard = Array.isArray(profile?.tools?.guard) && profile.tools.guard.length > 0
+    if (!profile || (!hasAllow && !hasGuard)) {
+      if (current) { release(agent); log(`${agent?.id ?? 'agent'} → tool policy off`) }
       return
     }
     if (!tools || typeof tools.restrict !== 'function') return
@@ -234,20 +158,22 @@ export function apply(ctx, config = {}) {
     mutating = true
     try {
       const record = { signature, profileId: profile.id }
-      record.offRestrict = installRestrict(
-        tools,
-        Array.isArray(profile.tools?.allow) ? profile.tools.allow : [],
-        Array.isArray(profile.tools?.deny) ? profile.tools.deny : [],
-      )
-      const guarded = new Set(Array.isArray(profile.tools?.guard) ? profile.tools.guard : [])
-      if (guarded.size > 0 && typeof tools.guard === 'function') {
+      if (hasAllow) {
+        record.offRestrict = installRestrict(
+          tools,
+          profile.tools.allow,
+          Array.isArray(profile.tools?.deny) ? profile.tools.deny : [],
+        )
+      }
+      if (hasGuard && typeof tools.guard === 'function') {
+        const guarded = new Set(profile.tools.guard)
         record.offGuard = tools.guard((execution) => {
           if (!guarded.has(execution?.name)) return undefined
           return { reason: `工具 ${execution.name} 在当前本地模式下不可用，请直接回答。` }
         })
       }
       records.set(agent, record)
-      log(`${agent?.id ?? 'agent'} @ ${model.provider}/${model.model} → ${profile.id}`)
+      log(`${agent?.id ?? 'agent'} @ ${model.provider}/${model.model} → ${profile.id} (tools restricted)`)
     } catch (error) {
       log(`plan failed: ${error?.message ?? error}`)
     } finally {
@@ -285,20 +211,24 @@ export function apply(ctx, config = {}) {
     try { planAll() } catch (error) { log(`tools/change: ${error}`) }
   })
 
+  // 唯一默认生效的行为：过滤 skill 目录消息（不向本地模型注入 skill）。
+  // runtime-context 默认全部保留，只有 profile 显式声明 contexts.keep 才按白名单裁剪。
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
     if (decision?.kind !== 'enter') return decision
     try {
       const selection = payload?.modelSelection
       const profile = resolveProfile(selection?.provider, selection?.model)
-      if (!profile || (profile.skillCatalog?.mode ?? 'hide') === 'keep') return decision
-      const keepContexts = Array.isArray(profile.contexts?.keep) ? profile.contexts.keep : []
+      if (!profile) return decision
+      const mode = profile.skillCatalog?.mode ?? 'hide'
+      const keepContexts = Array.isArray(profile.contexts?.keep) ? profile.contexts.keep : null
+      if (mode === 'keep' && keepContexts === null) return decision
       let changed = false
       const kept = []
       for (const message of decision.messages ?? []) {
         const kind = message?.source?.kind
-        if (kind === 'skill-catalog') { changed = true; continue }
-        if (kind === 'runtime-context') {
+        if (kind === 'skill-catalog' && mode === 'hide') { changed = true; continue }
+        if (kind === 'runtime-context' && keepContexts !== null) {
           const name = message?.source?.name ?? message?.name
           if (!keepContexts.includes(name)) { changed = true; continue }
         }
@@ -311,36 +241,10 @@ export function apply(ctx, config = {}) {
     }
   }, { global: true, prepend: true })
 
+  // 提示词完全不注入：原样放行。保留 pass-through 钩子以维持 assemble 链顺序稳定。
   ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const result = await next()
-    try {
-      const agent = context?.agent
-      const selection = context?.modelSelection ?? (agent ? modelOf(agent) : undefined)
-      if (!agent || !selection) return result
-      const profile = resolveProfile(selection.provider, selection.model)
-      if (!profile) return result
-      if (Array.isArray(result?.sections) && result.sections.some((section) => section?.complete === true)) {
-        log(`complete section present, skip ${profile.id}`)
-        return result
-      }
-      const text = renderPrompt(profile, agent)
-      if (!text) return result
-      const keep = new Set(Array.isArray(profile.contexts?.keep) ? profile.contexts.keep : [])
-      return {
-        ...result,
-        sections: [{
-          name: 'local-profile:prompt',
-          order: 0,
-          text,
-          interpolate: false,
-          complete: profile.complete !== false,
-        }],
-        contexts: (Array.isArray(result.contexts) ? result.contexts : []).filter((item) => keep.has(item.name)),
-      }
-    } catch (error) {
-      log(`assemble: ${error?.message ?? error}`)
-      return result
-    }
+    return result
   }, { global: true, prepend: true })
 
   const dispose = () => {
@@ -356,5 +260,5 @@ export function apply(ctx, config = {}) {
     const timer = setTimeout(() => { try { planAll() } catch { /* ignore */ } }, delay)
     if (typeof timer.unref === 'function') timer.unref()
   }
-  log('local-profile applied')
+  log('local-profile applied (skill-only mode)')
 }

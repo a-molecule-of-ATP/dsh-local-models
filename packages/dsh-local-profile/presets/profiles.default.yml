@@ -1,30 +1,26 @@
-# 默认 profile 配置模板
+# 默认 profile 配置模板（v2：只屏蔽 skill）
 
-本文件是 `dsh-local-profile` 的参考配置；实际启用规则写在 `cordis.patch.yml` 的 `local-profile.config`。
-提示词正文在 `prompts/`，首次启用会复制到 `~/.dsh/local-llm/profiles/`（不覆盖已有文件）。
+本文件是 `dsh-local-profile` 的参考配置；实际启用规则来自代码内 `DEFAULT_PROFILES`
+（`cordis.patch.yml` 的 `local-profile.config.profiles` 可覆盖）。
+
+v2 行为：默认**只做一件事**——不向本地模型注入 skill 目录。
+提示词、工具集、上下文、子代理后缀全部交给 DSH 原生流程，不干预：
+  - 提示词：完全不注入（v2 已移除该能力，不读 promptFile）。
+  - 工具集：默认全放开；只有 profile 显式声明 tools.allow 才裁剪（向后兼容）。
+  - 上下文：默认全保留；只有 profile 显式声明 contexts.keep 才裁剪。
+  - skill 目录：默认屏蔽（唯一默认生效的行为）。
 
 profiles:
-  - id: vision-fast
-    match: { provider: local-native, model: qwen3.5-4b }
-    promptFile: vision-fast.md
-    tools: { allow: [read_image, web_search], guard: [cua_run_code, cua] }
+  - id: local-native
+    match: { provider: local-native, model: '*' }
     skillCatalog: { mode: hide }
-    contexts: { keep: [subagent:delegation] }
-    subagentSuffix: true
-    complete: true
-  - id: daily-text
-    match: { provider: local-native, model: qwen3.5-9b }
-    promptFile: daily-text.md
-    tools: { allow: [web_search], guard: [cua_run_code, cua] }
-    skillCatalog: { mode: hide }
-    contexts: { keep: [subagent:delegation] }
-    subagentSuffix: true
-    complete: true
-  - id: math-reason
-    match: { provider: local-native, model: deepseek-r1-8b* }
-    promptFile: math-reason.md
-    tools: { allow: [], guard: [cua_run_code, cua] }
-    skillCatalog: { mode: hide }
-    contexts: { keep: [subagent:delegation] }
-    subagentSuffix: true
-    complete: true
+    # 以下字段均未设置 → 不生效：
+    #   tools: { allow: [...] }   # 显式设置才裁剪工具
+    #   contexts: { keep: [...] } # 显式设置才裁剪 runtime-context
+
+# 如需对某模型裁剪工具，可显式写成：
+# profiles:
+#   - id: vision-fast
+#     match: { provider: local-native, model: qwen3.5-4b }
+#     tools: { allow: [read_image, web_search], guard: [cua_run_code, cua] }
+#     skillCatalog: { mode: hide }

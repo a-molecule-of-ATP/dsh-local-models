@@ -42,7 +42,7 @@ function makeAgent(agentId, provider, model, extra = {}) {
   }
 }
 
-function setup(t, agents = []) {
+function setup(t, agents = [], configExtra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-local-profile-'))
   t.after(() => {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -50,117 +50,133 @@ function setup(t, agents = []) {
   const ctx = makeCtx(agents)
   const config = {
     enabled: true,
-    profilesDir: path.join(dir, 'profiles'),
     logPath: path.join(dir, 'profile.log'),
+    ...configExtra,
   }
   apply(ctx, config)
   return { ctx, dir, config }
 }
 
-test('插件导出与初始化：name/inject 正确，提示词模板已种子化', (t) => {
+const localSelection = (model) => ({ provider: 'local-native', model })
+
+test('插件导出与初始化：name/inject 正确，事件齐全', (t) => {
   assert.equal(name, 'dsh-local-profile')
   assert.deepEqual([...inject], ['tools', 'systemPrompt', 'agents'])
-  const { ctx, config } = setup(t)
-  for (const file of ['vision-fast.md', 'daily-text.md', 'math-reason.md', 'subagent-suffix.md']) {
-    assert.equal(fs.existsSync(path.join(config.profilesDir, file)), true, file)
-  }
+  const { ctx } = setup(t)
   for (const event of ['agent/created', 'agent/disposed', 'session/event', 'tools/change', 'agent/pre-step', 'system-prompt/assemble']) {
     assert.ok(ctx.handlers.has(event), event)
   }
   ctx.dispose()
 })
 
-test('assemble：按 provider/model 命中 profile，返回 complete 段并替换变量', async (t) => {
-  const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
-  const { ctx } = setup(t, [made.agent])
-  const handler = ctx.handlers.get('system-prompt/assemble')
-  const result = await handler.fn(
-    { sections: [{ name: 'old', text: 'old' }], contexts: [] },
-    { agent: made.agent, modelSelection: { provider: 'local-native', model: 'qwen3.5-4b' } },
-    async () => ({ sections: [{ name: 'old', text: 'old' }], contexts: [] }),
-  )
-  assert.equal(result.sections.length, 1)
-  assert.equal(result.sections[0].name, 'local-profile:prompt')
-  assert.equal(result.sections[0].complete, true)
-  assert.equal(result.sections[0].interpolate, false)
-  assert.match(result.sections[0].text, /本地视觉与快速问答助手/)
-  ctx.dispose()
+test('enabled:false 时完全不注册任何钩子', (t) => {
+  const { ctx } = setup(t, [], { enabled: false })
+  assert.equal(ctx.handlers.size, 0)
 })
 
-test('assemble：已有 complete 段时原样放行，不覆盖', async (t) => {
-  const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
-  const { ctx } = setup(t, [made.agent])
-  const original = { sections: [{ name: 'other', text: 'kept', complete: true }], contexts: [] }
-  const result = await ctx.handlers.get('system-prompt/assemble').fn(
-    original,
-    { agent: made.agent, modelSelection: { provider: 'local-native', model: 'qwen3.5-4b' } },
-    async () => original,
-  )
-  assert.equal(result, original)
-  ctx.dispose()
+test('pre-step：屏蔽 skill-catalog，保留 runtime-context 与用户消息（三模型通配）', async (t) => {
+  const models = ['qwen3.5-4b', 'qwen3.5-9b', 'deepseek-r1-8b']
+  for (const model of models) {
+    const ctx = makeCtx()
+    apply(ctx, { enabled: true, logPath: path.join(os.tmpdir(), `dsh-lp-${model}.log`) })
+    const messages = [
+      { role: 'user', source: { kind: 'user' }, content: 'a' },
+      { role: 'user', source: { kind: 'skill-catalog' } },
+      { role: 'user', source: { kind: 'runtime-context', name: 'whatever' } },
+      { role: 'user', source: { kind: 'user' }, content: 'b' },
+    ]
+    const decision = { kind: 'enter', messages, startsRequestSeries: true }
+    const result = await ctx.handlers.get('agent/pre-step').fn(
+      { modelSelection: localSelection(model) },
+      async () => decision,
+    )
+    assert.equal(result.messages.length, 3, model)
+    assert.deepEqual(result.messages.map((m) => m.source.kind), ['user', 'runtime-context', 'user'], model)
+    assert.equal(result.startsRequestSeries, true)
+    ctx.dispose()
+  }
 })
 
-test('assemble：未命中模型时原样放行', async (t) => {
-  const made = makeAgent('a1', 'cloud', 'gpt-5')
-  const { ctx } = setup(t, [made.agent])
-  const original = { sections: [{ name: 'cloud', text: 'cloud prompt' }], contexts: [] }
-  const result = await ctx.handlers.get('system-prompt/assemble').fn(
-    original,
-    { agent: made.agent, modelSelection: { provider: 'cloud', model: 'gpt-5' } },
-    async () => original,
-  )
-  assert.equal(result, original)
-  ctx.dispose()
-})
-
-test('pre-step：过滤 skill-catalog 与 runtime-context，保留用户消息', async (t) => {
-  const made = makeAgent('a1', 'local-native', 'qwen3.5-9b')
-  const { ctx } = setup(t, [made.agent])
+test('pre-step：非本地模型完全不处理', async (t) => {
+  const ctx = makeCtx()
+  apply(ctx, { enabled: true, logPath: path.join(os.tmpdir(), 'dsh-lp-cloud.log') })
   const messages = [
     { role: 'user', source: { kind: 'user' } },
     { role: 'user', source: { kind: 'skill-catalog' } },
-    { role: 'user', source: { kind: 'runtime-context' } },
-    { role: 'user', source: { kind: 'user' }, content: 'hi' },
   ]
-  const decision = { kind: 'enter', messages, startsRequestSeries: true }
+  const decision = { kind: 'enter', messages }
   const result = await ctx.handlers.get('agent/pre-step').fn(
-    { agent: made.agent, modelSelection: { provider: 'local-native', model: 'qwen3.5-9b' } },
+    { modelSelection: { provider: 'cloud', model: 'gpt-5' } },
     async () => decision,
   )
-  assert.equal(result.kind, 'enter')
-  assert.equal(result.startsRequestSeries, true)
-  assert.equal(result.messages.length, 2)
-  assert.equal(result.messages[0].source.kind, 'user')
-  assert.equal(result.messages[1].source.kind, 'user')
+  assert.equal(result, decision)
   ctx.dispose()
 })
 
-test('agent/created：按 allow 收紧工具并 guard CUA，disposed 时释放', (t) => {
+test('pre-step：显式 contexts.keep 时按白名单裁剪 runtime-context', async (t) => {
+  const ctx = makeCtx()
+  apply(ctx, {
+    enabled: true,
+    logPath: path.join(os.tmpdir(), 'dsh-lp-keep.log'),
+    profiles: [{ id: 'p', match: { provider: 'local-native', model: '*' }, contexts: { keep: ['wanted'] } }],
+  })
+  const messages = [
+    { role: 'user', source: { kind: 'runtime-context', name: 'wanted' } },
+    { role: 'user', source: { kind: 'runtime-context', name: 'drop' } },
+    { role: 'user', source: { kind: 'skill-catalog' } },
+  ]
+  const result = await ctx.handlers.get('agent/pre-step').fn(
+    { modelSelection: localSelection('qwen3.5-4b') },
+    async () => ({ kind: 'enter', messages }),
+  )
+  assert.equal(result.messages.length, 1)
+  assert.equal(result.messages[0].source.name, 'wanted')
+  ctx.dispose()
+})
+
+test('agent/created：默认不 restrict、不 guard（工具全放开）', (t) => {
   const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
   const { ctx } = setup(t, [made.agent])
+  ctx.handlers.get('agent/created').fn({ agent: made.agent })
+  assert.equal(made.calls.restrict.length, 0)
+  assert.equal(made.calls.guard.length, 0)
+  ctx.dispose()
+})
+
+test('agent/created：显式 tools.allow 时仍可裁剪（向后兼容 v1）', (t) => {
+  const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
+  const { ctx } = setup(t, [made.agent], {
+    profiles: [{
+      id: 'vision-fast',
+      match: { provider: 'local-native', model: 'qwen3.5-4b' },
+      tools: { allow: ['read_image', 'web_search'], guard: ['cua_run_code'] },
+    }],
+  })
   ctx.handlers.get('agent/created').fn({ agent: made.agent })
   assert.equal(made.calls.restrict.length, 1)
   assert.deepEqual(made.calls.restrict[0].allow, ['read_image', 'web_search'])
   assert.equal(made.calls.guard.length, 1)
-  const verdict = made.calls.guard[0]({ name: 'cua_run_code' })
-  assert.match(verdict.reason, /不可用/)
-  assert.equal(made.calls.guard[0]({ name: 'read_image' }), undefined)
+  assert.match(made.calls.guard[0]({ name: 'cua_run_code' }).reason, /不可用/)
   ctx.handlers.get('agent/disposed').fn({ agent: made.agent })
   assert.equal(made.calls.restrictedDisposed, 1)
   assert.equal(made.calls.guardDisposed, 1)
   ctx.dispose()
 })
 
-test('agent/created：R1 使用零继承工具，match.model 支持末尾通配', (t) => {
-  const made = makeAgent('r1', 'local-native', 'deepseek-r1-8b')
+test('assemble：默认不注入提示词，原样放行', async (t) => {
+  const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
   const { ctx } = setup(t, [made.agent])
-  ctx.handlers.get('agent/created').fn({ agent: made.agent })
-  assert.equal(made.calls.restrict.length, 1)
-  assert.deepEqual(made.calls.restrict[0].allow, [])
+  const original = { sections: [{ name: 'old', text: 'old' }], contexts: [] }
+  const result = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('qwen3.5-4b') },
+    async () => original,
+  )
+  assert.equal(result, original)
   ctx.dispose()
 })
 
-test('assemble：子代理追加 subagent-suffix.md', async (t) => {
+test('assemble：子代理也不追加后缀（v2 默认）', async (t) => {
   const made = makeAgent('sub1', 'local-native', 'qwen3.5-4b', {
     session: { header: { origin: 'subagent', delegationDepth: 1 } },
   })
@@ -168,24 +184,9 @@ test('assemble：子代理追加 subagent-suffix.md', async (t) => {
   const original = { sections: [], contexts: [] }
   const result = await ctx.handlers.get('system-prompt/assemble').fn(
     original,
-    { agent: made.agent, modelSelection: { provider: 'local-native', model: 'qwen3.5-4b' } },
+    { agent: made.agent, modelSelection: localSelection('qwen3.5-4b') },
     async () => original,
   )
-  assert.match(result.sections[0].text, /当前是子任务/)
-  ctx.dispose()
-})
-
-test('提示词文件热重载：改文件后下一次 assemble 用新正文', async (t) => {
-  const made = makeAgent('a1', 'local-native', 'qwen3.5-9b')
-  const { ctx, config } = setup(t, [made.agent])
-  const file = path.join(config.profilesDir, 'daily-text.md')
-  fs.writeFileSync(file, '新提示词 {{profile}} / {{model}}\n', 'utf8')
-  const original = { sections: [], contexts: [] }
-  const result = await ctx.handlers.get('system-prompt/assemble').fn(
-    original,
-    { agent: made.agent, modelSelection: { provider: 'local-native', model: 'qwen3.5-9b' } },
-    async () => original,
-  )
-  assert.equal(result.sections[0].text, '新提示词 daily-text / qwen3.5-9b')
+  assert.equal(result, original)
   ctx.dispose()
 })
