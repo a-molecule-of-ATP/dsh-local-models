@@ -181,27 +181,59 @@ test('agent/created：显式 tools.guard 时拦截指定工具，disposed 释放
   ctx.dispose()
 })
 
-test('assemble：不注入正文；非清单段原样放行', async (t) => {
+test('assemble：严格白名单——只保留 allow 工具 guidance 与元信息，其余置空撤回', async (t) => {
   const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
   const { ctx } = setup(t, [made.agent])
-  const original = { sections: [{ name: 'old', text: 'old' }], contexts: [] }
+  const original = {
+    sections: [
+      { name: 'tool:read', text: 'read guidance' },
+      { name: 'tool:read_image', text: 'image guidance' },
+      { name: 'context:file-reference', text: '@ paths' },
+      { name: 'tool:dsh-builtin-browser', text: 'browser guidance' },
+      { name: 'tool:pty-panel', text: 'terminal guidance' },
+      { name: 'tool:web_fetch', text: 'web_fetch guidance' },
+      { name: 'harness:identity', text: 'coding agent' },
+    ],
+    contexts: [],
+  }
   const result = await ctx.handlers.get('system-prompt/assemble').fn(
     original,
     { agent: made.agent, modelSelection: localSelection('qwen3.5-4b') },
     async () => original,
   )
-  assert.equal(result, original)
+  assert.deepEqual(result.sections.map((s) => s.name), original.sections.map((s) => s.name))
+  assert.equal(result.sections[0].text, 'read guidance')
+  assert.equal(result.sections[1].text, 'image guidance')
+  assert.equal(result.sections[2].text, '@ paths')
+  for (const i of [3, 4, 5, 6]) assert.equal(result.sections[i].text, '', original.sections[i].name)
+  assert.equal(result.sections.some((s) => s.name === 'local-profile:prompt'), false)
   ctx.dispose()
 })
 
-test('assemble：按默认清单删除 DSH 原生段与 context，不注入任何正文', async (t) => {
+test('assemble：R1 保留 web_fetch guidance，撤回浏览器/终端/作业/工作流说明', async (t) => {
+  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
+  const { ctx } = setup(t, [made.agent])
+  const names = ['tool:read', 'tool:grep', 'tool:glob', 'tool:web_fetch',
+    'tool:dsh-builtin-browser', 'tool:dsh-browser-reference-presentation',
+    'tool:pty-panel', 'tool:jobs', 'tool:pwsh', 'tool:pwsh-runtime',
+    'tool:web_search', 'tool:workflow', 'tools:sdk', 'tools:ptc-only']
+  const original = { sections: names.map((name) => ({ name, text: `${name} body` })), contexts: [] }
+  const result = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('deepseek-r1-8b') },
+    async () => original,
+  )
+  const active = result.sections.filter((s) => s.text.length > 0).map((s) => s.name)
+  assert.deepEqual(active, ['tool:read', 'tool:grep', 'tool:glob', 'tool:web_fetch'])
+  ctx.dispose()
+})
+
+test('assemble：置空撤回已提交段时保留上下文裁剪，不注入正文', async (t) => {
   const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
   const { ctx } = setup(t, [made.agent])
   const original = {
     sections: [
-      { name: 'base', text: 'keep me' },
-      { name: 'harness:identity', text: 'You are an AI agent.' },
-      { name: 'deployment:persona-prefix', text: 'You are a coding agent.' },
+      { name: 'tool:read', text: 'keep me' },
       { name: 'tool:goal', text: 'x'.repeat(500) },
       { name: 'computer-use:dsh-cua', text: 'y'.repeat(300) },
       { name: 'soul:persona', text: 'z'.repeat(200) },
@@ -216,21 +248,21 @@ test('assemble：按默认清单删除 DSH 原生段与 context，不注入任�
     { agent: made.agent, modelSelection: localSelection('qwen3.5-4b') },
     async () => original,
   )
-  // 默认清单删身份段 / tool:goal / computer-use:dsh-cua / soul:persona，只留 base
-  assert.deepEqual(result.sections.map((s) => s.name), ['base'])
+  assert.equal(result.sections.length, original.sections.length)
+  assert.equal(result.sections[0].text, 'keep me')
+  assert.deepEqual(result.sections.slice(1).map((s) => s.text), ['', '', ''])
   assert.deepEqual(result.contexts.map((c) => c.name), ['keep-this'])
-  // 绝不新增任何注入段
-  assert.equal(result.sections.some((s) => s.name === 'local-profile:prompt'), false)
   ctx.dispose()
 })
 
-test('assemble：complete 段不被删除（宿主会重建），且仍删其它段', async (t) => {
+test('assemble：complete 段不被置空（宿主会重建），且仍撤回其它段', async (t) => {
   const made = makeAgent('a1', 'local-native', 'qwen3.5-9b')
   const { ctx } = setup(t, [made.agent])
   const original = {
     sections: [
       { name: 'dsh-purge', text: 'complete body', complete: true },
       { name: 'tool:ralph', text: 'drop me' },
+      { name: 'tool:skill', text: 'skill guidance' },
     ],
     contexts: [],
   }
@@ -239,35 +271,23 @@ test('assemble：complete 段不被删除（宿主会重建），且仍删其它
     { agent: made.agent, modelSelection: localSelection('qwen3.5-9b') },
     async () => original,
   )
-  assert.deepEqual(result.sections.map((s) => s.name), ['dsh-purge'])
   assert.equal(result.sections[0].complete, true)
+  assert.equal(result.sections[0].text, 'complete body')
+  assert.equal(result.sections[1].text, '')
+  assert.equal(result.sections[2].text, 'skill guidance')
   ctx.dispose()
 })
 
-test('assemble：profile 显式 dropSections 覆盖默认清单', async (t) => {
-  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
-  const ctx = makeCtx([made.agent])
-  apply(ctx, {
-    enabled: true,
-    logPath: path.join(os.tmpdir(), 'dsh-lp-drop.log'),
-    profiles: [{
-      id: 'custom',
-      match: { provider: 'local-native', model: '*' },
-      dropSections: ['custom-drop'],
-      dropContexts: [],
-    }],
-  })
-  const original = {
-    sections: [{ name: 'custom-drop', text: 'x' }, { name: 'tool:goal', text: 'y' }],
-    contexts: [{ name: 'mnemon:memory-view' }],
-  }
+test('assemble：非本地模型完全不处理', async (t) => {
+  const made = makeAgent('a1', 'cloud', 'gpt-5')
+  const { ctx } = setup(t, [made.agent])
+  const original = { sections: [{ name: 'tool:goal', text: 'y' }], contexts: [] }
   const result = await ctx.handlers.get('system-prompt/assemble').fn(
     original,
-    { agent: made.agent, modelSelection: localSelection('deepseek-r1-8b') },
+    { agent: made.agent, modelSelection: { provider: 'cloud', model: 'gpt-5' } },
     async () => original,
   )
-  assert.deepEqual(result.sections.map((s) => s.name), ['tool:goal'])
-  assert.equal(result.contexts.length, 1)
+  assert.equal(result, original)
   ctx.dispose()
 })
 

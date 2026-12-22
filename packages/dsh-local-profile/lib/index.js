@@ -13,33 +13,12 @@ const LOG_MAX_BYTES = 2 * 1024 * 1024
 // 工具集按 2026-12-20 定义：4B=视觉 OCR / R1=长文压缩推理 / 9B=中文与代码初筛。
 // 只有 profile 显式声明了对应字段才启用该能力，缺省即用下面的默认清单。
 
-// 从 dsh-local-trim 的默认清单照搬（已在生产环境验证，删错段会让宿主重建或报错）。
-export const DEFAULT_DROP_SECTIONS = [
-  // 身份段：DSH 原生把本地模型当 coding agent，会把"汇报工具集"这类问句误判成构建任务。
-  // 只删掉身份暗示，不注入任何替代正文。
-  'harness:identity',
-  'deployment:persona-prefix',
-  'ui:deliverable-file-references',
-  'app:web-surface',
-  'tool:goal',
-  'tool:ralph',
-  'tool:session-query',
-  'tool:pty',
-  'harness:source',
-  'tool:mindmap',
-  'free-search:engines',
-  'dshpg-capabilities',
-  'mnemon:routing',
-  'plugin:dsh-imagegen',
-  'dsh-excel-chat:interaction',
-  'dsh-ops:repository-tooling:mode-standard',
-  'dsh-ops:repository-tooling:mode-ptc',
-  'dsh-ops:repository-tooling:mode-cordis',
-  'timeline:planning',
-  'computer-use:dsh-cua',
-  'soul:memory',
-  'soul:persona',
-  'soul:recall',
+// 严格白名单：不维护会漏项的黑名单，也不做动态映射。
+// 只保留「白名单工具对应的原生 guidance 段」+ 少量必要元信息，其余段一律置空撤回。
+// 不注入任何正文：保留的仍是 DSH 原生文本，置空只是撤回历史指令。
+export const DEFAULT_KEEP_META_SECTIONS = [
+  // @ 路径语法说明（文件引用元信息，不是工具清单）
+  'context:file-reference',
 ]
 
 export const DEFAULT_DROP_CONTEXTS = ['mnemon:memory-view', 'mnemon:runtime-memory', 'soul:recall']
@@ -291,9 +270,15 @@ export function apply(ctx, config = {}) {
     }
   }, { global: true, prepend: true })
 
-  // 删段：不注入任何正文，只移除 DSH 原生系统提示词里的无用段落与 context。
-  // 由 profile 的 dropSections / dropContexts 控制；未声明时用默认清单。
-  // 注意：带 complete:true 的段由宿主重建，删了无效，跳过（避免徒劳且不留副作用）。
+  // 严格白名单：不注入任何正文，只保留白名单工具对应的原生 guidance 段 + 元信息，
+  // 其余段置空撤回（DSH assembleSystemAdmission 规定：省略已提交段不会撤回，置空才会）。
+  // 带 complete:true 的段由宿主重建，无法撤回，跳过。
+  // 白名单直接来自 profile.tools.allow（写死在 DEFAULT_PROFILES），不再依赖动态工具集或黑名单。
+  const allowedSections = (profile) => {
+    const keep = new Set(DEFAULT_KEEP_META_SECTIONS)
+    for (const tool of profile?.tools?.allow ?? []) keep.add(`tool:${tool}`)
+    return keep
+  }
   const dropList = (value, fallback) => {
     if (Array.isArray(value)) return new Set(value.map(String))
     return new Set(fallback)
@@ -308,18 +293,18 @@ export function apply(ctx, config = {}) {
       if (!profile) return result
       const sections = Array.isArray(result?.sections) ? result.sections : null
       if (!sections) return result
-      const dropSections = dropList(profile.dropSections, DEFAULT_DROP_SECTIONS)
+      const keep = allowedSections(profile)
       const dropContexts = dropList(profile.dropContexts, DEFAULT_DROP_CONTEXTS)
       let dropped = 0
-      const keptSections = []
-      for (const section of sections) {
-        if (section?.complete === true) { keptSections.push(section); continue }
-        if (dropSections.has(String(section?.name ?? ''))) {
-          dropped += String(section?.text ?? '').length
-          continue
-        }
-        keptSections.push(section)
-      }
+      let blanked = 0
+      const nextSections = sections.map((section) => {
+        if (section?.complete === true) return section
+        const name = String(section?.name ?? '')
+        if (keep.has(name)) return section
+        if (String(section?.text ?? '').length > 0) blanked++
+        dropped += String(section?.text ?? '').length
+        return { ...section, text: '' }
+      })
       const contexts = Array.isArray(result.contexts) ? result.contexts : null
       let contextsChanged = false
       let keptContexts = result.contexts
@@ -328,10 +313,10 @@ export function apply(ctx, config = {}) {
         if (filtered.length !== contexts.length) { contextsChanged = true; keptContexts = filtered }
       }
       if (dropped === 0 && !contextsChanged) return result
-      log(`${profile.id}: dropped ${dropped} chars, ${contextsChanged ? 'contexts trimmed' : 'contexts unchanged'}`)
-      return { ...result, sections: keptSections, contexts: keptContexts }
+      log(`${profile.id}: whitelist withdrew ${blanked} sections (${dropped} chars), ${contextsChanged ? 'contexts trimmed' : 'contexts unchanged'}`)
+      return { ...result, sections: nextSections, contexts: keptContexts }
     } catch (error) {
-      log(`assemble drop: ${error?.message ?? error}`)
+      log(`assemble whitelist: ${error?.message ?? error}`)
       return result
     }
   }, { global: true, prepend: true })
