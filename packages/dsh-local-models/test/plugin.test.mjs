@@ -114,3 +114,58 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
     removeDir(tempDir)
   }
 })
+
+test('save-settings：toolProfiles 覆盖与恢复默认写回 config.json', async () => {
+  const previous = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  const tempDir = makeTempDir('dsh-local-models-profiles-')
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = tempDir
+  const cleanups = []
+  try {
+    const routes = []
+    const ctx = {
+      llm: { registerAdapter() { return () => {} } },
+      inject(deps, callback) {
+        callback({
+          webServer: { register(route) { routes.push(route) } },
+          effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
+        })
+      },
+      effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
+      get() { return undefined },
+      emit() {},
+    }
+    plugin.apply(ctx, {})
+    const route = routes.find((r) => r.path === '/api/dsh-local-models/save-settings')
+    assert.ok(route)
+    const post = (payload) => new Promise((resolve) => {
+      const req = {
+        method: 'POST',
+        socket: { remoteAddress: '127.0.0.1' },
+        headers: { host: '127.0.0.1' },
+        on(event, fn) {
+          if (event === 'data') queueMicrotask(() => fn(Buffer.from(JSON.stringify(payload))))
+          if (event === 'end') queueMicrotask(() => fn())
+        },
+      }
+      const res = {
+        statusCode: 0,
+        setHeader() {},
+        end(text) { resolve(JSON.parse(text)) },
+      }
+      route.handler(req, res)
+    })
+    const saved = await post({ toolProfiles: { 'deepseek-r1-8b': { allow: ['read', 'grep', 'bash'] } } })
+    assert.equal(saved.ok, true)
+    assert.deepEqual(saved.state.toolProfiles, { 'deepseek-r1-8b': { allow: ['read', 'grep'] } })
+    const disk = JSON.parse((await import('node:fs')).readFileSync(`${tempDir}/config.json`, 'utf8'))
+    assert.deepEqual(disk.toolProfiles, { 'deepseek-r1-8b': { allow: ['read', 'grep'] } })
+    const reset = await post({ toolProfiles: { 'deepseek-r1-8b': null } })
+    assert.equal(reset.ok, true)
+    assert.deepEqual(reset.state.toolProfiles, {})
+  } finally {
+    for (const dispose of cleanups) { try { dispose() } catch { /* ignore */ } }
+    if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
+    removeDir(tempDir)
+  }
+})

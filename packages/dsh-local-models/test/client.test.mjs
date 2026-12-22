@@ -166,6 +166,12 @@ function inputById(tree, id) {
   return hits[0]
 }
 
+function nodeById(tree, id) {
+  const hits = findAll(tree, (node) => node.props && node.props.id === id)
+  if (hits.length !== 1) throw new Error(`expected exactly one node#${id}, got ${hits.length}`)
+  return hits[0]
+}
+
 const ALLOWED_VAR = /^--(card|muted|border|foreground|muted-foreground|status-[a-z0-9-]+|border-radius-[a-z0-9-]+)$/
 
 /** Styles must be inline + host CSS variables only: no hardcoded colors/gradients/shadows. */
@@ -208,6 +214,7 @@ function makeSandbox() {
     engine: { path: 'D:/llama-poc/engine/llama-server.exe', exists: true, runningModelId: null },
     idleMinutes: 10,
     autoStartOnRequest: true,
+    toolProfiles: {},
     models: [
       {
         id: 'qwen3.5-4b',
@@ -326,6 +333,13 @@ function makeSandbox() {
       if (route === 'save-settings') {
         if (typeof body.idleMinutes === 'number') db.idleMinutes = body.idleMinutes
         if (typeof body.enginePath === 'string') db.engine.path = body.enginePath
+        if (body.toolProfiles && typeof body.toolProfiles === 'object') {
+          db.toolProfiles = db.toolProfiles || {}
+          for (const [key, value] of Object.entries(body.toolProfiles)) {
+            if (value === null) delete db.toolProfiles[key]
+            else db.toolProfiles[key] = value
+          }
+        }
         return respond({ ok: true, state: clone(db) })
       }
       return respond({ ok: false, error: 'unknown route ' + route }, 404)
@@ -685,4 +699,38 @@ test('容错：state 缺字段/异常模型条目时仍渲染页面并给出可�
   assert.ok(client.text().includes('本地模型'))
   checkStyles(client.tree())
   assert.deepEqual(client.controls.violations, [])
+})
+
+test('工具白名单卡片：保存覆盖、非法工具拦截、恢复默认', async () => {
+  const client = await bootClient()
+  const { controls } = client
+  assert.ok(client.text().includes('工具与说明白名单'))
+  const allow = () => nodeById(client.tree(), 'local-models-tool-profile-allow')
+  const meta = () => nodeById(client.tree(), 'local-models-tool-profile-meta')
+  assert.match(allow().props.value, /read/)
+  assert.match(meta().props.value, /context:file-reference/)
+
+  allow().props.onChange({ target: { value: 'read, grep\nweb_fetch' } })
+  await flush(4)
+  buttonByText(client.tree(), '保存白名单').props.onClick()
+  await flush()
+  const saved = controls.requests.filter((r) => r.route === 'save-settings')
+  assert.equal(saved.length, 1)
+  assert.deepEqual(saved[0].body.toolProfiles['deepseek-r1-8b'].allow, ['read', 'grep', 'web_fetch'])
+  assert.deepEqual(controls.db.toolProfiles['deepseek-r1-8b'].allow, ['read', 'grep', 'web_fetch'])
+  assert.match(client.text(), /当前：已自定义/)
+
+  allow().props.onChange({ target: { value: 'read\nbash' } })
+  await flush(4)
+  buttonByText(client.tree(), '保存白名单').props.onClick()
+  await flush()
+  assert.equal(controls.requests.filter((r) => r.route === 'save-settings').length, 1, '非法工具不应发请求')
+  assert.match(client.text(), /不支持的工具：bash/)
+
+  buttonByText(client.tree(), '恢复默认').props.onClick()
+  await flush()
+  assert.equal(controls.db.toolProfiles['deepseek-r1-8b'], undefined)
+  assert.match(client.text(), /当前：默认/)
+  checkStyles(client.tree())
+  assert.deepEqual(controls.violations, [])
 })

@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { loadLib, makeTempDir, removeDir } from './helpers.mjs'
 
-const { validateModel, loadConfig, saveConfig } = await loadLib('store.js')
+const { validateModel, loadConfig, saveConfig, normalizeToolProfiles } = await loadLib('store.js')
 
 let previousStateDir
 let tempStateDir
@@ -135,7 +135,7 @@ test('validateModel：拒绝非正的 contextWindow / maxTokens', () => {
 
 test('loadConfig：目录/文件不存在时返回默认配置', () => {
   const config = loadConfig()
-  assert.deepEqual(config, { version: 1, enginePath: '', idleMinutes: 10, autoStartOnRequest: true, models: [] })
+  assert.deepEqual(config, { version: 1, enginePath: '', idleMinutes: 10, autoStartOnRequest: true, models: [], toolProfiles: {} })
 })
 
 test('saveConfig/loadConfig：临时目录往返一致，写入 <stateDir>/config.json 且无临时文件残留', () => {
@@ -165,6 +165,7 @@ test('saveConfig/loadConfig：临时目录往返一致，写入 <stateDir>/confi
         extraArgs: [],
       },
     ],
+    toolProfiles: {},
   }
   const saved = saveConfig(config)
   assert.deepEqual(saved, config)
@@ -217,4 +218,26 @@ test('loadConfig：磁盘上的非法模型条目被跳过，合法条目保留'
   assert.equal(config.enginePath, 'D:/engine/llama-server.exe')
   assert.equal(config.idleMinutes, 5)
   assert.equal(config.autoStartOnRequest, false)
+})
+
+test('normalizeToolProfiles：只保留已知模型与允许工具，空 allow/非法项丢弃', () => {
+  const out = normalizeToolProfiles({
+    'deepseek-r1-8b': {
+      allow: ['read', 'web_fetch', 'read', 'bash', 'cua_run_code', '', 'glob'],
+      keepMeta: ['context:file-reference', 'BAD NAME', 'context:file-reference'],
+    },
+    'qwen3.5-4b': { allow: [] },
+    'qwen3.5-9b': { allow: ['skill'] },
+    'unknown-model': { allow: ['read'] },
+  })
+  assert.deepEqual(out, {
+    'deepseek-r1-8b': { allow: ['read', 'web_fetch', 'glob'], keepMeta: ['context:file-reference'] },
+    'qwen3.5-9b': { allow: ['skill'] },
+  })
+})
+
+test('saveConfig/loadConfig：toolProfiles 往返一致', () => {
+  const toolProfiles = { 'deepseek-r1-8b': { allow: ['read', 'grep'] } }
+  saveConfig({ ...loadConfig(), toolProfiles })
+  assert.deepEqual(loadConfig().toolProfiles, toolProfiles)
 })

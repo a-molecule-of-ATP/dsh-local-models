@@ -66,6 +66,22 @@ const LOCAL_MODELS_MODULE = {
 
     const BRIDGE = '/api/dsh-local-models'
     const POLL_MS = 2000
+    // 与 dsh-local-profile 的 DEFAULT_PROFILES 对齐；面板只保存覆盖值，留空即恢复默认。
+    const TOOL_PROFILE_MODELS = [
+      { id: 'qwen3.5-4b', label: '4B 视觉 OCR' },
+      { id: 'deepseek-r1-8b', label: 'R1 长文推理' },
+      { id: 'qwen3.5-9b', label: '9B 中文与代码' },
+    ]
+    const TOOL_PROFILE_DEFAULTS = {
+      'qwen3.5-4b': ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'],
+      'deepseek-r1-8b': ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'],
+      'qwen3.5-9b': ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'],
+    }
+    const TOOL_PROFILE_KEEP_META_DEFAULT = ['context:file-reference']
+    const TOOL_PROFILE_ALLOWED = new Set([
+      'read_image', 'read', 'grep', 'glob', 'im_read', 'im_history',
+      'web_fetch', 'read_mcp_resource', 'skill',
+    ])
     // fetch 没有默认超时：/state 给 15s，/start 要等引擎就绪（宿主最多等 120s）给 150s，其余 60s。
     const TIMEOUT_STATE_MS = 15000
     const TIMEOUT_START_MS = 150000
@@ -216,6 +232,19 @@ const LOCAL_MODELS_MODULE = {
         background: 'var(--card)',
         border: '1px solid var(--border)',
         borderRadius: 'var(--border-radius-md)',
+      },
+      textarea: {
+        font: 'inherit',
+        fontSize: '13px',
+        width: '100%',
+        minHeight: '72px',
+        boxSizing: 'border-box',
+        padding: '6px 8px',
+        color: 'var(--foreground)',
+        background: 'var(--card)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--border-radius-md)',
+        resize: 'vertical',
       },
       errorText: {
         fontSize: '12px',
@@ -459,6 +488,9 @@ const LOCAL_MODELS_MODULE = {
         idleMinutes: finiteNumber(source.idleMinutes),
         autoStartOnRequest:
           typeof source.autoStartOnRequest === 'boolean' ? source.autoStartOnRequest : null,
+        toolProfiles: source.toolProfiles && typeof source.toolProfiles === 'object' && !Array.isArray(source.toolProfiles)
+          ? source.toolProfiles
+          : {},
         gpu: source.gpu && typeof source.gpu === 'object'
           ? {
               name: asString(source.gpu.name),
@@ -763,11 +795,15 @@ const LOCAL_MODELS_MODULE = {
       const [offline, setOffline] = React.useState(false)
       const [drafts, setDrafts] = React.useState({})
       const [idleDraft, setIdleDraft] = React.useState('')
+      const [toolModelDraft, setToolModelDraft] = React.useState('deepseek-r1-8b')
+      const [toolAllowDraft, setToolAllowDraft] = React.useState('')
+      const [toolMetaDraft, setToolMetaDraft] = React.useState('')
 
       const busyRef = React.useRef(null)
       const seqRef = React.useRef(0)
       const mountedRef = React.useRef(false)
       const idleDirtyRef = React.useRef(false)
+      const toolDirtyRef = React.useRef(false)
 
       const loadState = React.useCallback(async (options) => {
         const opts = options || {}
@@ -853,6 +889,20 @@ const LOCAL_MODELS_MODULE = {
         const next = data.idleMinutes === null ? '' : String(data.idleMinutes)
         setIdleDraft((prev) => (prev === next ? prev : next))
       }, [data])
+
+      // 工具白名单：用户正在编辑时不覆盖，否则跟随宿主状态与所选模型。
+      React.useEffect(() => {
+        if (data === null || toolDirtyRef.current) return
+        const override = data.toolProfiles[toolModelDraft]
+        const allow = override && Array.isArray(override.allow) && override.allow.length > 0
+          ? override.allow
+          : (TOOL_PROFILE_DEFAULTS[toolModelDraft] || [])
+        const meta = override && Array.isArray(override.keepMeta) && override.keepMeta.length > 0
+          ? override.keepMeta
+          : TOOL_PROFILE_KEEP_META_DEFAULT
+        setToolAllowDraft(allow.join('\n'))
+        setToolMetaDraft(meta.join('\n'))
+      }, [data, toolModelDraft])
 
       const runTask = React.useCallback(
         async (key, work) => {
@@ -995,6 +1045,36 @@ const LOCAL_MODELS_MODULE = {
         },
         [runTask],
       )
+
+      const parseToolList = (text) => String(text || '')
+        .split(/[\s,，;；]+/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+
+      const onSaveToolProfile = React.useCallback(() => {
+        runTask('tool-profile', async () => {
+          const allow = parseToolList(toolAllowDraft)
+          if (allow.length === 0) throw new Error('工具白名单不能为空')
+          const bad = allow.filter((name) => !TOOL_PROFILE_ALLOWED.has(name))
+          if (bad.length > 0) throw new Error('不支持的工具：' + bad.join('、'))
+          const keepMeta = parseToolList(toolMetaDraft)
+          await call('save-settings', {
+            toolProfiles: {
+              [toolModelDraft]: { allow, ...(keepMeta.length > 0 ? { keepMeta } : {}) },
+            },
+          })
+          toolDirtyRef.current = false
+          return { message: '已保存工具白名单：' + toolModelDraft }
+        })
+      }, [toolModelDraft, toolAllowDraft, toolMetaDraft, runTask])
+
+      const onResetToolProfile = React.useCallback(() => {
+        runTask('tool-profile-reset', async () => {
+          await call('save-settings', { toolProfiles: { [toolModelDraft]: null } })
+          toolDirtyRef.current = false
+          return { message: '已恢复默认工具白名单：' + toolModelDraft }
+        })
+      }, [toolModelDraft, runTask])
 
       const busyAny = busy !== null
 
@@ -1261,7 +1341,92 @@ const LOCAL_MODELS_MODULE = {
               ),
             )
 
-      return h('div', { style: S.page }, header, engineCard, engineSettingsCard, messageBar, loadingBlock, emptyBlock, listBlock, settingsCard)
+      const toolProfilesCard =
+        data === null
+          ? null
+          : h(
+              'div',
+              { style: S.card },
+              h('div', { style: S.row }, h('span', { style: S.cardTitle }, '工具与说明白名单')),
+              h(
+                'div',
+                { style: S.row },
+                h('label', { style: S.label, htmlFor: 'local-models-tool-profile-model' }, '本地模型'),
+                h(
+                  'select',
+                  {
+                    id: 'local-models-tool-profile-model',
+                    value: toolModelDraft,
+                    disabled: busyAny,
+                    style: { ...S.select, ...(busyAny ? S.buttonDisabled : null) },
+                    onChange: (event) => {
+                      toolDirtyRef.current = false
+                      setToolModelDraft(event && event.target ? event.target.value : 'deepseek-r1-8b')
+                    },
+                  },
+                  TOOL_PROFILE_MODELS.map((item) => h(
+                    'option',
+                    {
+                      key: item.id,
+                      value: item.id,
+                      style: { color: 'var(--foreground)', background: 'var(--card)' },
+                    },
+                    item.label,
+                  )),
+                ),
+                h(
+                  'span',
+                  { style: S.muted },
+                  data.toolProfiles[toolModelDraft] ? '当前：已自定义' : '当前：默认',
+                ),
+              ),
+              h(
+                'label',
+                { style: S.field },
+                h('span', { style: S.label }, '允许的工具（每行一个，逗号/空格分隔也可）'),
+                h('textarea', {
+                  id: 'local-models-tool-profile-allow',
+                  value: toolAllowDraft,
+                  disabled: busyAny,
+                  style: { ...S.textarea, ...(busyAny ? S.buttonDisabled : null) },
+                  onChange: (event) => {
+                    toolDirtyRef.current = true
+                    setToolAllowDraft(event && event.target ? event.target.value : '')
+                  },
+                }),
+              ),
+              h(
+                'label',
+                { style: S.field },
+                h('span', { style: S.label }, '保留的元信息段（每行一个）'),
+                h('textarea', {
+                  id: 'local-models-tool-profile-meta',
+                  value: toolMetaDraft,
+                  disabled: busyAny,
+                  style: { ...S.textarea, ...(busyAny ? S.buttonDisabled : null) },
+                  onChange: (event) => {
+                    toolDirtyRef.current = true
+                    setToolMetaDraft(event && event.target ? event.target.value : '')
+                  },
+                }),
+              ),
+              h(
+                'div',
+                { style: S.row },
+                uiButton(busy === 'tool-profile' ? '保存中…' : '保存白名单', onSaveToolProfile, {
+                  variant: 'primary',
+                  disabled: busyAny,
+                  title: '保存后已打开的会话自动生效，无需重启 DSH',
+                }),
+                uiButton(busy === 'tool-profile-reset' ? '恢复中…' : '恢复默认', onResetToolProfile, {
+                  disabled: busyAny,
+                  title: '删除该模型的覆盖值，回到代码默认白名单',
+                }),
+                h('span', { style: S.muted }, '只控制模型可见的工具与说明段，不改写工具定义 schema'),
+              ),
+            )
+
+      return h('div', { style: S.page }, header, engineCard, engineSettingsCard, messageBar, loadingBlock, emptyBlock, listBlock, settingsCard, toolProfilesCard)
     }
 
     return {

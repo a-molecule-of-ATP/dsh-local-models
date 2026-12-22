@@ -23,6 +23,34 @@ export const DEFAULT_KEEP_META_SECTIONS = [
 
 export const DEFAULT_DROP_CONTEXTS = ['mnemon:memory-view', 'mnemon:runtime-memory', 'soul:recall']
 
+/** 与 dsh-local-models 共享同一份 config.json（面板设置持久化位置）。 */
+function panelConfigPath() {
+  const explicit = String(process.env.DSH_LOCAL_MODELS_STATE_DIR ?? '').trim()
+  if (explicit) return path.join(path.resolve(explicit), 'config.json')
+  const dshHome = String(process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh')
+  return path.join(dshHome, 'local-models', 'config.json')
+}
+
+let panelCache = { key: '', toolProfiles: {} }
+
+function readPanelToolProfiles() {
+  try {
+    const file = panelConfigPath()
+    const stat = fs.statSync(file)
+    const key = `${file}:${stat.mtimeMs}:${stat.size}`
+    if (key === panelCache.key) return panelCache.toolProfiles
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const toolProfiles = raw && typeof raw.toolProfiles === 'object' && raw.toolProfiles !== null && !Array.isArray(raw.toolProfiles)
+      ? raw.toolProfiles
+      : {}
+    panelCache = { key, toolProfiles }
+    return toolProfiles
+  } catch {
+    panelCache = { key: '', toolProfiles: {} }
+    return panelCache.toolProfiles
+  }
+}
+
 const DEFAULT_PROFILES = [
   {
     id: 'vision-ocr',
@@ -71,9 +99,28 @@ export function apply(ctx, config = {}) {
 
   const logFile = expandHome(config.logPath || '~/.dsh/local-llm/profile.log')
   const onUnmatched = config.onUnmatched === 'warn' ? 'warn' : 'pass'
-  const profiles = Array.isArray(config.profiles) && config.profiles.length > 0
-    ? config.profiles
-    : DEFAULT_PROFILES
+  // 优先级：DEFAULT_PROFILES ← cordis.patch.yml 的 config.profiles ← 面板 toolProfiles 覆盖。
+  // 面板改的是同一份 ~/.dsh/local-models/config.json，按 mtime 缓存，保存后下个轮询周期即生效。
+  const profiles = () => {
+    const base = (Array.isArray(config.profiles) && config.profiles.length > 0
+      ? config.profiles
+      : DEFAULT_PROFILES
+    ).map((item) => ({ ...item, tools: item?.tools ? { ...item.tools } : undefined }))
+    const overrides = readPanelToolProfiles()
+    for (const profile of base) {
+      const key = String(profile?.match?.model ?? '').replace(/\*$/, '')
+      const override = overrides[key]
+      if (!override || typeof override !== 'object' || !Array.isArray(override.allow)) continue
+      const allow = override.allow.map((name) => String(name ?? '').trim()).filter(Boolean)
+      if (allow.length === 0) continue
+      profile.tools = { ...(profile.tools ?? {}), allow }
+      if (Array.isArray(override.keepMeta)) {
+        const keepMeta = override.keepMeta.map((name) => String(name ?? '').trim()).filter(Boolean)
+        if (keepMeta.length > 0) profile.keepMeta = keepMeta
+      }
+    }
+    return base
+  }
 
   const seenLogs = new Set()
   const log = (line) => {
@@ -99,7 +146,7 @@ export function apply(ctx, config = {}) {
 
   const resolveProfile = (provider, model) => {
     if (!provider || !model) return undefined
-    for (const profile of profiles) {
+    for (const profile of profiles()) {
       if (profile?.match?.provider === provider && matchModel(profile.match.model, model)) return profile
     }
     if (onUnmatched === 'warn') log(`unmatched ${provider}/${model}`)
@@ -275,7 +322,9 @@ export function apply(ctx, config = {}) {
   // （DSH assembleSystemAdmission 规定：省略已提交段不会撤回，置空才会）。
   // 带 complete:true 的段由宿主重建，无法撤回，跳过。
   const allowedSections = (profile) => {
-    const keep = new Set(DEFAULT_KEEP_META_SECTIONS)
+    const keep = new Set(Array.isArray(profile?.keepMeta) && profile.keepMeta.length > 0
+      ? profile.keepMeta
+      : DEFAULT_KEEP_META_SECTIONS)
     for (const tool of profile?.tools?.allow ?? []) keep.add(`tool:${tool}`)
     return keep
   }
@@ -349,9 +398,11 @@ export function apply(ctx, config = {}) {
     }
   }, { global: true, prepend: true })
 
+  let pollTimer
   const dispose = () => {
     if (stopped) return
     stopped = true
+    if (pollTimer) clearInterval(pollTimer)
     for (const agent of [...records.keys()]) release(agent)
   }
   if (typeof ctx.effect === 'function') ctx.effect(() => dispose)
@@ -362,5 +413,8 @@ export function apply(ctx, config = {}) {
     const timer = setTimeout(() => { try { planAll() } catch { /* ignore */ } }, delay)
     if (typeof timer.unref === 'function') timer.unref()
   }
+  // 面板保存到 config.json 后，下一次轮询即重算 tools.restrict（signature 变化时 release + 重装）。
+  pollTimer = setInterval(() => { try { planAll() } catch { /* ignore */ } }, 2000)
+  if (typeof pollTimer.unref === 'function') pollTimer.unref()
   log('local-profile applied (skill-only mode)')
 }

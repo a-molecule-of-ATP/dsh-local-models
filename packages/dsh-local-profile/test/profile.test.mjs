@@ -379,3 +379,54 @@ test('assemble：子代理也不追加后缀（v2 默认）', async (t) => {
   assert.equal(result, original)
   ctx.dispose()
 })
+
+test('面板覆盖：从 config.json 读取 toolProfiles，覆盖 allow 与 keepMeta，并随 tools/change 热更新', async (t) => {
+  const prevDir = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-lp-panel-'))
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = dir
+  t.after(() => {
+    if (prevDir === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = prevDir
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const configFile = path.join(dir, 'config.json')
+  fs.writeFileSync(configFile, JSON.stringify({
+    toolProfiles: {
+      'deepseek-r1-8b': { allow: ['read', 'grep'], keepMeta: ['context:file-reference', 'example:response-style'] },
+    },
+  }), 'utf8')
+
+  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
+  const ctx = makeCtx([made.agent])
+  apply(ctx, { enabled: true, logPath: path.join(dir, 'profile.log') })
+  ctx.handlers.get('agent/created').fn({ agent: made.agent })
+  assert.deepEqual(made.calls.restrict[0].allow, ['read', 'grep'])
+
+  const original = {
+    sections: [
+      { name: 'tool:read', text: 'read' },
+      { name: 'tool:web_fetch', text: 'web' },
+      { name: 'context:file-reference', text: '@' },
+      { name: 'example:response-style', text: 'style' },
+      { name: 'tool:dsh-builtin-browser', text: 'browser' },
+    ],
+    contexts: [],
+  }
+  const result = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('deepseek-r1-8b') },
+    async () => original,
+  )
+  assert.deepEqual(result.sections.map((s) => s.text), ['read', '', '@', 'style', ''])
+
+  // 面板保存后覆盖变化，tools/change 触发重算，restrict 以新 allow 重装
+  made.calls.restrict.length = 0
+  fs.writeFileSync(configFile, JSON.stringify({
+    toolProfiles: { 'deepseek-r1-8b': { allow: ['glob'] } },
+  }), 'utf8')
+  ctx.handlers.get('tools/change').fn()
+  assert.equal(made.calls.restrict.length, 1)
+  assert.deepEqual(made.calls.restrict[0].allow, ['glob'])
+  assert.equal(made.calls.restrictedDisposed, 1)
+  ctx.dispose()
+})

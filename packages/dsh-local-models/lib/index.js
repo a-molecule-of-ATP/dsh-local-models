@@ -6,7 +6,7 @@ import { createBridgeRoutes } from './bridge.js'
 import { detectGpu } from './gpu.js'
 import { estimateModelVram } from './gguf.js'
 import { createSupervisor } from './supervisor.js'
-import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, saveConfig, stateDir, validateModel } from './store.js'
+import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, normalizeToolProfiles, saveConfig, stateDir, TOOL_PROFILE_MODELS, validateModel } from './store.js'
 
 export const name = 'dsh-local-models'
 export const inject = ['llm']
@@ -76,6 +76,7 @@ export function apply(ctx, config) {
         gpu,
         idleMinutes: cfg.idleMinutes,
         autoStartOnRequest: cfg.autoStartOnRequest,
+        toolProfiles: cfg.toolProfiles ?? {},
         models: cfg.models.map((model) => ({
           ...model,
           budget: estimateModelVram(model, gpu),
@@ -136,7 +137,30 @@ export function apply(ctx, config) {
         cfg.idleMinutes = Math.min(1440, Math.max(0, Math.trunc(value)))
       }
       if (patch.autoStartOnRequest !== undefined) cfg.autoStartOnRequest = Boolean(patch.autoStartOnRequest)
-      saveConfig(cfg)
+      if (patch.toolProfiles !== undefined) {
+        if (patch.toolProfiles === null) {
+          cfg.toolProfiles = {}
+        } else if (typeof patch.toolProfiles === 'object' && !Array.isArray(patch.toolProfiles)) {
+          const merged = { ...(cfg.toolProfiles ?? {}) }
+          for (const [key, value] of Object.entries(patch.toolProfiles)) {
+            if (!TOOL_PROFILE_MODELS.includes(key)) throw new Error(`未知本地模型配置：${key}`)
+            if (value === null || value === undefined) {
+              delete merged[key]
+            } else if (typeof value !== 'object' || Array.isArray(value)) {
+              throw new Error(`模型 ${key} 的工具配置必须是对象`)
+            } else if (Array.isArray(value.allow) && value.allow.length === 0) {
+              delete merged[key]
+            } else {
+              merged[key] = value
+            }
+          }
+          cfg.toolProfiles = merged
+        } else {
+          throw new Error('toolProfiles 必须是对象')
+        }
+      }
+      const saved = saveConfig(cfg)
+      cfg.toolProfiles = normalizeToolProfiles(saved.toolProfiles)
       return this.getState()
     },
 
