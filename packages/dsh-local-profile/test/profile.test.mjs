@@ -278,6 +278,80 @@ test('assemble：complete 段不被置空（宿主会重建），且仍撤回其
   ctx.dispose()
 })
 
+test('assemble：动态层按 toolStep 收紧——白名单工具未实际声明时其说明也撤回', async (t) => {
+  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
+  const { ctx, dir } = setup(t, [made.agent])
+  const original = {
+    sections: [
+      { name: 'tool:read', text: 'read guidance' },
+      { name: 'tool:web_fetch', text: 'web_fetch guidance' },
+      { name: 'context:file-reference', text: '@ paths' },
+    ],
+    contexts: [],
+  }
+  const toolStep = { declarations: [{ name: 'read' }, { name: 'grep' }, { name: 'glob' }] }
+  const result = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('deepseek-r1-8b'), toolStep },
+    async () => original,
+  )
+  assert.equal(result.sections[0].text, 'read guidance')
+  assert.equal(result.sections[1].text, '')
+  assert.equal(result.sections[2].text, '@ paths')
+  const log = fs.readFileSync(path.join(dir, 'profile.log'), 'utf8')
+  assert.match(log, /visible=\[glob,grep,read\]/)
+  assert.match(log, /missing=\[im_read,im_history,web_fetch,read_mcp_resource\]/)
+  ctx.dispose()
+})
+
+test('assemble：动态层只收紧不放宽——toolStep 多出的工具不放行任何段', async (t) => {
+  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
+  const { ctx, dir } = setup(t, [made.agent])
+  const original = {
+    sections: [
+      { name: 'tool:read', text: 'read guidance' },
+      { name: 'tool:cua_run_code', text: 'cua guidance' },
+      { name: 'tool:dsh-builtin-browser', text: 'browser guidance' },
+      { name: 'context:file-reference', text: '@ paths' },
+    ],
+    contexts: [],
+  }
+  const toolStep = {
+    declarations: [{ name: 'read' }, { name: 'grep' }, { name: 'glob' }, { name: 'cua_run_code' }],
+  }
+  const result = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('deepseek-r1-8b'), toolStep },
+    async () => original,
+  )
+  assert.equal(result.sections[0].text, 'read guidance')
+  assert.equal(result.sections[1].text, '')
+  assert.equal(result.sections[2].text, '')
+  assert.equal(result.sections[3].text, '@ paths')
+  const log = fs.readFileSync(path.join(dir, 'profile.log'), 'utf8')
+  assert.match(log, /extra=\[cua_run_code\]/)
+  ctx.dispose()
+})
+
+test('assemble：toolStep 缺失时降级为纯静态白名单', async (t) => {
+  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
+  const { ctx, dir } = setup(t, [made.agent])
+  const original = {
+    sections: [{ name: 'tool:web_fetch', text: 'web_fetch guidance' }, { name: 'tool:jobs', text: 'jobs' }],
+    contexts: [],
+  }
+  const result = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('deepseek-r1-8b') },
+    async () => original,
+  )
+  assert.equal(result.sections[0].text, 'web_fetch guidance')
+  assert.equal(result.sections[1].text, '')
+  const log = fs.readFileSync(path.join(dir, 'profile.log'), 'utf8')
+  assert.equal(log.includes('visible='), false)
+  ctx.dispose()
+})
+
 test('assemble：非本地模型完全不处理', async (t) => {
   const made = makeAgent('a1', 'cloud', 'gpt-5')
   const { ctx } = setup(t, [made.agent])

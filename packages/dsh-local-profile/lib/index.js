@@ -270,15 +270,40 @@ export function apply(ctx, config = {}) {
     }
   }, { global: true, prepend: true })
 
-  // 严格白名单：不注入任何正文，只保留白名单工具对应的原生 guidance 段 + 元信息，
-  // 其余段置空撤回（DSH assembleSystemAdmission 规定：省略已提交段不会撤回，置空才会）。
+  // 静态层：严格白名单来自 profile.tools.allow（写死在 DEFAULT_PROFILES），不注入正文。
+  // 只保留白名单工具对应的原生 guidance 段 + 少量元信息，其余段置空撤回
+  // （DSH assembleSystemAdmission 规定：省略已提交段不会撤回，置空才会）。
   // 带 complete:true 的段由宿主重建，无法撤回，跳过。
-  // 白名单直接来自 profile.tools.allow（写死在 DEFAULT_PROFILES），不再依赖动态工具集或黑名单。
   const allowedSections = (profile) => {
     const keep = new Set(DEFAULT_KEEP_META_SECTIONS)
     for (const tool of profile?.tools?.allow ?? []) keep.add(`tool:${tool}`)
     return keep
   }
+
+  // 动态层：以本步 context.toolStep.declarations 校准静态白名单。
+  // toolStep 由 ToolStep.capture(tools, agent) = tools.getAll(agent) 捕获，已应用
+  // shadowing 与 restrict，与 request/header.tools 同源。只收紧不放宽：
+  // - 白名单里实际未声明的工具，其 tool:<name> 段也撤回（如 im_read/read_mcp_resource
+  //   被 installRestrict 剔除后，避免残留独立注册的同名说明段）；
+  // - toolStep 里多出的工具（如 agent scope 自注册的 cua_run_code）不会放行任何段；
+  // - toolStep 缺失（诊断性 assembly）时降级为纯静态白名单。
+  const effectiveKeep = (profile, context) => {
+    const keep = allowedSections(profile)
+    const declarations = context?.toolStep?.declarations
+    const expected = profile?.tools?.allow ?? []
+    if (!Array.isArray(declarations)) return { keep, visible: undefined, missing: [], extra: [] }
+    const visible = new Set(declarations.map((tool) => String(tool?.name ?? '')).filter(Boolean))
+    for (const name of [...keep]) {
+      if (name.startsWith('tool:') && !visible.has(name.slice(5))) keep.delete(name)
+    }
+    return {
+      keep,
+      visible: [...visible].sort(),
+      missing: expected.filter((name) => !visible.has(name)),
+      extra: [...visible].filter((name) => !expected.includes(name)),
+    }
+  }
+
   const dropList = (value, fallback) => {
     if (Array.isArray(value)) return new Set(value.map(String))
     return new Set(fallback)
@@ -293,7 +318,10 @@ export function apply(ctx, config = {}) {
       if (!profile) return result
       const sections = Array.isArray(result?.sections) ? result.sections : null
       if (!sections) return result
-      const keep = allowedSections(profile)
+      const { keep, visible, missing, extra } = effectiveKeep(profile, context)
+      if (visible) {
+        log(`${profile.id}: visible=[${visible.join(',')}] missing=[${missing.join(',')}] extra=[${extra.join(',')}]`)
+      }
       const dropContexts = dropList(profile.dropContexts, DEFAULT_DROP_CONTEXTS)
       let dropped = 0
       let blanked = 0
