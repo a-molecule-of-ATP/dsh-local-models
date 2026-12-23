@@ -34,7 +34,9 @@ dsh-local-models/
 │  └─ dsh-local-profile/           精简层：工具集/说明段白名单、skill 目录屏蔽、catalog.json 采集
 ├─ scripts/
 │  ├─ link-dev.mjs                 把两个包以 link: 形式登记到 DSH 桌面 profile（默认 dry-run）
-│  └─ seed-dev-state.mjs           生成开发用 ~/.dsh/local-models/config.json（默认 dry-run）
+│  ├─ seed-dev-state.mjs           生成开发用 ~/.dsh/local-models/config.json（默认 dry-run）
+│  └─ release.mjs                  verify + 打包两个 tgz 到 dist/ 并校验内容（默认 dry-run）
+├─ dist/                           发布产物（*.tgz + SHA256SUMS，已 gitignore）
 ├─ docs/
 │  ├─ CONTRACT-phase1.md           Phase 1 契约（历史，只读）
 │  ├─ phase1-report.md             Phase 1 报告
@@ -42,7 +44,7 @@ dsh-local-models/
 ├─ shared/                         预留：Node/浏览器共用纯函数（Phase 1 未使用，暂为空）
 ├─ THIRD_PARTY_NOTICES.md          第三方声明（vendored schemastery / cosmokit）
 ├─ .gitignore
-└─ package.json                    npm workspaces 根；scripts：verify / link-dev / seed-dev
+└─ package.json                    npm workspaces 根；scripts：verify / link-dev / seed-dev / release
 ```
 
 ## 当前能力
@@ -106,6 +108,51 @@ node scripts/link-dev.mjs --profile "C:/path/to/profile" --apply
 
 回滚：用备份的 `package.json.bak-link-dev-*` 覆盖回去（或删掉这两条依赖），把 `dsh-local-models`
 从 `dsh.profile.bundles` 移除，再执行一次 `pnpm install`。
+
+### 开发期热重载（HMR）
+
+DSH 0.3 自带两层热重载，`link:` 开发时不必每次重启或 F5：
+
+- **浏览器面板**：`@deepseek-ai/dsh-client-hmr` 每 500ms stat 每个插件的浏览器 bundle（本项目为 `client.js`），
+  变化后自动把新面板替换进已打开的页面（不刷新页面；被重载插件的 React 状态会重置）。
+  Host 半侧若不可用（报错 / 未运行），退回按 `F12` → `F5`。
+- **Host 插件**：`@deepseek-ai/dsh-hmr` 默认只监听 profile 配置（`root: []`），不监听源码。
+  在 profile 的 `cordis.patch.yml` 追加监听根后**重启一次 DSH** 生效，之后改 `lib/*.js` 自动重载：
+
+  ```yaml
+  - id: hmr
+    config:
+      root:
+        - "<仓库绝对路径>/packages"
+  ```
+
+  不配置时，改 Host 代码需重启 DSH（或在插件页做一次会触发 profile 重组的操作）。
+
+### 发布与快照安装（tgz）
+
+`scripts/release.mjs` 把当前工作树变成可分发快照（默认 dry-run，不写文件）：
+
+```bash
+node scripts/release.mjs --version 0.2.0 --apply   # verify → 写版本 → npm pack ×2 → 校验 tgz → SHA256SUMS
+node scripts/release.mjs --apply --overwrite       # 同版本重打
+node scripts/release.mjs --out "<其他目录>" --apply # 输出到别处
+```
+
+- 输出到 `dist/`（gitignored）：`dsh-local-models-<v>.tgz`、`dsh-local-profile-<v>.tgz`、`SHA256SUMS`。
+- 校验白名单：只允许 `lib/`、`locale/`、`presets/`、`client.js`、`cordis.patch.yml`、`icon.svg`、`README.md` 等；
+  `test/`、`scripts/`、`docs/` 或白名单外的 `node_modules` 一旦进了 tgz 立即失败。
+- `dsh-local-models` 的 `package.json` 把 `@deepseek-ai/schemastery@3.19.0`、`@deepseek-ai/cosmokit@1.9.0`
+  写在 `dependencies` + `bundledDependencies` 里，tgz 自带这两份 vendored 依赖，装到 profile 后可直接 import。
+- 安装快照到 profile（把两条 `link:` 切成 `file:` 的 tgz 解包副本，改仓库不再影响运行中的 DSH）：
+
+  ```bash
+  cd ~/.dsh/profiles/desktop
+  pnpm add "file:<仓库绝对路径>/dist/dsh-local-models-0.2.0.tgz" "file:<仓库绝对路径>/dist/dsh-local-profile-0.2.0.tgz"
+  ```
+
+- 切回开发 `link:`：`node scripts/link-dev.mjs --apply && cd ~/.dsh/profiles/desktop && pnpm install`。
+- 发布到 npm：`npm publish <tgz>`（两个包都是无 scope 的公开包名，发布前确认归属）；或把 tgz 作为
+  GitHub Release 附件上传；别人安装用 `pnpm add file:<tgz>` 即可。
 
 ### 2. 生成开发用模型配置
 

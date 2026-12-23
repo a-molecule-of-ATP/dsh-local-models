@@ -11,6 +11,14 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "3.19.0",
+    "@deepseek-ai/cosmokit": "1.9.0"
+  },
+  "bundledDependencies": [
+    "@deepseek-ai/schemastery",
+    "@deepseek-ai/cosmokit"
+  ],
   "files": [
     "lib/",
     "client.js",

@@ -39,3 +39,6 @@ Thumbs.db
 .tmp/
 tmp/
 coverage/
+
+# ── 发布产物（tgz / SHA256SUMS，由 scripts/release.mjs 生成）──────────────
+dist/
