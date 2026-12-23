@@ -106,11 +106,10 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-btn { font: inherit; font-size: 12.5px; line-height: 1.4; cursor: pointer; padding: 6px 12px; border-radius: 9px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); white-space: nowrap; }
 .dsh-lm-btn:hover { background: var(--dsw-alias-bg-layer-1); }
 .dsh-lm-btn.sm { padding: 4px 9px; font-size: 11.5px; }
-.dsh-lm-btn.primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: #fff; font-weight: 600; }
-.dsh-lm-btn.primary:hover { filter: brightness(1.08); background: var(--dsw-alias-brand-primary); }
+.dsh-lm-btn.primary { background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary)); border-color: transparent; color: var(--dsw-alias-label-primary-foreground, #fff); font-weight: 600; }
+.dsh-lm-btn.primary:hover { background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary))); }
 .dsh-lm-btn.danger { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
 .dsh-lm-btn.is-disabled, .dsh-lm-btn[disabled] { opacity: .45; cursor: not-allowed; }
-.dsh-lm-btn.primary.is-disabled, .dsh-lm-btn.primary[disabled] { background: var(--dsw-alias-brand-primary); color: #fff; border-color: var(--dsw-alias-brand-primary); }
 .dsh-lm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px; padding: 2px 0 0; }
 .dsh-lm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .dsh-lm-field.wide { grid-column: 1 / -1; }
@@ -118,7 +117,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-check input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
 .dsh-lm-check:hover input { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
 .dsh-lm-check input:checked { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
-.dsh-lm-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.dsh-lm-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .dsh-lm-budget { display: flex; flex-direction: column; gap: 5px; }
 .dsh-lm-track { height: 8px; width: 100%; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent); }
 .dsh-lm-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); }
@@ -179,8 +178,8 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-group-check input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
 .dsh-lm-group-check:hover input { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); }
 .dsh-lm-group-check input:checked, .dsh-lm-group-check input:indeterminate { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
-.dsh-lm-group-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.dsh-lm-group-check input:indeterminate::after { content: ""; position: absolute; left: 3px; top: 5px; width: 7px; height: 2px; border-radius: 1px; background: #fff; }
+.dsh-lm-group-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.dsh-lm-group-check input:indeterminate::after { content: ""; position: absolute; left: 3px; top: 5px; width: 7px; height: 2px; border-radius: 1px; background: var(--dsw-alias-label-primary-foreground, #fff); }
 .dsh-lm-group.is-collapsed .dsh-lm-group-body { display: none; }
 .dsh-lm-group-body { padding: 0 2px 2px; }
 .dsh-lm-tools-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; }
@@ -194,7 +193,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-tool input, .dsh-lm-sec-row input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
 .dsh-lm-tool:hover input:not(:checked):not(:disabled), .dsh-lm-sec-row:hover input:not(:checked):not(:disabled) { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
 .dsh-lm-tool input:checked, .dsh-lm-sec-row input:checked { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
-.dsh-lm-tool input:checked::after, .dsh-lm-sec-row input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.dsh-lm-tool input:checked::after, .dsh-lm-sec-row input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .dsh-lm-tool input:disabled { cursor: default; }
 .dsh-lm-sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 2px 12px; }
 .dsh-lm-sec-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 7px; cursor: pointer; min-width: 0; }

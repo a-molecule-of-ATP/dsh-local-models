@@ -252,6 +252,9 @@ const ALLOWED_TOKENS = new Set([
   '--dsw-alias-label-primary',
   '--dsw-alias-label-secondary',
   '--dsw-alias-brand-primary',
+  '--dsw-alias-button-primary-fill',
+  '--dsw-alias-button-primary-hover',
+  '--dsw-alias-label-primary-foreground',
   '--dsw-alias-state-success-primary',
   '--dsw-alias-state-warn-primary',
   '--dsw-alias-state-error-primary',
@@ -600,7 +603,7 @@ test('factory/apply：inject=[slots]，在 plugins.tab 注册「本地模型」�
   assert.equal(typeof client.plugin.apply(undefined), 'undefined')
 })
 
-test('静态契约：样式表只用 12 个已核实令牌、选择器以 .dsh-lm- 限定；无未定义变量与原生下拉', async () => {
+test('静态契约：样式表只用已核实令牌、选择器以 .dsh-lm- 限定；无未定义变量与原生下拉', async () => {
   const client = await bootClient()
   const css = styleText(client.tree())
   assert.ok(css.length > 1000, '应注入完整样式表')
@@ -612,6 +615,11 @@ test('静态契约：样式表只用 12 个已核实令牌、选择器以 .dsh-l
   assert.equal(clientSource.includes('--dsw-alias-bg-l2'), false, '不得残留未定义的 --dsw-alias-bg-l2')
   assert.equal(/var\(--(card|muted|border|foreground|muted-foreground|status-)/.test(css), false, '不得使用旧主题变量')
   assert.equal(/--dsw-alias-bg-layer-2/.test(css), true)
+  // 单色主题回归：brand-primary 在深色下为近白，主按钮与勾号不得配固定白字/白勾
+  assert.equal(css.includes('background: var(--dsw-alias-brand-primary);') && css.includes('color: #fff'), false, '主按钮不得用 brand-primary 背景配固定白字')
+  assert.equal(/border: solid #fff|background: #fff/.test(css), false, '勾号颜色必须用 label-primary-foreground')
+  assert.equal(/label-primary-foreground/.test(css), true)
+  assert.equal(/button-primary-fill/.test(css), true)
 
   // 选择器全部以 .dsh-lm- 限定（@media 内部规则同样如此）
   const withoutMedia = css.replace(/@media[^{]*\{/g, '')
