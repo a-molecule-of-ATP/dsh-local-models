@@ -17,7 +17,8 @@ node scripts/seed-dev-state.mjs --apply
 ## 数据与目录
 
 - 配置：`${DSH_HOME:-~/.dsh}/local-models/config.json`
-- 日志：`${DSH_HOME:-~/.dsh}/local-models/logs/<id>.log`
+- 清单：`${DSH_HOME:-~/.dsh}/local-models/catalog.json`（由 `dsh-local-profile` 写入，面板读取）
+- 日志：`${DSH_HOME:-~/.dsh}/local-models/logs/<id>.log`（启动前超 5 MiB 轮转）、`plugin.log`（超 2 MiB 轮转）
 - 测试可用 `DSH_LOCAL_MODELS_STATE_DIR` 覆盖状态目录。
 
 ```json
@@ -45,9 +46,18 @@ node scripts/seed-dev-state.mjs --apply
       "imageMaxTokens": null,
       "extraArgs": []
     }
-  ]
+  ],
+  "toolProfiles": {
+    "deepseek-r1-8b": { "allow": ["read", "grep", "glob"], "keepMeta": ["context:file-reference"] }
+  },
+  "toolPresets": [{ "id": "tp-1a2b3c4d", "name": "识图精简", "tools": ["read_image", "read"] }],
+  "sectionPresets": [{ "id": "sp-5e6f7a8b", "name": "全撤回", "sections": [] }]
 }
 ```
+
+`toolProfiles` 是面板保存的按模型覆盖：`allow` 非空才生效（空数组保存等于删除覆盖、回退默认，面板禁止保存零工具）；
+`keepMeta` 显式给出数组即生效，`[]` 表示撤回全部独立说明段。工具名只做字符正则校验，不再限定 9 个名字；
+预设全局共享，每类最多 30 个、名称 1–32 字（同名保存覆盖）。
 
 字段规则：
 
@@ -72,8 +82,10 @@ node scripts/seed-dev-state.mjs --apply
 - Qwen3.5 是混合注意力，只计算每 `full_attention_interval` 层出现的完整 KV 缓存；
 - 视觉模型额外留 512 MiB 投影/计算缓冲，其余模型留 128 MiB 安全余量；
 - GPU 总/空闲显存通过 `nvidia-smi` 获取（5 秒缓存）；
-- 预计超过空闲显存时，设置页会标红并建议一个更小的上下文；
-- 同一时间只允许一个模型驻留；启动另一个模型前会自动停止当前模型。
+- **预算按“没有本地模型运行时的空闲显存”估算**：同一时间只允许一个模型驻留，切换模型会先停旧再起新。
+  因此有本地模型运行时，会把该运行模型的估算占用加回实时空闲值（`basisFreeMiB`）再算 `fits` / 建议上下文；
+  其他程序占用照常扣除（`totalMiB - 实时空闲`）。引擎卡仍显示实时空闲（`liveFreeMiB`）。
+- 预计超过空闲基线时，设置页会标红并建议一个更小的上下文；若运行中模型占用被加回，面板会显示一行差异说明。
 
 ## 默认启动参数
 
@@ -95,18 +107,32 @@ node scripts/seed-dev-state.mjs --apply
 - 支持文本 delta、`reasoning_content`、工具调用分片、usage 先于 finish、`stop/length/tool_calls` 映射、abort 与错误 finish。
 - 图片通过 `ctx.attachments.readImage` 读取；JPEG/PNG 直接内联 data URL，WebP/GIF 尝试用 `sharp` 转 PNG，缺失时降级占位文本。
 
+## 面板与白名单
+
+- **布局**：页头 → 引擎状态卡（实时 GPU）→ 引擎与自动启动设置 → 横向模型条（点击切换）→ 选中模型详情（预算 / 上下文 / 高级设置 / 启停删）→ 全局设置 → 「允许的工具」「保留的说明段」→ 底部操作条。
+- **清单来源**：`state.whitelist.catalog` 读取自 `catalog.json` 并注解来源（`DSH 核心 · 原生内置` / 各插件）、中文释义；
+  `locked: true` 表示宿主自注册、`restrict` 拿不掉（如 `cua_run_code`），面板禁用勾选并标注「宿主自注册 · 不可移除」；
+  `installed && !visible` 标注「已安装 · 当前不可用」但可勾选（保存生效后由 profile 的 restrict 决定）。
+- **分组交互**：按来源插件分组，首组默认展开；组头三态复选框（整组全选 / 清空，半选显示横杠）；`展开全部 / 收起全部`；
+  搜索按名称 / 中文 / 来源过滤并强制展开；工具卡额外有 `清空全部勾选`、`只看已勾选`；说明段两列紧凑网格并显示原文字数。
+- **预设**：工具卡与说明段卡各有一排用途预设（工具：日常对话 / 识图 OCR / 编程 / 网页调研 / 全部启用；说明段：仅元信息 / 元信息 + 工具说明 / 全部保留 / 全部撤回）。
+  点 `+ 保存为预设` 把当前勾选存为用户预设（同名覆盖），用户预设可改名 / 删除；内置预设不可改，名称不可占用。预设只影响当前模型的草稿，保存白名单后才写入 `toolProfiles`。
+- **草稿与保存**：各模型草稿互不影响；`保存白名单` 只提交当前模型的 `{ allow, keepMeta }`（未改动、零工具时禁用，零工具时显示「至少保留一个工具」）；
+  `恢复默认` 发送 `{ toolProfiles: { [模型]: null } }` 删除覆盖；`刷新清单` 重新拉 `/state`。保存后 `dsh-local-profile` 在下个轮询周期热生效，无需重启 DSH。
+- **样式约束**：`client.js` 只注入 `.dsh-lm-*` 作用域 CSS，仅使用 12 个已核实的 `--dsw-alias-*` 令牌；禁用原生 `<select>/<option>`；内联 style 只用于预算条宽度百分比。
+
 ## 插件页 bridge
 
 全部为 POST JSON 请求，`auth: 'anonymous'` + 回环/Host/Origin 校验；非本机请求返回 403。
 
 | 路由 | 请求体 | 说明 |
 |---|---|---|
-| `/api/dsh-local-models/state` | `{}` | 配置 + 引擎 + 模型运行状态 |
+| `/api/dsh-local-models/state` | `{}` | 配置 + 引擎 + 模型运行状态 + `whitelist`（默认值、清单、预设） |
 | `/api/dsh-local-models/start` | `{id}` | 启动并等待就绪 |
 | `/api/dsh-local-models/stop` | `{id?}` | 停一个或全部 |
 | `/api/dsh-local-models/save-model` | `{model}` | 新增/覆盖模型卡 |
 | `/api/dsh-local-models/delete-model` | `{id}` | 停止并删除配置（不删 GGUF） |
-| `/api/dsh-local-models/save-settings` | `{enginePath?, idleMinutes?, autoStartOnRequest?}` | 保存全局设置 |
+| `/api/dsh-local-models/save-settings` | `{enginePath?, idleMinutes?, autoStartOnRequest?, toolProfiles?, toolPresets?, sectionPresets?}` | 保存全局设置 / 白名单覆盖（按模型键合并，`null` 删除）/ 预设（整体替换） |
 | `/api/dsh-local-models/log-tail` | `{id, bytes?}` | 读取日志尾部 |
 
 成功：`{ "ok": true, ... }`；业务错误：`{ "ok": false, "error": "..." }`。
@@ -128,4 +154,4 @@ npm run verify
 node packages/dsh-local-models/test/verify.mjs
 ```
 
-覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、客户端渲染与操作、插件注册生命周期。测试只使用临时目录与随机回环端口，不启动真实模型。
+覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期。测试只使用临时目录与随机回环端口，不启动真实模型。
