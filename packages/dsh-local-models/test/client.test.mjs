@@ -172,7 +172,8 @@ function nodeById(tree, id) {
   return hits[0]
 }
 
-const ALLOWED_VAR = /^--(card|muted|border|foreground|muted-foreground|status-[a-z0-9-]+|border-radius-[a-z0-9-]+)$/
+// DSH 0.3 真实提供的主题变量；旧 --card/--foreground 等变量在当前宿主中不存在。
+const ALLOWED_VAR = /^--(dsw-alias-[a-z0-9-]+|dsw-radius-[a-z0-9-]+)$/
 
 /** Styles must be inline + host CSS variables only: no hardcoded colors/gradients/shadows. */
 function checkStyles(tree) {
@@ -437,12 +438,23 @@ test('静态契约：只 require("react")，样式里的 CSS 变量都在宿主�
   const vars = new Set([...clientSource.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]))
   assert.ok(vars.size > 0, '应使用宿主 CSS 变量')
   for (const name of vars) assert.match(name, ALLOWED_VAR, `CSS 变量 ${name} 不在契约白名单内`)
-  // 契约要求用到的核心变量
-  for (const required of ['--card', '--muted', '--border', '--foreground', '--muted-foreground']) {
+  // DSH 0.3 真实提供的核心变量；不得再使用旧版不存在的 --card / --foreground 等
+  for (const required of [
+    '--dsw-alias-label-primary',
+    '--dsw-alias-label-secondary',
+    '--dsw-alias-card-fill',
+    '--dsw-alias-bg-base',
+    '--dsw-alias-bg-l2',
+    '--dsw-alias-border-l2',
+    '--dsw-radius-md',
+  ]) {
     assert.ok(vars.has(required), `应使用 ${required}`)
   }
-  assert.ok([...vars].some((name) => name.startsWith('--status-')), '应使用 --status-* 变量')
-  assert.ok([...vars].some((name) => name.startsWith('--border-radius-')), '应使用 --border-radius-* 变量')
+  assert.ok(![...vars].some((name) => !name.startsWith('--dsw-')), '不得使用 DSH 不存在的旧 CSS 变量')
+  assert.ok(
+    !/h\(\s*['"](select|option)['"]/.test(clientSource),
+    '不得使用原生 <select>/<option>（弹层在 Windows 上白底白字）',
+  )
 })
 
 test('首屏：挂载即 POST /state，渲染标题/引擎/模型卡/状态/输入框/按钮；样式合规', async () => {
@@ -733,4 +745,30 @@ test('工具白名单卡片：保存覆盖、非法工具拦截、恢复默认',
   assert.match(client.text(), /当前：默认/)
   checkStyles(client.tree())
   assert.deepEqual(controls.violations, [])
+})
+
+test('自定义下拉：菜单为宿主 DOM、颜色走 --dsw-alias-*，切换模型联动工具草稿', async () => {
+  const client = await bootClient()
+  const trigger = () => nodeById(client.tree(), 'local-models-tool-profile-model')
+  assert.equal(trigger().type, 'button', '下拉触发器应为 button')
+  assert.match(textOf(trigger()), /R1 长文推理/)
+  assert.equal(findAll(client.tree(), (n) => n.type === 'select' || n.type === 'option').length, 0)
+
+  trigger().props.onClick()
+  await flush(4)
+  const options = findAll(client.tree(), (n) => n.props && n.props.role === 'option')
+  assert.equal(options.length, 3)
+  assert.deepEqual(options.map((o) => textOf(o).trim()), ['4B 视觉 OCR', 'R1 长文推理✓', '9B 中文与代码'])
+  const menu = findAll(client.tree(), (n) => n.props && n.props.role === 'listbox')
+  assert.equal(menu.length, 1)
+  assert.equal(menu[0].props.style.background, 'var(--dsw-alias-bg-l2)')
+  assert.equal(menu[0].props.style.color, 'var(--dsw-alias-label-primary)')
+  checkStyles(client.tree())
+
+  options[0].props.onClick()
+  await flush(4)
+  assert.match(textOf(trigger()), /4B 视觉 OCR/)
+  assert.match(nodeById(client.tree(), 'local-models-tool-profile-allow').props.value, /read_image/)
+  checkStyles(client.tree())
+  assert.deepEqual(client.controls.violations, [])
 })

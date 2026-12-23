@@ -28,41 +28,9 @@ const LOCAL_MODELS_MODULE = {
     const React = require('react')
     const h = React.createElement
 
-    // 原生 <select>/<option> 的下拉弹出层由浏览器渲染，不受 --card 变量控制。
-    // 用 color-scheme 让它跟随宿主的深浅主题：读 html 上的 data-theme/class，
-    // 再退回 prefers-color-scheme；默认按深色（DSH 桌面端默认深色）。
-    const detectColorScheme = () => {
-      if (typeof document === 'undefined' || !document.documentElement) return 'dark'
-      const el = document.documentElement
-      // 1) 宿主显式主题标记优先
-      const hint = `${el.getAttribute('data-theme') || ''} ${el.className || ''}`.toLowerCase()
-      if (/light/.test(hint)) return 'light'
-      if (/dark/.test(hint)) return 'dark'
-      // 2) 读宿主 --card / --background 实际颜色的亮度（最贴近真实主题）
-      try {
-        const cs = typeof window !== 'undefined' && window.getComputedStyle
-          ? window.getComputedStyle(el)
-          : null
-        if (cs) {
-          const raw = cs.getPropertyValue('--card').trim()
-            || cs.getPropertyValue('--background').trim()
-            || cs.backgroundColor
-          const nums = (raw.match(/[\d.]+/g) || []).map(Number)
-          if (nums.length >= 3) {
-            const lum = 0.299 * nums[0] + 0.587 * nums[1] + 0.114 * nums[2]
-            return lum < 128 ? 'dark' : 'light'
-          }
-        }
-      } catch { /* ignore */ }
-      // 3) 退回系统偏好
-      try {
-        if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) {
-          return 'light'
-        }
-      } catch { /* ignore */ }
-      return 'dark'
-    }
-    const COLOR_SCHEME = detectColorScheme()
+    // DSH 0.3 实际提供的是 --dsw-alias-* / --dsw-radius-* 变量；旧的
+    // --card / --foreground 等变量并不存在，会让原生控件退回白底白字。
+    // 下拉全部改为宿主 DOM 渲染的自定义菜单，不再依赖原生 <select> 弹层与 color-scheme。
 
     const BRIDGE = '/api/dsh-local-models'
     const POLL_MS = 2000
@@ -103,29 +71,29 @@ const LOCAL_MODELS_MODULE = {
     }
     const TONE_COLORS = {
       success: {
-        color: 'var(--status-success)',
-        background: 'var(--status-success-surface)',
-        borderColor: 'var(--status-success)',
+        color: 'var(--dsw-alias-state-success-primary)',
+        background: 'var(--dsw-alias-bg-l2)',
+        borderColor: 'var(--dsw-alias-state-success-primary)',
       },
       warning: {
-        color: 'var(--status-warning)',
-        background: 'var(--status-warning-surface)',
-        borderColor: 'var(--status-warning)',
+        color: 'var(--dsw-alias-state-warn-primary)',
+        background: 'var(--dsw-alias-bg-l2)',
+        borderColor: 'var(--dsw-alias-state-warn-primary)',
       },
       danger: {
-        color: 'var(--status-danger)',
-        background: 'var(--status-danger-surface)',
-        borderColor: 'var(--status-danger)',
+        color: 'var(--dsw-alias-state-error-primary)',
+        background: 'var(--dsw-alias-bg-l2)',
+        borderColor: 'var(--dsw-alias-state-error-primary)',
       },
       info: {
-        color: 'var(--status-info)',
-        background: 'var(--status-info-surface)',
-        borderColor: 'var(--status-info)',
+        color: 'var(--dsw-alias-brand-primary)',
+        background: 'var(--dsw-alias-bg-l2)',
+        borderColor: 'var(--dsw-alias-brand-primary)',
       },
       neutral: {
-        color: 'var(--muted-foreground)',
-        background: 'var(--muted)',
-        borderColor: 'var(--border)',
+        color: 'var(--dsw-alias-label-secondary)',
+        background: 'var(--dsw-alias-bg-l2)',
+        borderColor: 'var(--dsw-alias-border-l2)',
       },
     }
 
@@ -138,10 +106,9 @@ const LOCAL_MODELS_MODULE = {
         boxSizing: 'border-box',
         width: '100%',
         maxWidth: '960px',
-        color: 'var(--foreground)',
+        color: 'var(--dsw-alias-label-primary)',
         fontSize: '13px',
         lineHeight: 1.5,
-        colorScheme: COLOR_SCHEME,
       },
       headerRow: {
         display: 'flex',
@@ -155,22 +122,22 @@ const LOCAL_MODELS_MODULE = {
         margin: 0,
         fontSize: '20px',
         fontWeight: 600,
-        color: 'var(--foreground)',
+        color: 'var(--dsw-alias-label-primary)',
         lineHeight: 1.3,
       },
-      subtitle: { margin: 0, fontSize: '13px', color: 'var(--muted-foreground)' },
-      offline: { fontSize: '12px', color: 'var(--status-warning)', alignSelf: 'center' },
+      subtitle: { margin: 0, fontSize: '13px', color: 'var(--dsw-alias-label-secondary)' },
+      offline: { fontSize: '12px', color: 'var(--dsw-alias-state-warn-primary)', alignSelf: 'center' },
       card: {
         display: 'flex',
         flexDirection: 'column',
         gap: '10px',
         boxSizing: 'border-box',
         padding: '12px 16px',
-        background: 'var(--card)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--border-radius-lg)',
+        background: 'var(--dsw-alias-card-fill)',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 'var(--dsw-radius-lg)',
       },
-      cardTitle: { fontSize: '14px', fontWeight: 600, color: 'var(--foreground)' },
+      cardTitle: { fontSize: '14px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
       list: { display: 'flex', flexDirection: 'column', gap: '12px' },
       row: {
         display: 'flex',
@@ -179,21 +146,21 @@ const LOCAL_MODELS_MODULE = {
         flexWrap: 'wrap',
         minWidth: 0,
       },
-      name: { fontSize: '15px', fontWeight: 600, color: 'var(--foreground)' },
+      name: { fontSize: '15px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
       idChip: {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '12px',
         padding: '1px 6px',
-        color: 'var(--muted-foreground)',
-        background: 'var(--muted)',
-        borderRadius: 'var(--border-radius-md)',
+        color: 'var(--dsw-alias-label-secondary)',
+        background: 'var(--dsw-alias-bg-l2)',
+        borderRadius: 'var(--dsw-radius-md)',
       },
-      muted: { fontSize: '12px', color: 'var(--muted-foreground)' },
-      label: { fontSize: '13px', color: 'var(--foreground)' },
+      muted: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' },
+      label: { fontSize: '13px', color: 'var(--dsw-alias-label-primary)' },
       path: {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '12px',
-        color: 'var(--muted-foreground)',
+        color: 'var(--dsw-alias-label-secondary)',
         overflowWrap: 'anywhere',
         wordBreak: 'break-all',
       },
@@ -205,22 +172,25 @@ const LOCAL_MODELS_MODULE = {
         lineHeight: 1.5,
         whiteSpace: 'nowrap',
         border: '1px solid transparent',
-        borderRadius: 'var(--border-radius-md)',
+        borderRadius: 'var(--dsw-radius-md)',
       },
       button: {
         font: 'inherit',
         fontSize: '13px',
         lineHeight: 1.4,
         padding: '4px 12px',
-        color: 'var(--foreground)',
-        background: 'var(--muted)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--border-radius-md)',
+        color: 'var(--dsw-alias-label-primary)',
+        background: 'var(--dsw-alias-bg-l2)',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 'var(--dsw-radius-md)',
         cursor: 'pointer',
         whiteSpace: 'nowrap',
       },
       buttonPrimary: { fontWeight: 600 },
-      buttonDanger: { color: 'var(--status-danger)', borderColor: 'var(--status-danger)' },
+      buttonDanger: {
+        color: 'var(--dsw-alias-state-error-primary)',
+        borderColor: 'var(--dsw-alias-state-error-primary)',
+      },
       buttonDisabled: { opacity: 0.5, cursor: 'not-allowed' },
       input: {
         font: 'inherit',
@@ -228,10 +198,10 @@ const LOCAL_MODELS_MODULE = {
         width: '120px',
         boxSizing: 'border-box',
         padding: '4px 8px',
-        color: 'var(--foreground)',
-        background: 'var(--card)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--border-radius-md)',
+        color: 'var(--dsw-alias-label-primary)',
+        background: 'var(--dsw-alias-bg-base)',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 'var(--dsw-radius-md)',
       },
       textarea: {
         font: 'inherit',
@@ -240,15 +210,15 @@ const LOCAL_MODELS_MODULE = {
         minHeight: '72px',
         boxSizing: 'border-box',
         padding: '6px 8px',
-        color: 'var(--foreground)',
-        background: 'var(--card)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--border-radius-md)',
+        color: 'var(--dsw-alias-label-primary)',
+        background: 'var(--dsw-alias-bg-base)',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 'var(--dsw-radius-md)',
         resize: 'vertical',
       },
       errorText: {
         fontSize: '12px',
-        color: 'var(--status-danger)',
+        color: 'var(--dsw-alias-state-error-primary)',
         whiteSpace: 'pre-wrap',
         overflowWrap: 'anywhere',
       },
@@ -258,10 +228,10 @@ const LOCAL_MODELS_MODULE = {
         gap: '8px',
         padding: '8px 12px',
         fontSize: '13px',
-        color: 'var(--status-danger)',
-        background: 'var(--status-danger-surface)',
-        border: '1px solid var(--status-danger)',
-        borderRadius: 'var(--border-radius-md)',
+        color: 'var(--dsw-alias-state-error-primary)',
+        background: 'var(--dsw-alias-bg-l2)',
+        border: '1px solid var(--dsw-alias-state-error-primary)',
+        borderRadius: 'var(--dsw-radius-md)',
         overflowWrap: 'anywhere',
       },
       successBar: {
@@ -270,10 +240,10 @@ const LOCAL_MODELS_MODULE = {
         gap: '8px',
         padding: '8px 12px',
         fontSize: '13px',
-        color: 'var(--status-success)',
-        background: 'var(--status-success-surface)',
-        border: '1px solid var(--status-success)',
-        borderRadius: 'var(--border-radius-md)',
+        color: 'var(--dsw-alias-state-success-primary)',
+        background: 'var(--dsw-alias-bg-l2)',
+        border: '1px solid var(--dsw-alias-state-success-primary)',
+        borderRadius: 'var(--dsw-radius-md)',
         overflowWrap: 'anywhere',
       },
       barClose: {
@@ -288,7 +258,7 @@ const LOCAL_MODELS_MODULE = {
         whiteSpace: 'nowrap',
       },
       emptyCard: { alignItems: 'center', padding: '28px 16px', textAlign: 'center', gap: '8px' },
-      emptyTitle: { fontSize: '15px', fontWeight: 600, color: 'var(--foreground)' },
+      emptyTitle: { fontSize: '15px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
       fieldGrid: {
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
@@ -302,10 +272,10 @@ const LOCAL_MODELS_MODULE = {
         width: '100%',
         boxSizing: 'border-box',
         padding: '4px 8px',
-        color: 'var(--foreground)',
-        background: 'var(--card)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--border-radius-md)',
+        color: 'var(--dsw-alias-label-primary)',
+        background: 'var(--dsw-alias-bg-base)',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 'var(--dsw-radius-md)',
       },
       select: {
         font: 'inherit',
@@ -313,11 +283,50 @@ const LOCAL_MODELS_MODULE = {
         width: '100%',
         boxSizing: 'border-box',
         padding: '4px 8px',
-        color: 'var(--foreground)',
-        background: 'var(--card)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--border-radius-md)',
+        color: 'var(--dsw-alias-label-primary)',
+        background: 'var(--dsw-alias-bg-base)',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 'var(--dsw-radius-md)',
       },
+      dropWrap: { position: 'relative', width: '100%', minWidth: 0 },
+      dropTrigger: {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '8px',
+        textAlign: 'left',
+        cursor: 'pointer',
+      },
+      dropMenu: {
+        position: 'absolute',
+        top: 'calc(100% + 2px)',
+        left: 0,
+        right: 0,
+        zIndex: 9999,
+        boxSizing: 'border-box',
+        padding: '4px',
+        background: 'var(--dsw-alias-bg-l2)',
+        color: 'var(--dsw-alias-label-primary)',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 'var(--dsw-radius-md)',
+        maxHeight: '240px',
+        overflowY: 'auto',
+      },
+      dropOption: {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '8px',
+        padding: '6px 8px',
+        color: 'var(--dsw-alias-label-primary)',
+        borderRadius: 'var(--dsw-radius-sm)',
+        cursor: 'pointer',
+        fontSize: '13px',
+        whiteSpace: 'nowrap',
+      },
+      dropOptionHover: { background: 'var(--dsw-alias-interactive-bg-hover)' },
+      dropOptionSelected: { color: 'var(--dsw-alias-brand-primary)', fontWeight: 600 },
+      dropChevron: { flex: 'none', fontSize: '10px', color: 'var(--dsw-alias-label-secondary)' },
       textarea: {
         font: 'inherit',
         fontSize: '12px',
@@ -325,22 +334,22 @@ const LOCAL_MODELS_MODULE = {
         boxSizing: 'border-box',
         minHeight: '64px',
         padding: '6px 8px',
-        color: 'var(--foreground)',
-        background: 'var(--card)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--border-radius-md)',
+        color: 'var(--dsw-alias-label-primary)',
+        background: 'var(--dsw-alias-bg-base)',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 'var(--dsw-radius-md)',
         resize: 'vertical',
       },
       budgetTrack: {
         height: '8px',
         width: '100%',
-        background: 'var(--muted)',
+        background: 'var(--dsw-alias-bg-l2)',
         borderRadius: '999px',
         overflow: 'hidden',
       },
       budgetFill: { height: '100%', borderRadius: '999px' },
-      details: { borderTop: '1px solid var(--border)', paddingTop: '8px' },
-      summary: { cursor: 'pointer', color: 'var(--muted-foreground)', fontSize: '12px' },
+      details: { borderTop: '1px solid var(--dsw-alias-border-l2)', paddingTop: '8px' },
+      summary: { cursor: 'pointer', color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' },
     }
 
     function describeError(error) {
@@ -541,6 +550,78 @@ const LOCAL_MODELS_MODULE = {
       return h('button', props, label)
     }
 
+    /**
+     * 自定义下拉：菜单是宿主 DOM，颜色走 --dsw-alias-*，
+     * 不用原生 <select> 弹层（Windows 上会白底白字）。
+     * openId/setOpenId 由所属组件持有，同一组件同时只展开一个菜单。
+     */
+    function dropDown({ id, value, options, disabled, openId, setOpenId, onChange, width }) {
+      const open = openId === id
+      const current = options.find(([item]) => String(item) === String(value))
+      const triggerStyle = { ...S.select, ...S.dropTrigger, ...(disabled ? S.buttonDisabled : null) }
+      const stopBubble = (event) => {
+        if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+      }
+      return h(
+        'div',
+        { style: width ? { ...S.dropWrap, width } : S.dropWrap, onClick: stopBubble },
+        h(
+          'button',
+          {
+            id,
+            type: 'button',
+            disabled: !!disabled,
+            'aria-haspopup': 'listbox',
+            'aria-expanded': open,
+            style: triggerStyle,
+            onClick: () => setOpenId(open ? null : id),
+          },
+          h('span', null, current ? current[1] : ''),
+          h('span', { style: S.dropChevron }, open ? '▴' : '▾'),
+        ),
+        open
+          ? h(
+              'div',
+              { role: 'listbox', style: S.dropMenu },
+              options.map(([item, text]) => {
+                const selected = String(item) === String(value)
+                return h(
+                  'div',
+                  {
+                    key: String(item),
+                    role: 'option',
+                    'aria-selected': selected,
+                    style: { ...S.dropOption, ...(selected ? S.dropOptionSelected : null) },
+                    onClick: () => {
+                      setOpenId(null)
+                      onChange(String(item))
+                    },
+                  },
+                  h('span', null, text),
+                  selected ? h('span', { style: S.dropChevron }, '✓') : null,
+                )
+              }),
+            )
+          : null,
+      )
+    }
+
+    function useDropOutsideClick(openId, setOpenId) {
+      React.useEffect(() => {
+        if (openId === null || openId === undefined) return undefined
+        const doc = typeof document !== 'undefined' ? document : null
+        if (!doc || typeof doc.addEventListener !== 'function') return undefined
+        const close = () => setOpenId(null)
+        const onKey = (event) => { if (event && event.key === 'Escape') close() }
+        doc.addEventListener('click', close)
+        doc.addEventListener('keydown', onKey)
+        return () => {
+          doc.removeEventListener('click', close)
+          doc.removeEventListener('keydown', onKey)
+        }
+      }, [openId])
+    }
+
     function BudgetBar({ budget, contextWindow, onApplySuggestion }) {
       if (!budget || budget.estimatedMiB === null || budget.estimatedMiB === undefined) {
         return h('div', { style: S.muted }, '显存预算：' + (budget?.note || '暂时无法估算'))
@@ -552,10 +633,10 @@ const LOCAL_MODELS_MODULE = {
         : 0
       const tone = budget.fits === false ? 'danger' : budget.fits === true ? 'info' : 'neutral'
       const fillColor = tone === 'danger'
-        ? 'var(--status-danger)'
+        ? 'var(--dsw-alias-state-error-primary)'
         : tone === 'info'
-          ? 'var(--status-info)'
-          : 'var(--muted-foreground)'
+          ? 'var(--dsw-alias-brand-primary)'
+          : 'var(--dsw-alias-label-secondary)'
       const canSuggest = budget.fits === false && budget.suggestedContextWindow &&
         budget.suggestedContextWindow !== contextWindow
       return h(
@@ -617,10 +698,14 @@ const LOCAL_MODELS_MODULE = {
         imageMaxTokens: raw.imageMaxTokens === undefined || raw.imageMaxTokens === null ? '' : String(raw.imageMaxTokens),
         extraArgs: Array.isArray(raw.extraArgs) ? raw.extraArgs.join('\n') : '',
       }))
+      const [openDrop, setOpenDrop] = React.useState(null)
+      useDropOutsideClick(openDrop, setOpenDrop)
       const update = (key, value) => setForm((prev) => ({ ...prev, [key]: value }))
       const prefix = 'local-models-adv-' + model.key + '-'
       const field = (label, id, control) =>
         h('label', { key: id, style: S.field }, h('span', { style: S.muted }, label), control)
+      const fieldSelect = (label, id, control) =>
+        h('div', { key: id, style: S.field }, h('span', { style: S.muted }, label), control)
       const numberInput = (key, suffix, min, step, disabled) =>
         h('input', {
           id: prefix + key,
@@ -642,25 +727,15 @@ const LOCAL_MODELS_MODULE = {
           onChange: (event) => update(key, event && event.target ? event.target.value : ''),
         })
       const selectInput = (key, options, disabled) =>
-        h(
-          'select',
-          {
-            id: prefix + key,
-            value: form[key],
-            disabled: busyAny || disabled === true,
-            style: { ...S.select, ...(busyAny || disabled === true ? S.buttonDisabled : null) },
-            onChange: (event) => update(key, event && event.target ? event.target.value : ''),
-          },
-          options.map(([value, label]) => h(
-            'option',
-            {
-              key: value,
-              value,
-              style: { color: 'var(--foreground)', background: 'var(--card)' },
-            },
-            label,
-          )),
-        )
+        dropDown({
+          id: prefix + key,
+          value: form[key],
+          options,
+          disabled: busyAny || disabled === true,
+          openId: openDrop,
+          setOpenId: setOpenDrop,
+          onChange: (value) => update(key, value),
+        })
       const checkbox = (key, label, disabled) =>
         h(
           'label',
@@ -670,7 +745,7 @@ const LOCAL_MODELS_MODULE = {
             type: 'checkbox',
             checked: form[key] === true,
             disabled: busyAny || disabled === true,
-            style: { accentColor: 'var(--status-info, var(--foreground))', cursor: 'pointer' },
+            style: { accentColor: 'var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary))', cursor: 'pointer' },
             onChange: (event) => update(key, !!(event && event.target && event.target.checked)),
           }),
           h('span', { style: S.label }, label),
@@ -711,9 +786,9 @@ const LOCAL_MODELS_MODULE = {
           field('最大输出 tokens', prefix + 'maxTokens', numberInput('maxTokens', '', 256)),
           field('GPU 层数 -ngl', prefix + 'ngl', numberInput('ngl', '', 0, 1, form.fit)),
           field('并行槽数 -np', prefix + 'parallel', numberInput('parallel', '', 1)),
-          field('思考模式', prefix + 'thinking', selectInput('thinking', [['toggle', '可切换（Qwen）'], ['always', '始终思考（R1）'], ['none', '不思考']])),
-          field('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', 'on'], ['off', 'off'], ['auto', 'auto']])),
-          field('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']])),
+          fieldSelect('思考模式', prefix + 'thinking', selectInput('thinking', [['toggle', '可切换（Qwen）'], ['always', '始终思考（R1）'], ['none', '不思考']])),
+          fieldSelect('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', 'on'], ['off', 'off'], ['auto', 'auto']])),
+          fieldSelect('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']])),
           checkbox('vision', '视觉模型（需要 mmproj）'),
           checkbox('fit', '自动显存适配 --fit（开启后忽略 -ngl）'),
           form.vision ? field('图片最小 tokens', prefix + 'imageMinTokens', numberInput('imageMinTokens', '', 0)) : null,
@@ -774,7 +849,7 @@ const LOCAL_MODELS_MODULE = {
               type: 'checkbox',
               checked: autoStart,
               disabled: busyAny,
-              style: { accentColor: 'var(--status-info, var(--foreground))', cursor: 'pointer' },
+              style: { accentColor: 'var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary))', cursor: 'pointer' },
               onChange: (event) => setAutoStart(!!(event && event.target && event.target.checked)),
             }),
             h('span', { style: S.label }, '首条消息自动启动模型'),
@@ -798,6 +873,8 @@ const LOCAL_MODELS_MODULE = {
       const [toolModelDraft, setToolModelDraft] = React.useState('deepseek-r1-8b')
       const [toolAllowDraft, setToolAllowDraft] = React.useState('')
       const [toolMetaDraft, setToolMetaDraft] = React.useState('')
+      const [toolMenuOpen, setToolMenuOpen] = React.useState(null)
+      useDropOutsideClick(toolMenuOpen, setToolMenuOpen)
 
       const busyRef = React.useRef(null)
       const seqRef = React.useRef(0)
@@ -1351,29 +1428,20 @@ const LOCAL_MODELS_MODULE = {
               h(
                 'div',
                 { style: S.row },
-                h('label', { style: S.label, htmlFor: 'local-models-tool-profile-model' }, '本地模型'),
-                h(
-                  'select',
-                  {
-                    id: 'local-models-tool-profile-model',
-                    value: toolModelDraft,
-                    disabled: busyAny,
-                    style: { ...S.select, ...(busyAny ? S.buttonDisabled : null) },
-                    onChange: (event) => {
-                      toolDirtyRef.current = false
-                      setToolModelDraft(event && event.target ? event.target.value : 'deepseek-r1-8b')
-                    },
+                h('span', { style: S.label }, '本地模型'),
+                dropDown({
+                  id: 'local-models-tool-profile-model',
+                  value: toolModelDraft,
+                  options: TOOL_PROFILE_MODELS.map((item) => [item.id, item.label]),
+                  disabled: busyAny,
+                  openId: toolMenuOpen,
+                  setOpenId: setToolMenuOpen,
+                  width: '220px',
+                  onChange: (value) => {
+                    toolDirtyRef.current = false
+                    setToolModelDraft(value)
                   },
-                  TOOL_PROFILE_MODELS.map((item) => h(
-                    'option',
-                    {
-                      key: item.id,
-                      value: item.id,
-                      style: { color: 'var(--foreground)', background: 'var(--card)' },
-                    },
-                    item.label,
-                  )),
-                ),
+                }),
                 h(
                   'span',
                   { style: S.muted },
