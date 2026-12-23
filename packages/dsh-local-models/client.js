@@ -1,25 +1,28 @@
 /**
- * dsh-local-models 客户端面板（Phase 1）。
+ * dsh-local-models 客户端面板（2026-12 定稿 UI）。
  *
  * 挂在 DSH Web「插件」页的 `plugins.tab` 槽位上，作为「本地模型」标签页出现。
- * 浏览器里拿不到 cordis 服务，所有读写都走宿主注册的 HTTP bridge（全部 POST，
- * JSON）：`/api/dsh-local-models/<route>`，路由与响应形状见 docs/CONTRACT-phase1.md §2。
+ * 所有读写都走宿主注册的 HTTP bridge（全部 POST，JSON）：
+ * `/api/dsh-local-models/<route>`。
  *
- * 功能（只做 Phase 1 最小可用，不做导入向导 / 引擎下载）：
- *   - 顶部标题 + 引擎路径与是否存在（正常 / 未找到）
- *   - 模型卡：名称、id、上下文 -c 可编辑保存、运行状态（含端口 / PID）、启动 / 停止 / 删除
- *   - 空态提示 + 刷新
- *   - 全局设置：空闲卸载分钟数（idleMinutes）可改保存
- *   - 挂载即拉 /state，之后每 2 秒轮询一次（页面不可见时跳过），操作成功后重拉
- *   - 所有请求带 AbortController 超时：state 15s、start 150s、其它 60s
+ * 页面：
+ *   - 页头：标题 + 副标题 + 刷新
+ *   - 引擎路径卡（实时 GPU 空闲值）与「引擎与自动启动」设置卡
+ *   - 横向模型条：点击切换选中模型，下方详情卡与白名单随之联动
+ *   - 详情卡：显存预算（按“没有本地模型运行时的空闲显存”估算）、上下文 (-c)、
+ *     高级模型设置、启动 / 停止 / 删除
+ *   - 全局设置卡：空闲卸载分钟数
+ *   - 「允许的工具」与「保留的说明段」：清单来自运行时采集（catalog），
+ *     按来源分组、组头三态复选框、搜索、折叠、用途预设与用户自定义预设
+ *   - 底部操作条：保存白名单 / 恢复默认 / 刷新清单 / 状态文本
  *
  * 约定：
- *   - 样式只用内联样式 + 宿主 CSS 变量（--card、--muted、--border、--foreground、
- *     --muted-foreground、--status-* / --status-*-surface、--border-radius-md/lg），
- *     不写死颜色、不用渐变与阴影。
- *   - 不用 JSX，全部 React.createElement；不引入宿主 UI 组件包，只用 require('react')。
- *   - 容错：state 缺字段、接口失败、宿主没给 slots 都不能让页面白屏。
- *   - 文案只有中文。
+ *   - 单文件经典脚本，只 require('react')，不用 JSX，只用 React.createElement。
+ *   - 样式通过页面内 <style> 注入，选择器全部以 .dsh-lm- 前缀限定；
+ *     只使用 DSH 0.3 已核实的 --dsw-alias-* 令牌（见 CSS_TEXT 顶部说明）；
+ *     inline style 只用于预算条宽度的动态百分比。
+ *   - 禁用原生 <select>/<option> 弹层，下拉使用宿主 DOM 自定义菜单。
+ *   - 容错：state 缺字段、接口失败、宿主没给 slots 都不能让页面白屏；文案只有中文。
  */
 
 const LOCAL_MODELS_MODULE = {
@@ -28,32 +31,13 @@ const LOCAL_MODELS_MODULE = {
     const React = require('react')
     const h = React.createElement
 
-    // DSH 0.3 实际提供的是 --dsw-alias-* / --dsw-radius-* 变量；旧的
-    // --card / --foreground 等变量并不存在，会让原生控件退回白底白字。
-    // 下拉全部改为宿主 DOM 渲染的自定义菜单，不再依赖原生 <select> 弹层与 color-scheme。
-
     const BRIDGE = '/api/dsh-local-models'
     const POLL_MS = 2000
-    // 与 dsh-local-profile 的 DEFAULT_PROFILES 对齐；面板只保存覆盖值，留空即恢复默认。
-    const TOOL_PROFILE_MODELS = [
-      { id: 'qwen3.5-4b', label: '4B 视觉 OCR' },
-      { id: 'deepseek-r1-8b', label: 'R1 长文推理' },
-      { id: 'qwen3.5-9b', label: '9B 中文与代码' },
-    ]
-    const TOOL_PROFILE_DEFAULTS = {
-      'qwen3.5-4b': ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'],
-      'deepseek-r1-8b': ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'],
-      'qwen3.5-9b': ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'],
-    }
-    const TOOL_PROFILE_KEEP_META_DEFAULT = ['context:file-reference']
-    const TOOL_PROFILE_ALLOWED = new Set([
-      'read_image', 'read', 'grep', 'glob', 'im_read', 'im_history',
-      'web_fetch', 'read_mcp_resource', 'skill',
-    ])
     // fetch 没有默认超时：/state 给 15s，/start 要等引擎就绪（宿主最多等 120s）给 150s，其余 60s。
     const TIMEOUT_STATE_MS = 15000
     const TIMEOUT_START_MS = 150000
     const TIMEOUT_DEFAULT_MS = 60000
+    const PRESET_NAME_MAX = 32
 
     const RUNTIME_LABELS = {
       stopped: '已停止',
@@ -69,288 +53,159 @@ const LOCAL_MODELS_MODULE = {
       stopping: 'warning',
       error: 'danger',
     }
-    const TONE_COLORS = {
-      success: {
-        color: 'var(--dsw-alias-state-success-primary)',
-        background: 'var(--dsw-alias-bg-l2)',
-        borderColor: 'var(--dsw-alias-state-success-primary)',
-      },
-      warning: {
-        color: 'var(--dsw-alias-state-warn-primary)',
-        background: 'var(--dsw-alias-bg-l2)',
-        borderColor: 'var(--dsw-alias-state-warn-primary)',
-      },
-      danger: {
-        color: 'var(--dsw-alias-state-error-primary)',
-        background: 'var(--dsw-alias-bg-l2)',
-        borderColor: 'var(--dsw-alias-state-error-primary)',
-      },
-      info: {
-        color: 'var(--dsw-alias-brand-primary)',
-        background: 'var(--dsw-alias-bg-l2)',
-        borderColor: 'var(--dsw-alias-brand-primary)',
-      },
-      neutral: {
-        color: 'var(--dsw-alias-label-secondary)',
-        background: 'var(--dsw-alias-bg-l2)',
-        borderColor: 'var(--dsw-alias-border-l2)',
-      },
-    }
 
-    const S = {
-      page: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '16px',
-        padding: '20px 24px',
-        boxSizing: 'border-box',
-        width: '100%',
-        maxWidth: '960px',
-        color: 'var(--dsw-alias-label-primary)',
-        fontSize: '13px',
-        lineHeight: 1.5,
-      },
-      headerRow: {
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: '12px',
-        flexWrap: 'wrap',
-      },
-      header: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
-      grow: { flex: '1 1 auto' },
-      title: {
-        margin: 0,
-        fontSize: '20px',
-        fontWeight: 600,
-        color: 'var(--dsw-alias-label-primary)',
-        lineHeight: 1.3,
-      },
-      subtitle: { margin: 0, fontSize: '13px', color: 'var(--dsw-alias-label-secondary)' },
-      offline: { fontSize: '12px', color: 'var(--dsw-alias-state-warn-primary)', alignSelf: 'center' },
-      card: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        boxSizing: 'border-box',
-        padding: '12px 16px',
-        background: 'var(--dsw-alias-card-fill)',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: 'var(--dsw-radius-lg)',
-      },
-      cardTitle: { fontSize: '14px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
-      list: { display: 'flex', flexDirection: 'column', gap: '12px' },
-      row: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        flexWrap: 'wrap',
-        minWidth: 0,
-      },
-      name: { fontSize: '15px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
-      idChip: {
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        fontSize: '12px',
-        padding: '1px 6px',
-        color: 'var(--dsw-alias-label-secondary)',
-        background: 'var(--dsw-alias-bg-l2)',
-        borderRadius: 'var(--dsw-radius-md)',
-      },
-      muted: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' },
-      label: { fontSize: '13px', color: 'var(--dsw-alias-label-primary)' },
-      path: {
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        fontSize: '12px',
-        color: 'var(--dsw-alias-label-secondary)',
-        overflowWrap: 'anywhere',
-        wordBreak: 'break-all',
-      },
-      pill: {
-        display: 'inline-flex',
-        alignItems: 'center',
-        padding: '1px 8px',
-        fontSize: '12px',
-        lineHeight: 1.5,
-        whiteSpace: 'nowrap',
-        border: '1px solid transparent',
-        borderRadius: 'var(--dsw-radius-md)',
-      },
-      button: {
-        font: 'inherit',
-        fontSize: '13px',
-        lineHeight: 1.4,
-        padding: '4px 12px',
-        color: 'var(--dsw-alias-label-primary)',
-        background: 'var(--dsw-alias-bg-l2)',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: 'var(--dsw-radius-md)',
-        cursor: 'pointer',
-        whiteSpace: 'nowrap',
-      },
-      buttonPrimary: { fontWeight: 600 },
-      buttonDanger: {
-        color: 'var(--dsw-alias-state-error-primary)',
-        borderColor: 'var(--dsw-alias-state-error-primary)',
-      },
-      buttonDisabled: { opacity: 0.5, cursor: 'not-allowed' },
-      input: {
-        font: 'inherit',
-        fontSize: '13px',
-        width: '120px',
-        boxSizing: 'border-box',
-        padding: '4px 8px',
-        color: 'var(--dsw-alias-label-primary)',
-        background: 'var(--dsw-alias-bg-base)',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: 'var(--dsw-radius-md)',
-      },
-      textarea: {
-        font: 'inherit',
-        fontSize: '13px',
-        width: '100%',
-        minHeight: '72px',
-        boxSizing: 'border-box',
-        padding: '6px 8px',
-        color: 'var(--dsw-alias-label-primary)',
-        background: 'var(--dsw-alias-bg-base)',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: 'var(--dsw-radius-md)',
-        resize: 'vertical',
-      },
-      errorText: {
-        fontSize: '12px',
-        color: 'var(--dsw-alias-state-error-primary)',
-        whiteSpace: 'pre-wrap',
-        overflowWrap: 'anywhere',
-      },
-      errorBar: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        padding: '8px 12px',
-        fontSize: '13px',
-        color: 'var(--dsw-alias-state-error-primary)',
-        background: 'var(--dsw-alias-bg-l2)',
-        border: '1px solid var(--dsw-alias-state-error-primary)',
-        borderRadius: 'var(--dsw-radius-md)',
-        overflowWrap: 'anywhere',
-      },
-      successBar: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        padding: '8px 12px',
-        fontSize: '13px',
-        color: 'var(--dsw-alias-state-success-primary)',
-        background: 'var(--dsw-alias-bg-l2)',
-        border: '1px solid var(--dsw-alias-state-success-primary)',
-        borderRadius: 'var(--dsw-radius-md)',
-        overflowWrap: 'anywhere',
-      },
-      barClose: {
-        font: 'inherit',
-        fontSize: '12px',
-        padding: '0 4px',
-        color: 'inherit',
-        background: 'transparent',
-        border: 'none',
-        cursor: 'pointer',
-        textDecoration: 'underline',
-        whiteSpace: 'nowrap',
-      },
-      emptyCard: { alignItems: 'center', padding: '28px 16px', textAlign: 'center', gap: '8px' },
-      emptyTitle: { fontSize: '15px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
-      fieldGrid: {
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-        gap: '10px 14px',
-        padding: '10px 0',
-      },
-      field: { display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 },
-      inputWide: {
-        font: 'inherit',
-        fontSize: '13px',
-        width: '100%',
-        boxSizing: 'border-box',
-        padding: '4px 8px',
-        color: 'var(--dsw-alias-label-primary)',
-        background: 'var(--dsw-alias-bg-base)',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: 'var(--dsw-radius-md)',
-      },
-      select: {
-        font: 'inherit',
-        fontSize: '13px',
-        width: '100%',
-        boxSizing: 'border-box',
-        padding: '4px 8px',
-        color: 'var(--dsw-alias-label-primary)',
-        background: 'var(--dsw-alias-bg-base)',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: 'var(--dsw-radius-md)',
-      },
-      dropWrap: { position: 'relative', width: '100%', minWidth: 0 },
-      dropTrigger: {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '8px',
-        textAlign: 'left',
-        cursor: 'pointer',
-      },
-      dropMenu: {
-        position: 'absolute',
-        top: 'calc(100% + 2px)',
-        left: 0,
-        right: 0,
-        zIndex: 9999,
-        boxSizing: 'border-box',
-        padding: '4px',
-        background: 'var(--dsw-alias-bg-l2)',
-        color: 'var(--dsw-alias-label-primary)',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: 'var(--dsw-radius-md)',
-        maxHeight: '240px',
-        overflowY: 'auto',
-      },
-      dropOption: {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '8px',
-        padding: '6px 8px',
-        color: 'var(--dsw-alias-label-primary)',
-        borderRadius: 'var(--dsw-radius-sm)',
-        cursor: 'pointer',
-        fontSize: '13px',
-        whiteSpace: 'nowrap',
-      },
-      dropOptionHover: { background: 'var(--dsw-alias-interactive-bg-hover)' },
-      dropOptionSelected: { color: 'var(--dsw-alias-brand-primary)', fontWeight: 600 },
-      dropChevron: { flex: 'none', fontSize: '10px', color: 'var(--dsw-alias-label-secondary)' },
-      textarea: {
-        font: 'inherit',
-        fontSize: '12px',
-        width: '100%',
-        boxSizing: 'border-box',
-        minHeight: '64px',
-        padding: '6px 8px',
-        color: 'var(--dsw-alias-label-primary)',
-        background: 'var(--dsw-alias-bg-base)',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: 'var(--dsw-radius-md)',
-        resize: 'vertical',
-      },
-      budgetTrack: {
-        height: '8px',
-        width: '100%',
-        background: 'var(--dsw-alias-bg-l2)',
-        borderRadius: '999px',
-        overflow: 'hidden',
-      },
-      budgetFill: { height: '100%', borderRadius: '999px' },
-      details: { borderTop: '1px solid var(--dsw-alias-border-l2)', paddingTop: '8px' },
-      summary: { cursor: 'pointer', color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' },
-    }
+    // 内置用途预设（不可改名/删除；可用当前勾选另存为用户预设）。
+    const TOOL_PRESETS = [
+      { name: '日常对话', tools: ['read', 'grep', 'glob'] },
+      { name: '识图 OCR', tools: ['read_image', 'read', 'grep', 'glob'] },
+      { name: '编程', tools: ['read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'bash', 'pwsh'] },
+      { name: '网页调研', tools: ['read', 'grep', 'glob', 'web_search', 'web_fetch', 'research', 'multi_search', 'platform_search'] },
+      { name: '全部启用', all: true },
+    ]
+    const SECTION_PRESETS = [
+      { name: '仅元信息', test: (item) => item.name === 'context:file-reference' },
+      { name: '元信息 + 工具说明', test: (item) => item.name === 'context:file-reference' || item.name.startsWith('tool:') },
+      { name: '全部保留', mode: 'all' },
+      { name: '全部撤回', mode: 'none' },
+    ]
+    const MISSING_GROUP_ID = '未在当前清单中的已选项'
+
+    // DSH 0.3.0-rc.4 实际定义的主题令牌（已对照 app.asar 核对）；不要引入未定义变量。
+    // 仅有的非令牌颜色是勾号/横杠的白色与下拉阴影的 rgba 黑，集中在本样式表内。
+    const CSS_TEXT = `
+.dsh-lm-page { display: flex; flex-direction: column; gap: 14px; padding: 20px 24px 56px; box-sizing: border-box; width: 100%; max-width: 1100px; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.5; }
+.dsh-lm-page * { box-sizing: border-box; }
+.dsh-lm-card { border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-card-fill); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.dsh-lm-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dsh-lm-title { font-size: 15px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; margin: 0; }
+.dsh-lm-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.dsh-lm-grow { flex: 1; min-width: 0; }
+.dsh-lm-ml-auto { margin-left: auto; }
+.dsh-lm-muted { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-lm-label { font-size: 13px; color: var(--dsw-alias-label-primary); }
+.dsh-lm-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 12px; line-height: 1.5; white-space: nowrap; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); }
+.dsh-lm-pill.success, .dsh-lm-pill.ok { color: var(--dsw-alias-state-success-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); }
+.dsh-lm-pill.warning { color: var(--dsw-alias-state-warn-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent); }
+.dsh-lm-pill.danger { color: var(--dsw-alias-state-error-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
+.dsh-lm-pill.info { color: var(--dsw-alias-brand-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+.dsh-lm-header { display: flex; align-items: flex-start; gap: 12px; }
+.dsh-lm-header-main { flex: 1; min-width: 0; }
+.dsh-lm-h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.01em; line-height: 1.3; }
+.dsh-lm-sub { margin: 2px 0 0; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.dsh-lm-offline { font-size: 12px; color: var(--dsw-alias-state-warn-primary); align-self: center; }
+.dsh-lm-card-title { font-size: 15px; font-weight: 600; line-height: 1.3; }
+.dsh-lm-name { font-size: 15px; font-weight: 600; }
+.dsh-lm-id { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 1px 6px; border-radius: 6px; color: var(--dsw-alias-label-secondary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); }
+.dsh-lm-path { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; word-break: break-all; }
+.dsh-lm-input { width: 100%; height: 34px; padding: 0 12px; font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; }
+.dsh-lm-input:focus { outline: none; border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 22%, transparent); }
+.dsh-lm-input.narrow { width: 120px; height: 32px; }
+.dsh-lm-input.is-disabled { opacity: .5; cursor: not-allowed; }
+.dsh-lm-textarea { height: auto; min-height: 64px; padding: 6px 10px; resize: vertical; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.dsh-lm-hint { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; padding: 0; border-radius: 50%; cursor: help; font: inherit; font-size: 10px; line-height: 1; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l2); background: transparent; }
+.dsh-lm-btn { font: inherit; font-size: 12.5px; line-height: 1.4; cursor: pointer; padding: 6px 12px; border-radius: 9px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); white-space: nowrap; }
+.dsh-lm-btn:hover { background: var(--dsw-alias-bg-layer-1); }
+.dsh-lm-btn.sm { padding: 4px 9px; font-size: 11.5px; }
+.dsh-lm-btn.primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: #fff; font-weight: 600; }
+.dsh-lm-btn.primary:hover { filter: brightness(1.08); background: var(--dsw-alias-brand-primary); }
+.dsh-lm-btn.danger { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
+.dsh-lm-btn.is-disabled, .dsh-lm-btn[disabled] { opacity: .45; cursor: not-allowed; }
+.dsh-lm-btn.primary.is-disabled, .dsh-lm-btn.primary[disabled] { background: var(--dsw-alias-brand-primary); color: #fff; border-color: var(--dsw-alias-brand-primary); }
+.dsh-lm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px; padding: 2px 0 0; }
+.dsh-lm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dsh-lm-field.wide { grid-column: 1 / -1; }
+.dsh-lm-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
+.dsh-lm-check input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
+.dsh-lm-check:hover input { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
+.dsh-lm-check input:checked { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.dsh-lm-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.dsh-lm-budget { display: flex; flex-direction: column; gap: 5px; }
+.dsh-lm-track { height: 8px; width: 100%; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent); }
+.dsh-lm-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); }
+.dsh-lm-fill.danger { background: var(--dsw-alias-state-error-primary); }
+.dsh-lm-fill.neutral { background: var(--dsw-alias-label-secondary); }
+.dsh-lm-details { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; }
+.dsh-lm-details > summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 12px; user-select: none; }
+.dsh-lm-details[open] > summary { margin-bottom: 8px; color: var(--dsw-alias-label-primary); }
+.dsh-lm-adv-checks { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 10px 0 2px; }
+.dsh-lm-drop-wrap { position: relative; width: 100%; min-width: 0; }
+.dsh-lm-drop-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; cursor: pointer; padding: 0 10px; }
+.dsh-lm-drop-chevron { flex: none; font-size: 10px; color: var(--dsw-alias-label-secondary); }
+.dsh-lm-drop-menu { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 40; box-sizing: border-box; padding: 4px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); max-height: 240px; overflow-y: auto; }
+.dsh-lm-drop-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; color: var(--dsw-alias-label-primary); border-radius: 7px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+.dsh-lm-drop-option:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
+.dsh-lm-drop-option.is-selected { color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.dsh-lm-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 13px; border-radius: 9px; border: 1px solid var(--dsw-alias-border-l2); overflow-wrap: anywhere; }
+.dsh-lm-banner-error { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); border-color: var(--dsw-alias-state-error-primary); }
+.dsh-lm-banner-success { color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); border-color: var(--dsw-alias-state-success-primary); }
+.dsh-lm-bar-close { font: inherit; font-size: 12px; padding: 0 4px; color: inherit; background: transparent; border: none; cursor: pointer; text-decoration: underline; white-space: nowrap; }
+.dsh-lm-center { align-items: center; padding: 28px 16px; text-align: center; gap: 8px; }
+.dsh-lm-empty-title { font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dsh-lm-error-text { font-size: 12px; color: var(--dsw-alias-state-error-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dsh-lm-empty-hint { font-size: 12px; color: var(--dsw-alias-label-secondary); padding: 6px 10px; border-radius: 8px; border: 1px dashed var(--dsw-alias-border-l2); }
+.dsh-lm-warn-text { font-size: 12px; color: var(--dsw-alias-state-warn-primary); }
+.dsh-lm-models-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.dsh-lm-model-tile { display: flex; flex-direction: column; gap: 6px; align-items: stretch; padding: 10px 12px; text-align: left; font: inherit; color: inherit; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); cursor: pointer; transition: border-color 140ms, background 140ms, box-shadow 140ms; }
+.dsh-lm-model-tile:hover { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); }
+.dsh-lm-model-tile.is-active { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary); }
+.dsh-lm-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dsh-lm-tile-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 760px) { .dsh-lm-models-row { grid-template-columns: 1fr; } }
+.dsh-lm-preset-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); }
+.dsh-lm-preset-label { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: 2px; }
+.dsh-lm-preset { font: inherit; font-size: 12px; cursor: pointer; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); transition: border-color 140ms, background 140ms; }
+.dsh-lm-preset:hover { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+.dsh-lm-preset-item { display: inline-flex; align-items: center; gap: 2px; }
+.dsh-lm-preset-add { font: inherit; font-size: 12px; cursor: pointer; padding: 4px 10px; border-radius: 999px; border: 1px dashed var(--dsw-alias-border-l2); background: transparent; color: var(--dsw-alias-label-secondary); transition: border-color 140ms, color 140ms; }
+.dsh-lm-preset-add:hover { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.dsh-lm-preset-icon { font: inherit; font-size: 11px; line-height: 1; cursor: pointer; width: 20px; height: 20px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
+.dsh-lm-preset-icon:hover { color: var(--dsw-alias-label-primary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
+.dsh-lm-preset-edit { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dsh-lm-preset-input { height: 28px; padding: 0 9px; width: 160px; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-brand-primary); border-radius: 8px; outline: none; }
+.dsh-lm-group { display: flex; flex-direction: column; gap: 8px; }
+.dsh-lm-group-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px; }
+.dsh-lm-group-toggle { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; border: 0; background: transparent; padding: 3px 4px; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 7px; min-width: 0; }
+.dsh-lm-group-toggle:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+.dsh-lm-chevron { flex: none; width: 12px; text-align: center; font-size: 10px; color: var(--dsw-alias-label-secondary); transition: transform 140ms; }
+.dsh-lm-group:not(.is-collapsed) .dsh-lm-chevron { transform: rotate(90deg); }
+.dsh-lm-group-title { font-size: 12.5px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.dsh-lm-group-title.native { font-family: inherit; }
+.dsh-lm-group-kind { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); }
+.dsh-lm-group-kind.native { color: var(--dsw-alias-state-success-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 8%, transparent); }
+.dsh-lm-group-count { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.dsh-lm-group-on { font-size: 11.5px; color: var(--dsw-alias-brand-primary); }
+.dsh-lm-group-check { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; border-radius: 7px; cursor: pointer; font-size: 11.5px; color: var(--dsw-alias-label-secondary); user-select: none; }
+.dsh-lm-group-check:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+.dsh-lm-group-check input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
+.dsh-lm-group-check:hover input { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); }
+.dsh-lm-group-check input:checked, .dsh-lm-group-check input:indeterminate { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.dsh-lm-group-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.dsh-lm-group-check input:indeterminate::after { content: ""; position: absolute; left: 3px; top: 5px; width: 7px; height: 2px; border-radius: 1px; background: #fff; }
+.dsh-lm-group.is-collapsed .dsh-lm-group-body { display: none; }
+.dsh-lm-group-body { padding: 0 2px 2px; }
+.dsh-lm-tools-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; }
+.dsh-lm-tool { display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); cursor: pointer; user-select: none; transition: background 140ms, border-color 140ms; }
+.dsh-lm-tool:hover { border-color: var(--dsw-alias-label-secondary); }
+.dsh-lm-tool.is-on { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 50%, transparent); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+.dsh-lm-tool.is-locked { cursor: default; opacity: .8; }
+.dsh-lm-tool code { font: 12px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; flex: none; }
+.dsh-lm-tool .dsh-lm-zh, .dsh-lm-sec-row .dsh-lm-zh { margin-left: auto; min-width: 0; font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.dsh-lm-tool .dsh-lm-tag { margin-left: auto; flex: none; font-size: 10.5px; line-height: 1.4; padding: 0 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+.dsh-lm-tool input, .dsh-lm-sec-row input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
+.dsh-lm-tool:hover input:not(:checked):not(:disabled), .dsh-lm-sec-row:hover input:not(:checked):not(:disabled) { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
+.dsh-lm-tool input:checked, .dsh-lm-sec-row input:checked { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.dsh-lm-tool input:checked::after, .dsh-lm-sec-row input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.dsh-lm-tool input:disabled { cursor: default; }
+.dsh-lm-sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 2px 12px; }
+.dsh-lm-sec-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 7px; cursor: pointer; min-width: 0; }
+.dsh-lm-sec-row:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+.dsh-lm-sec-row code { font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+.dsh-lm-sec-chars { flex: none; font-size: 10.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.dsh-lm-action-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 2px 0; }
+.dsh-lm-action-state { margin-left: auto; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-lm-action-state.is-dirty { color: var(--dsw-alias-state-warn-primary); }
+.dsh-lm-action-state.is-saved { color: var(--dsw-alias-state-success-primary); }
+`
 
     function describeError(error) {
       if (error && typeof error.message === 'string' && error.message) return error.message
@@ -364,10 +219,7 @@ const LOCAL_MODELS_MODULE = {
       return TIMEOUT_DEFAULT_MS
     }
 
-    /**
-     * 调一条 bridge 路由。成功后返回 payload；HTTP 非 2xx、payload.ok === false、
-     * 超时、网络失败都抛带中文信息的 Error。
-     */
+    /** 调一条 bridge 路由；HTTP 非 2xx、ok:false、超时、网络失败都抛中文 Error。 */
     async function call(route, body) {
       const limitMs = timeoutFor(route)
       const controller = typeof AbortController === 'function' ? new AbortController() : null
@@ -439,6 +291,39 @@ const LOCAL_MODELS_MODULE = {
       return typeof value === 'string' ? value : ''
     }
 
+    function sameSet(a, b) {
+      const left = Array.isArray(a) ? a : []
+      const right = Array.isArray(b) ? b : []
+      if (left.length !== right.length) return false
+      const set = new Set(left)
+      for (const item of right) if (!set.has(item)) return false
+      return true
+    }
+
+    function formatContext(value) {
+      const num = finiteNumber(value)
+      if (num === null) return '未设上下文'
+      if (num >= 1024) return Math.round(num / 1024) + 'K'
+      return String(num)
+    }
+
+    function formatClock(value) {
+      const date = new Date(value)
+      if (Number.isNaN(date.getTime())) return ''
+      const pad = (num) => String(num).padStart(2, '0')
+      return pad(date.getHours()) + ':' + pad(date.getMinutes())
+    }
+
+    function nowClock() {
+      const date = new Date()
+      const pad = (num) => String(num).padStart(2, '0')
+      return pad(date.getHours()) + ':' + pad(date.getMinutes())
+    }
+
+    function makePresetId(prefix) {
+      return prefix + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+    }
+
     function normalizeModel(raw, index) {
       if (!raw || typeof raw !== 'object') return null
       const source = Array.isArray(raw) ? {} : raw
@@ -477,6 +362,78 @@ const LOCAL_MODELS_MODULE = {
       }
     }
 
+    function normalizeWhitelist(raw) {
+      const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+      const models = Array.isArray(source.models)
+        ? source.models.map((item) => {
+            if (!item || typeof item !== 'object') return null
+            const id = asString(item.id)
+            if (!id) return null
+            return {
+              id,
+              label: asString(item.label) || id,
+              defaultAllow: Array.isArray(item.defaultAllow) ? item.defaultAllow.map(String).filter(Boolean) : [],
+              defaultKeepMeta: Array.isArray(item.defaultKeepMeta) ? item.defaultKeepMeta.map(String).filter(Boolean) : [],
+            }
+          }).filter(Boolean)
+        : []
+      const catRaw = source.catalog && typeof source.catalog === 'object' && !Array.isArray(source.catalog) ? source.catalog : {}
+      const normalizeItems = (list, isTool) => {
+        if (!Array.isArray(list)) return []
+        return list.map((item) => {
+          if (!item || typeof item !== 'object') return null
+          const name = asString(item.name)
+          if (!name) return null
+          const base = {
+            name,
+            zh: asString(item.zh),
+            sourceId: asString(item.sourceId) || '其他',
+            sourceLabel: asString(item.sourceLabel) || '未归类',
+            kind: asString(item.kind) === 'native' ? 'native' : 'plugin',
+          }
+          if (isTool) {
+            return {
+              ...base,
+              installed: item.installed === true,
+              visible: item.visible === true,
+              locked: item.locked === true,
+            }
+          }
+          return { ...base, chars: finiteNumber(item.chars) || 0 }
+        }).filter(Boolean)
+      }
+      const normalizePresets = (list, field) => {
+        if (!Array.isArray(list)) return []
+        return list.map((item) => {
+          if (!item || typeof item !== 'object') return null
+          const name = asString(item.name)
+          if (!name || !Array.isArray(item[field])) return null
+          return {
+            id: asString(item.id),
+            name,
+            [field]: item[field].map(String).filter(Boolean),
+          }
+        }).filter(Boolean)
+      }
+      return {
+        models,
+        catalog: {
+          updatedAt: asString(catRaw.updatedAt) || null,
+          tools: normalizeItems(catRaw.tools, true),
+          sections: normalizeItems(catRaw.sections, false),
+        },
+        toolPresets: normalizePresets(source.toolPresets, 'tools'),
+        sectionPresets: normalizePresets(source.sectionPresets, 'sections'),
+      }
+    }
+
+    const EMPTY_WHITELIST = {
+      models: [],
+      catalog: { updatedAt: null, tools: [], sections: [] },
+      toolPresets: [],
+      sectionPresets: [],
+    }
+
     function normalizeState(raw) {
       const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
       const engineRaw =
@@ -500,6 +457,7 @@ const LOCAL_MODELS_MODULE = {
         toolProfiles: source.toolProfiles && typeof source.toolProfiles === 'object' && !Array.isArray(source.toolProfiles)
           ? source.toolProfiles
           : {},
+        whitelist: source.whitelist === undefined ? EMPTY_WHITELIST : normalizeWhitelist(source.whitelist),
         gpu: source.gpu && typeof source.gpu === 'object'
           ? {
               name: asString(source.gpu.name),
@@ -525,23 +483,36 @@ const LOCAL_MODELS_MODULE = {
       return copy
     }
 
-    function toneStyle(base, tone) {
-      return { ...base, ...(TONE_COLORS[tone] || TONE_COLORS.neutral) }
+    function groupItems(items) {
+      const groups = []
+      const byKey = new Map()
+      for (const item of items) {
+        const key = item.sourceId + '\u0000' + item.sourceLabel + '\u0000' + item.kind
+        let group = byKey.get(key)
+        if (!group) {
+          group = { sourceId: item.sourceId, sourceLabel: item.sourceLabel, kind: item.kind, items: [] }
+          byKey.set(key, group)
+          groups.push(group)
+        }
+        group.items.push(item)
+      }
+      return groups
     }
 
     function pill(text, tone) {
-      return h('span', { style: toneStyle(S.pill, tone) }, text)
+      return h('span', { className: 'dsh-lm-pill' + (tone && tone !== 'neutral' ? ' ' + tone : '') }, text)
     }
 
     function uiButton(label, onClick, options) {
       const opts = options || {}
-      const style = { ...S.button }
-      if (opts.variant === 'primary') Object.assign(style, S.buttonPrimary)
-      if (opts.variant === 'danger') Object.assign(style, S.buttonDanger)
-      if (opts.disabled) Object.assign(style, S.buttonDisabled)
+      const classes = ['dsh-lm-btn']
+      if (opts.variant === 'primary') classes.push('primary')
+      if (opts.variant === 'danger') classes.push('danger')
+      if (opts.small) classes.push('sm')
+      if (opts.disabled) classes.push('is-disabled')
       const props = {
         type: 'button',
-        style,
+        className: classes.join(' '),
         onClick,
         disabled: !!opts.disabled,
       }
@@ -550,21 +521,16 @@ const LOCAL_MODELS_MODULE = {
       return h('button', props, label)
     }
 
-    /**
-     * 自定义下拉：菜单是宿主 DOM，颜色走 --dsw-alias-*，
-     * 不用原生 <select> 弹层（Windows 上会白底白字）。
-     * openId/setOpenId 由所属组件持有，同一组件同时只展开一个菜单。
-     */
-    function dropDown({ id, value, options, disabled, openId, setOpenId, onChange, width }) {
+    /** 自定义下拉：菜单是宿主 DOM，颜色走 --dsw-alias-*，不用原生 <select> 弹层。 */
+    function dropDown({ id, value, options, disabled, openId, setOpenId, onChange }) {
       const open = openId === id
       const current = options.find(([item]) => String(item) === String(value))
-      const triggerStyle = { ...S.select, ...S.dropTrigger, ...(disabled ? S.buttonDisabled : null) }
       const stopBubble = (event) => {
         if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
       }
       return h(
         'div',
-        { style: width ? { ...S.dropWrap, width } : S.dropWrap, onClick: stopBubble },
+        { className: 'dsh-lm-drop-wrap', onClick: stopBubble },
         h(
           'button',
           {
@@ -573,16 +539,16 @@ const LOCAL_MODELS_MODULE = {
             disabled: !!disabled,
             'aria-haspopup': 'listbox',
             'aria-expanded': open,
-            style: triggerStyle,
+            className: 'dsh-lm-input dsh-lm-drop-trigger' + (disabled ? ' is-disabled' : ''),
             onClick: () => setOpenId(open ? null : id),
           },
           h('span', null, current ? current[1] : ''),
-          h('span', { style: S.dropChevron }, open ? '▴' : '▾'),
+          h('span', { className: 'dsh-lm-drop-chevron' }, open ? '▴' : '▾'),
         ),
         open
           ? h(
               'div',
-              { role: 'listbox', style: S.dropMenu },
+              { role: 'listbox', className: 'dsh-lm-drop-menu' },
               options.map(([item, text]) => {
                 const selected = String(item) === String(value)
                 return h(
@@ -591,14 +557,14 @@ const LOCAL_MODELS_MODULE = {
                     key: String(item),
                     role: 'option',
                     'aria-selected': selected,
-                    style: { ...S.dropOption, ...(selected ? S.dropOptionSelected : null) },
+                    className: 'dsh-lm-drop-option' + (selected ? ' is-selected' : ''),
                     onClick: () => {
                       setOpenId(null)
                       onChange(String(item))
                     },
                   },
                   h('span', null, text),
-                  selected ? h('span', { style: S.dropChevron }, '✓') : null,
+                  selected ? h('span', { className: 'dsh-lm-drop-chevron' }, '✓') : null,
                 )
               }),
             )
@@ -622,58 +588,64 @@ const LOCAL_MODELS_MODULE = {
       }, [openId])
     }
 
-    function BudgetBar({ budget, contextWindow, onApplySuggestion }) {
+    /** 显存预算块（纯渲染函数，直接调用而非组件）。 */
+    function renderBudget(budget, contextWindow, onApplySuggestion) {
       if (!budget || budget.estimatedMiB === null || budget.estimatedMiB === undefined) {
-        return h('div', { style: S.muted }, '显存预算：' + (budget?.note || '暂时无法估算'))
+        return h('div', { className: 'dsh-lm-budget' },
+          h('div', { className: 'dsh-lm-muted' }, '显存预算：' + ((budget && budget.note) || '暂时无法估算')))
       }
-      const free = budget.freeMiB
-      const total = budget.totalMiB
-      const pct = free !== null && free !== undefined && free > 0
+      const free = finiteNumber(budget.freeMiB)
+      const total = finiteNumber(budget.totalMiB)
+      const pct = free !== null && free > 0
         ? Math.min(100, Math.max(0, Math.round((budget.estimatedMiB / free) * 100)))
         : 0
       const tone = budget.fits === false ? 'danger' : budget.fits === true ? 'info' : 'neutral'
-      const fillColor = tone === 'danger'
-        ? 'var(--dsw-alias-state-error-primary)'
-        : tone === 'info'
-          ? 'var(--dsw-alias-brand-primary)'
-          : 'var(--dsw-alias-label-secondary)'
+      const fillClass = tone === 'danger' ? 'dsh-lm-fill danger' : tone === 'info' ? 'dsh-lm-fill' : 'dsh-lm-fill neutral'
       const canSuggest = budget.fits === false && budget.suggestedContextWindow &&
         budget.suggestedContextWindow !== contextWindow
+      const liveFree = finiteNumber(budget.liveFreeMiB)
+      const basisFree = finiteNumber(budget.basisFreeMiB)
+      const showBasisNote = liveFree !== null && basisFree !== null && liveFree !== basisFree
       return h(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+        { className: 'dsh-lm-budget' },
         h(
           'div',
-          { style: S.row },
-          h('span', { style: S.label }, '显存预算'),
-          pill(
-            budget.fits === false ? '超出空闲显存' : budget.fits === true ? '可容纳' : '未探测到 GPU',
-            tone,
-          ),
+          { className: 'dsh-lm-row' },
+          h('span', { className: 'dsh-lm-label' }, '显存预算'),
+          h('button', {
+            type: 'button',
+            className: 'dsh-lm-hint',
+            title: '按没有本地模型运行时的空闲显存估算：切换模型时会先停止当前模型，再启动新模型。',
+            'aria-label': '显存预算按空闲显存基线估算',
+          }, 'i'),
+          pill(budget.fits === false ? '超出空闲显存' : budget.fits === true ? '可容纳' : '未探测到 GPU', tone),
           h(
             'span',
-            { style: S.muted },
+            { className: 'dsh-lm-muted' },
             '预计 ' + budget.estimatedMiB + ' MiB' +
-              (free !== null && free !== undefined ? ' / 空闲 ' + free + ' MiB' : '') +
-              (total !== null && total !== undefined ? ' / 总计 ' + total + ' MiB' : ''),
+              (free !== null ? ' / 空闲 ' + free + ' MiB' : '') +
+              (total !== null ? ' / 总计 ' + total + ' MiB' : ''),
           ),
         ),
         h(
           'div',
-          { style: S.budgetTrack },
-          h('div', { style: { ...S.budgetFill, width: pct + '%', background: fillColor } }),
+          { className: 'dsh-lm-track' },
+          h('div', { className: fillClass, style: { width: pct + '%' } }),
         ),
         h(
           'div',
-          { style: S.muted },
+          { className: 'dsh-lm-muted' },
           '权重 ' + (budget.weightsMiB ?? '?') + ' MiB · KV ' + (budget.kvMiB ?? '?') +
             ' MiB · 安全余量 ' + (budget.safetyMiB ?? '?') + ' MiB' +
             (budget.architectureNote ? ' · ' + budget.architectureNote : ''),
         ),
-        budget.note ? h('div', { style: S.errorText }, budget.note) : null,
+        showBasisNote
+          ? h('div', { className: 'dsh-lm-muted' }, '实时空闲 ' + liveFree + ' MiB，已加回当前运行模型占用 ' + (basisFree - liveFree) + ' MiB')
+          : null,
+        budget.note ? h('div', { className: 'dsh-lm-error-text' }, budget.note) : null,
         canSuggest
           ? uiButton('应用建议上下文 ' + budget.suggestedContextWindow, onApplySuggestion, {
-              disabled: false,
               title: '把建议值填入上面的上下文输入框，再点保存',
             })
           : null,
@@ -703,52 +675,52 @@ const LOCAL_MODELS_MODULE = {
       const update = (key, value) => setForm((prev) => ({ ...prev, [key]: value }))
       const prefix = 'local-models-adv-' + model.key + '-'
       const field = (label, id, control) =>
-        h('label', { key: id, style: S.field }, h('span', { style: S.muted }, label), control)
+        h('label', { key: id, className: 'dsh-lm-field' }, h('span', { className: 'dsh-lm-muted' }, label), control)
       const fieldSelect = (label, id, control) =>
-        h('div', { key: id, style: S.field }, h('span', { style: S.muted }, label), control)
-      const numberInput = (key, suffix, min, step, disabled) =>
+        h('div', { key: id, className: 'dsh-lm-field' }, h('span', { className: 'dsh-lm-muted' }, label), control)
+      const disabled = (extra) => busyAny || extra === true
+      const numberInput = (key, suffix, min, step, extraDisabled) =>
         h('input', {
           id: prefix + key,
           type: 'number',
           min,
           step: step === undefined ? 1 : step,
           value: form[key],
-          disabled: busyAny || disabled === true,
-          style: { ...S.inputWide, ...(busyAny || disabled === true ? S.buttonDisabled : null) },
+          disabled: disabled(extraDisabled),
+          className: 'dsh-lm-input' + (disabled(extraDisabled) ? ' is-disabled' : ''),
           onChange: (event) => update(key, event && event.target ? event.target.value : ''),
         })
-      const textInput = (key, disabled) =>
+      const textInput = (key, extraDisabled) =>
         h('input', {
           id: prefix + key,
           type: 'text',
           value: form[key],
-          disabled: busyAny || disabled === true,
-          style: { ...S.inputWide, ...(busyAny || disabled === true ? S.buttonDisabled : null) },
+          disabled: disabled(extraDisabled),
+          className: 'dsh-lm-input' + (disabled(extraDisabled) ? ' is-disabled' : ''),
           onChange: (event) => update(key, event && event.target ? event.target.value : ''),
         })
-      const selectInput = (key, options, disabled) =>
+      const selectInput = (key, options, extraDisabled) =>
         dropDown({
           id: prefix + key,
           value: form[key],
           options,
-          disabled: busyAny || disabled === true,
+          disabled: disabled(extraDisabled),
           openId: openDrop,
           setOpenId: setOpenDrop,
           onChange: (value) => update(key, value),
         })
-      const checkbox = (key, label, disabled) =>
+      const checkbox = (key, label, extraDisabled) =>
         h(
           'label',
-          { style: { ...S.row, cursor: 'pointer' } },
+          { className: 'dsh-lm-check' },
           h('input', {
             id: prefix + key,
             type: 'checkbox',
             checked: form[key] === true,
-            disabled: busyAny || disabled === true,
-            style: { accentColor: 'var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary))', cursor: 'pointer' },
+            disabled: disabled(extraDisabled),
             onChange: (event) => update(key, !!(event && event.target && event.target.checked)),
           }),
-          h('span', { style: S.label }, label),
+          h('span', null, label),
         )
 
       const submit = () => {
@@ -775,11 +747,11 @@ const LOCAL_MODELS_MODULE = {
 
       return h(
         'details',
-        { style: S.details },
-        h('summary', { style: S.summary }, '高级模型设置'),
+        { className: 'dsh-lm-details' },
+        h('summary', null, '高级模型设置'),
         h(
           'div',
-          { style: S.fieldGrid },
+          { className: 'dsh-lm-grid' },
           field('显示名', prefix + 'name', textInput('name')),
           field('GGUF 路径', prefix + 'gguf', textInput('gguf')),
           field('mmproj 路径（视觉模型必填）', prefix + 'mmproj', textInput('mmproj')),
@@ -789,76 +761,81 @@ const LOCAL_MODELS_MODULE = {
           fieldSelect('思考模式', prefix + 'thinking', selectInput('thinking', [['toggle', '可切换（Qwen）'], ['always', '始终思考（R1）'], ['none', '不思考']])),
           fieldSelect('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', 'on'], ['off', 'off'], ['auto', 'auto']])),
           fieldSelect('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']])),
-          checkbox('vision', '视觉模型（需要 mmproj）'),
-          checkbox('fit', '自动显存适配 --fit（开启后忽略 -ngl）'),
+          h('div', { className: 'dsh-lm-row dsh-lm-adv-checks' },
+            checkbox('vision', '视觉模型（需要 mmproj）'),
+            checkbox('fit', '自动显存适配 --fit（开启后忽略 -ngl）'),
+          ),
           form.vision ? field('图片最小 tokens', prefix + 'imageMinTokens', numberInput('imageMinTokens', '', 0)) : null,
           form.vision ? field('图片最大 tokens', prefix + 'imageMaxTokens', numberInput('imageMaxTokens', '', 0)) : null,
           h(
             'label',
-            { key: prefix + 'extraArgs', style: { ...S.field, gridColumn: '1 / -1' } },
-            h('span', { style: S.muted }, '额外 llama-server 参数（每行一个，须以 -- 开头）'),
+            { key: prefix + 'extraArgs', className: 'dsh-lm-field wide' },
+            h('span', { className: 'dsh-lm-muted' }, '额外 llama-server 参数（每行一个，须以 -- 开头）'),
             h('textarea', {
               id: prefix + 'extraArgs',
               value: form.extraArgs,
               disabled: busyAny,
-              style: { ...S.textarea, ...(busyAny ? S.buttonDisabled : null) },
+              className: 'dsh-lm-input dsh-lm-textarea' + (busyAny ? ' is-disabled' : ''),
               onChange: (event) => update('extraArgs', event && event.target ? event.target.value : ''),
             }),
           ),
         ),
         h(
           'div',
-          { style: S.row },
+          { className: 'dsh-lm-row' },
           uiButton(busyAny ? '保存中…' : '保存高级设置', submit, {
             variant: 'primary',
             disabled: busyAny,
           }),
-          h('span', { style: S.muted }, '保存后若模型正在运行，会先停止；下次启动按新参数生效。'),
+          h('span', { className: 'dsh-lm-muted' }, '保存后若模型正在运行，会先停止；下次启动按新参数生效。'),
         ),
       )
     }
 
     function EngineSettingsForm({ data, busyAny, onSave }) {
-      const [engineDraft, setEngineDraft] = React.useState(data?.engine?.path || '')
-      const [autoStart, setAutoStart] = React.useState(data?.autoStartOnRequest !== false)
+      const [engineDraft, setEngineDraft] = React.useState(data ? data.engine.path : '')
+      const [autoStart, setAutoStart] = React.useState(data ? data.autoStartOnRequest !== false : true)
       return h(
         'div',
-        { style: { ...S.card, marginTop: '10px' } },
-        h('div', { style: S.cardTitle }, '引擎与自动启动'),
+        { className: 'dsh-lm-card' },
+        h('div', { className: 'dsh-lm-card-title' }, '引擎与自动启动'),
         h(
           'div',
-          { style: S.fieldGrid },
+          { className: 'dsh-lm-grid' },
           h(
             'label',
-            { style: { ...S.field, gridColumn: '1 / -1' } },
-            h('span', { style: S.muted }, 'llama-server.exe 路径'),
+            { className: 'dsh-lm-field wide' },
+            h('span', { className: 'dsh-lm-muted' }, 'llama-server.exe 路径'),
             h('input', {
               id: 'local-models-engine-path',
               type: 'text',
               value: engineDraft,
               disabled: busyAny,
-              style: { ...S.inputWide, ...(busyAny ? S.buttonDisabled : null) },
+              className: 'dsh-lm-input' + (busyAny ? ' is-disabled' : ''),
               onChange: (event) => setEngineDraft(event && event.target ? event.target.value : ''),
             }),
           ),
           h(
             'label',
-            { style: { ...S.row, cursor: 'pointer' } },
+            { className: 'dsh-lm-check' },
             h('input', {
               id: 'local-models-auto-start',
               type: 'checkbox',
               checked: autoStart,
               disabled: busyAny,
-              style: { accentColor: 'var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary))', cursor: 'pointer' },
               onChange: (event) => setAutoStart(!!(event && event.target && event.target.checked)),
             }),
-            h('span', { style: S.label }, '首条消息自动启动模型'),
+            h('span', null, '首条消息自动启动模型'),
           ),
         ),
-        uiButton(busyAny ? '保存中…' : '保存引擎设置', () => onSave({ enginePath: engineDraft, autoStartOnRequest: autoStart }), {
-          variant: 'primary',
-          disabled: busyAny,
-        }),
+        h(
+          'div',
+          { className: 'dsh-lm-row' },
+          uiButton(busyAny ? '保存中…' : '保存引擎设置', () => onSave({ enginePath: engineDraft, autoStartOnRequest: autoStart }), {
+            variant: 'primary',
+            disabled: busyAny,
+          }),
+        ),
       )
     }
 
@@ -870,17 +847,19 @@ const LOCAL_MODELS_MODULE = {
       const [offline, setOffline] = React.useState(false)
       const [drafts, setDrafts] = React.useState({})
       const [idleDraft, setIdleDraft] = React.useState('')
-      const [toolModelDraft, setToolModelDraft] = React.useState('deepseek-r1-8b')
-      const [toolAllowDraft, setToolAllowDraft] = React.useState('')
-      const [toolMetaDraft, setToolMetaDraft] = React.useState('')
-      const [toolMenuOpen, setToolMenuOpen] = React.useState(null)
-      useDropOutsideClick(toolMenuOpen, setToolMenuOpen)
+      const [selectedModelId, setSelectedModelId] = React.useState(null)
+      const [wlDrafts, setWlDrafts] = React.useState({})
+      const [savedAt, setSavedAt] = React.useState({})
+      const [toolQuery, setToolQuery] = React.useState('')
+      const [sectionQuery, setSectionQuery] = React.useState('')
+      const [onlyChecked, setOnlyChecked] = React.useState(false)
+      const [collapsed, setCollapsed] = React.useState({})
+      const [presetEditor, setPresetEditor] = React.useState(null)
 
       const busyRef = React.useRef(null)
       const seqRef = React.useRef(0)
       const mountedRef = React.useRef(false)
       const idleDirtyRef = React.useRef(false)
-      const toolDirtyRef = React.useRef(false)
 
       const loadState = React.useCallback(async (options) => {
         const opts = options || {}
@@ -898,14 +877,12 @@ const LOCAL_MODELS_MODULE = {
           if (!payload.state || typeof payload.state !== 'object') {
             throw new Error('接口返回缺少 state 字段')
           }
-          // 有更新的请求已经发出（例如轮询）：丢弃这次较旧的结果。
           if (seq !== seqRef.current) return
           setData(normalizeState(payload.state))
           setOffline(false)
         } catch (error) {
           if (!mountedRef.current) return
           if (silent) {
-            // 轮询失败只标记连接状态，不弹错误条，避免每 2 秒刷一条。
             setOffline(true)
           } else {
             setMessage({ tone: 'error', text: '读取状态失败：' + describeError(error) })
@@ -959,7 +936,6 @@ const LOCAL_MODELS_MODULE = {
         })
       }, [data])
 
-      // 空闲分钟数：用户正在编辑时不覆盖；否则跟随宿主状态。
       React.useEffect(() => {
         if (data === null) return
         if (idleDirtyRef.current) return
@@ -967,19 +943,107 @@ const LOCAL_MODELS_MODULE = {
         setIdleDraft((prev) => (prev === next ? prev : next))
       }, [data])
 
-      // 工具白名单：用户正在编辑时不覆盖，否则跟随宿主状态与所选模型。
-      React.useEffect(() => {
-        if (data === null || toolDirtyRef.current) return
-        const override = data.toolProfiles[toolModelDraft]
+      const models = data === null ? [] : data.models
+      const engine = data === null ? null : data.engine
+      const modelIds = models.map((model) => model.id).filter(Boolean)
+      const fallbackSelectedId = data !== null && data.engine.runningModelId && modelIds.includes(data.engine.runningModelId)
+        ? data.engine.runningModelId
+        : (modelIds[0] || null)
+      const activeSelectedId = selectedModelId && modelIds.includes(selectedModelId) ? selectedModelId : fallbackSelectedId
+      const selectedModel = models.find((model) => model.id === activeSelectedId) || models[0] || null
+
+      const whitelist = data === null ? EMPTY_WHITELIST : data.whitelist
+      const wlModel = selectedModel
+        ? (whitelist.models.find((item) => item.id === selectedModel.id) || whitelist.models[0] || null)
+        : (whitelist.models[0] || null)
+      const wlModelId = wlModel ? wlModel.id : null
+      const catalog = whitelist.catalog
+      const wlOverride = data !== null && wlModelId ? data.toolProfiles[wlModelId] : undefined
+
+      const defaultDraftFor = (modelId) => {
+        const meta = whitelist.models.find((item) => item.id === modelId)
+        const override = data !== null ? data.toolProfiles[modelId] : undefined
         const allow = override && Array.isArray(override.allow) && override.allow.length > 0
-          ? override.allow
-          : (TOOL_PROFILE_DEFAULTS[toolModelDraft] || [])
-        const meta = override && Array.isArray(override.keepMeta) && override.keepMeta.length > 0
-          ? override.keepMeta
-          : TOOL_PROFILE_KEEP_META_DEFAULT
-        setToolAllowDraft(allow.join('\n'))
-        setToolMetaDraft(meta.join('\n'))
-      }, [data, toolModelDraft])
+          ? override.allow.map(String)
+          : (meta ? meta.defaultAllow.map(String) : [])
+        const keepMeta = override && Array.isArray(override.keepMeta)
+          ? override.keepMeta.map(String)
+          : (meta ? meta.defaultKeepMeta.map(String) : [])
+        return { allow, keepMeta, dirty: false }
+      }
+
+      // 选中模型的已保存覆盖/默认值变化时同步到草稿；用户正在编辑（dirty）则不覆盖。
+      React.useEffect(() => {
+        if (data === null || !wlModelId) return
+        const meta = whitelist.models.find((item) => item.id === wlModelId)
+        if (!meta) return
+        const base = defaultDraftFor(wlModelId)
+        setWlDrafts((prev) => {
+          const cur = prev[wlModelId]
+          if (!cur) return { ...prev, [wlModelId]: { allow: base.allow, keepMeta: base.keepMeta, dirty: false } }
+          if (cur.dirty) return prev
+          if (sameSet(cur.allow, base.allow) && sameSet(cur.keepMeta, base.keepMeta)) return prev
+          return { ...prev, [wlModelId]: { allow: base.allow, keepMeta: base.keepMeta, dirty: false } }
+        })
+      }, [data, wlModelId])
+
+      const wlDraft = wlModelId
+        ? (wlDrafts[wlModelId] || defaultDraftFor(wlModelId))
+        : { allow: [], keepMeta: [], dirty: false }
+      const wlDirty = wlDraft.dirty === true
+
+      const mutateWl = (updater) => {
+        if (!wlModelId) return
+        setWlDrafts((prev) => {
+          const base = prev[wlModelId] || defaultDraftFor(wlModelId)
+          const next = updater({ allow: [...base.allow], keepMeta: [...base.keepMeta], dirty: base.dirty })
+          return {
+            ...prev,
+            [wlModelId]: { allow: next.allow, keepMeta: next.keepMeta, dirty: true },
+          }
+        })
+      }
+
+      const setToolChecked = (name, on) => {
+        mutateWl((cur) => {
+          const set = new Set(cur.allow)
+          if (on) set.add(name)
+          else set.delete(name)
+          return { ...cur, allow: [...set] }
+        })
+      }
+
+      const setSectionChecked = (name, on) => {
+        mutateWl((cur) => {
+          const set = new Set(cur.keepMeta)
+          if (on) set.add(name)
+          else set.delete(name)
+          return { ...cur, keepMeta: [...set] }
+        })
+      }
+
+      const setGroupTools = (items, on) => {
+        mutateWl((cur) => {
+          const set = new Set(cur.allow)
+          for (const item of items) {
+            if (item.locked) continue
+            if (on) set.add(item.name)
+            else set.delete(item.name)
+          }
+          return { ...cur, allow: [...set] }
+        })
+      }
+
+      const setGroupSections = (items, on) => {
+        mutateWl((cur) => {
+          const set = new Set(cur.keepMeta)
+          for (const item of items) {
+            if (on) set.add(item.name)
+            else set.delete(item.name)
+          }
+          return { ...cur, keepMeta: [...set] }
+        })
+      }
 
       const runTask = React.useCallback(
         async (key, work) => {
@@ -1001,7 +1065,6 @@ const LOCAL_MODELS_MODULE = {
               setMessage({ tone: 'error', text: describeError(error) })
             }
           }
-          // 成功后按契约重新拉 /state（失败会显示错误条）；失败时静默刷新，尽量反映半成功状态。
           await loadState(ok ? {} : { silent: true })
           if (busyRef.current === key) {
             busyRef.current = null
@@ -1011,83 +1074,71 @@ const LOCAL_MODELS_MODULE = {
         [loadState],
       )
 
-      const onRefresh = React.useCallback(() => {
+      const onRefresh = () => {
         if (busyRef.current !== null) return
         setMessage(null)
         loadState({ manual: true })
-      }, [loadState])
+      }
 
-      const onStart = React.useCallback(
-        (model) => {
-          runTask('start:' + model.key, async () => {
-            if (!model.id) throw new Error('模型缺少 id，无法启动')
-            await call('start', { id: model.id })
-            return { message: '已启动：' + model.name }
-          })
-        },
-        [runTask],
-      )
+      const onStart = (model) => {
+        runTask('start:' + model.key, async () => {
+          if (!model.id) throw new Error('模型缺少 id，无法启动')
+          await call('start', { id: model.id })
+          return { message: '已启动：' + model.name }
+        })
+      }
 
-      const onStop = React.useCallback(
-        (model) => {
-          runTask('stop:' + model.key, async () => {
-            if (!model.id) throw new Error('模型缺少 id，无法停止')
-            await call('stop', { id: model.id })
-            return { message: '已停止：' + model.name }
-          })
-        },
-        [runTask],
-      )
+      const onStop = (model) => {
+        runTask('stop:' + model.key, async () => {
+          if (!model.id) throw new Error('模型缺少 id，无法停止')
+          await call('stop', { id: model.id })
+          return { message: '已停止：' + model.name }
+        })
+      }
 
-      const onSaveModel = React.useCallback(
-        (model) => {
-          runTask('save:' + model.key, async () => {
-            if (!model.id) throw new Error('模型缺少 id，无法保存')
-            const text = String(drafts[model.key] === undefined ? '' : drafts[model.key]).trim()
-            const value = Number(text)
-            if (text === '' || !Number.isInteger(value) || value <= 0) {
-              throw new Error('上下文长度需为正整数')
-            }
-            await call('save-model', { model: modelForSave(model.raw, model.id, value) })
-            if (mountedRef.current) {
-              setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(value) }))
-            }
-            return { message: '已保存上下文：' + model.name + ' → ' + value }
-          })
-        },
-        [drafts, runTask],
-      )
-
-      const onDelete = React.useCallback(
-        (model) => {
-          if (busyRef.current !== null) return
-          const caption = model.name + (model.id ? '（' + model.id + '）' : '')
-          if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-            const confirmed = window.confirm(
-              '确定删除模型「' +
-                caption +
-                '」吗？\n只会移除配置；若正在运行会先停止，磁盘上的 GGUF 文件不会被删除。',
-            )
-            if (!confirmed) return
+      const onSaveModel = (model) => {
+        runTask('save:' + model.key, async () => {
+          if (!model.id) throw new Error('模型缺少 id，无法保存')
+          const text = String(drafts[model.key] === undefined ? '' : drafts[model.key]).trim()
+          const value = Number(text)
+          if (text === '' || !Number.isInteger(value) || value <= 0) {
+            throw new Error('上下文长度需为正整数')
           }
-          runTask('delete:' + model.key, async () => {
-            if (!model.id) throw new Error('模型缺少 id，无法删除')
-            await call('delete-model', { id: model.id })
-            if (mountedRef.current) {
-              setDrafts((prev) => {
-                if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
-                const next = { ...prev }
-                delete next[model.key]
-                return next
-              })
-            }
-            return { message: '已删除：' + model.name }
-          })
-        },
-        [runTask],
-      )
+          await call('save-model', { model: modelForSave(model.raw, model.id, value) })
+          if (mountedRef.current) {
+            setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(value) }))
+          }
+          return { message: '已保存上下文：' + model.name + ' → ' + value }
+        })
+      }
 
-      const onSaveSettings = React.useCallback(() => {
+      const onDelete = (model) => {
+        if (busyRef.current !== null) return
+        const caption = model.name + (model.id ? '（' + model.id + '）' : '')
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+          const confirmed = window.confirm(
+            '确定删除模型「' +
+              caption +
+              '」吗？\n只会移除配置；若正在运行会先停止，磁盘上的 GGUF 文件不会被删除。',
+          )
+          if (!confirmed) return
+        }
+        runTask('delete:' + model.key, async () => {
+          if (!model.id) throw new Error('模型缺少 id，无法删除')
+          await call('delete-model', { id: model.id })
+          if (mountedRef.current) {
+            setDrafts((prev) => {
+              if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
+              const next = { ...prev }
+              delete next[model.key]
+              return next
+            })
+          }
+          return { message: '已删除：' + model.name }
+        })
+      }
+
+      const onSaveSettings = () => {
         runTask('settings', async () => {
           const text = String(idleDraft === undefined || idleDraft === null ? '' : idleDraft).trim()
           const value = Number(text)
@@ -1099,402 +1150,831 @@ const LOCAL_MODELS_MODULE = {
           if (mountedRef.current) setIdleDraft(String(value))
           return { message: '已保存全局设置：空闲卸载 ' + value + ' 分钟' }
         })
-      }, [idleDraft, runTask])
+      }
 
-      const onSaveAdvanced = React.useCallback(
-        (model, patch) => {
-          runTask('advanced:' + model.key, async () => {
-            if (!model.id) throw new Error('模型缺少 id，无法保存')
-            const base = modelForSave(model.raw, model.id, model.contextWindow)
-            await call('save-model', { model: { ...base, ...patch } })
-            return { message: '已保存高级设置：' + model.name }
-          })
-        },
-        [runTask],
-      )
-
-      const onSaveEngine = React.useCallback(
-        (patch) => {
-          runTask('engine', async () => {
-            await call('save-settings', patch)
-            return { message: '已保存引擎与自动启动设置' }
-          })
-        },
-        [runTask],
-      )
-
-      const parseToolList = (text) => String(text || '')
-        .split(/[\s,，;；]+/)
-        .map((item) => item.trim())
-        .filter(Boolean)
-
-      const onSaveToolProfile = React.useCallback(() => {
-        runTask('tool-profile', async () => {
-          const allow = parseToolList(toolAllowDraft)
-          if (allow.length === 0) throw new Error('工具白名单不能为空')
-          const bad = allow.filter((name) => !TOOL_PROFILE_ALLOWED.has(name))
-          if (bad.length > 0) throw new Error('不支持的工具：' + bad.join('、'))
-          const keepMeta = parseToolList(toolMetaDraft)
-          await call('save-settings', {
-            toolProfiles: {
-              [toolModelDraft]: { allow, ...(keepMeta.length > 0 ? { keepMeta } : {}) },
-            },
-          })
-          toolDirtyRef.current = false
-          return { message: '已保存工具白名单：' + toolModelDraft }
+      const onSaveAdvanced = (model, patch) => {
+        runTask('advanced:' + model.key, async () => {
+          if (!model.id) throw new Error('模型缺少 id，无法保存')
+          const base = modelForSave(model.raw, model.id, model.contextWindow)
+          await call('save-model', { model: { ...base, ...patch } })
+          return { message: '已保存高级设置：' + model.name }
         })
-      }, [toolModelDraft, toolAllowDraft, toolMetaDraft, runTask])
+      }
 
-      const onResetToolProfile = React.useCallback(() => {
-        runTask('tool-profile-reset', async () => {
-          await call('save-settings', { toolProfiles: { [toolModelDraft]: null } })
-          toolDirtyRef.current = false
-          return { message: '已恢复默认工具白名单：' + toolModelDraft }
+      const onSaveEngine = (patch) => {
+        runTask('engine', async () => {
+          await call('save-settings', patch)
+          return { message: '已保存引擎与自动启动设置' }
         })
-      }, [toolModelDraft, runTask])
+      }
+
+      // ---- 白名单：保存 / 恢复默认 ----
+      const onSaveWhitelist = () => {
+        if (!wlModelId) return
+        if (wlDraft.allow.length === 0) {
+          setMessage({ tone: 'error', text: '至少保留一个工具' })
+          return
+        }
+        if (!wlDirty) return
+        const payload = {
+          allow: [...wlDraft.allow],
+          keepMeta: [...wlDraft.keepMeta],
+        }
+        runTask('whitelist-save', async () => {
+          await call('save-settings', { toolProfiles: { [wlModelId]: payload } })
+          setWlDrafts((prev) => ({
+            ...prev,
+            [wlModelId]: { allow: payload.allow, keepMeta: payload.keepMeta, dirty: false },
+          }))
+          setSavedAt((prev) => ({ ...prev, [wlModelId]: nowClock() }))
+          return { message: '已保存工具与说明白名单：' + (wlModel ? wlModel.label : wlModelId) }
+        })
+      }
+
+      const onResetWhitelist = () => {
+        if (!wlModelId) return
+        const meta = whitelist.models.find((item) => item.id === wlModelId)
+        const defaults = {
+          allow: meta ? meta.defaultAllow.map(String) : [],
+          keepMeta: meta ? meta.defaultKeepMeta.map(String) : [],
+        }
+        runTask('whitelist-reset', async () => {
+          await call('save-settings', { toolProfiles: { [wlModelId]: null } })
+          setWlDrafts((prev) => ({
+            ...prev,
+            [wlModelId]: { allow: defaults.allow, keepMeta: defaults.keepMeta, dirty: false },
+          }))
+          setSavedAt((prev) => {
+            const next = { ...prev }
+            delete next[wlModelId]
+            return next
+          })
+          return { message: '已恢复默认白名单：' + (wlModel ? wlModel.label : wlModelId) }
+        })
+      }
+
+      // ---- 白名单：预设 ----
+      const applyToolPreset = (preset) => {
+        if (!wlModelId) return
+        if (catalog.tools.length === 0) {
+          setMessage({ tone: 'error', text: '尚未采集到工具清单，无法应用预设' })
+          return
+        }
+        const available = catalog.tools.filter((item) => !item.locked).map((item) => item.name)
+        const availableSet = new Set(available)
+        const list = preset.all === true
+          ? available
+          : (preset.tools || []).filter((name) => availableSet.has(name))
+        if (list.length === 0) {
+          setMessage({ tone: 'error', text: '预设「' + preset.name + '」没有当前可用的工具' })
+          return
+        }
+        setMessage(null)
+        mutateWl((cur) => ({ ...cur, allow: [...list] }))
+      }
+
+      const applySectionPreset = (preset) => {
+        if (!wlModelId) return
+        const items = catalog.sections
+        let list
+        if (preset.mode === 'all') list = items.map((item) => item.name)
+        else if (preset.mode === 'none') list = []
+        else if (typeof preset.test === 'function') list = items.filter((item) => preset.test(item)).map((item) => item.name)
+        else list = (preset.sections || []).filter((name) => items.some((item) => item.name === name))
+        setMessage(null)
+        mutateWl((cur) => ({ ...cur, keepMeta: [...list] }))
+      }
+
+      const openPresetEditor = (kind, mode, preset) => {
+        setPresetEditor({ kind, mode, id: preset ? preset.id : null, name: preset ? preset.name : '' })
+      }
+
+      const submitPresetEditor = () => {
+        if (!presetEditor) return
+        const { kind, mode, id } = presetEditor
+        const name = String(presetEditor.name || '').trim()
+        const builtinNames = (kind === 'tool' ? TOOL_PRESETS : SECTION_PRESETS).map((item) => item.name)
+        if (name.length === 0) {
+          setMessage({ tone: 'error', text: '预设名称不能为空' })
+          return
+        }
+        if (name.length > PRESET_NAME_MAX) {
+          setMessage({ tone: 'error', text: '预设名称最多 ' + PRESET_NAME_MAX + ' 个字' })
+          return
+        }
+        if (builtinNames.includes(name)) {
+          setMessage({ tone: 'error', text: '预设名称与内置预设重复：' + name })
+          return
+        }
+        const sourceList = kind === 'tool' ? whitelist.toolPresets : whitelist.sectionPresets
+        runTask('preset-' + kind, async () => {
+          const currentList = sourceList.map((item) => (
+            kind === 'tool'
+              ? { id: item.id, name: item.name, tools: [...item.tools] }
+              : { id: item.id, name: item.name, sections: [...item.sections] }
+          ))
+          let nextList
+          if (mode === 'rename') {
+            const index = currentList.findIndex((item) => item.id === id)
+            if (index < 0) throw new Error('预设不存在或已被删除')
+            if (currentList.some((item, idx) => idx !== index && item.name === name)) {
+              throw new Error('已有同名预设：' + name)
+            }
+            nextList = currentList.map((item, idx) => (idx === index ? { ...item, name } : item))
+          } else {
+            const values = kind === 'tool' ? [...wlDraft.allow] : [...wlDraft.keepMeta]
+            if (kind === 'tool' && values.length === 0) {
+              throw new Error('至少勾选一个工具才能保存为工具预设')
+            }
+            const sameIndex = currentList.findIndex((item) => item.name === name)
+            const presetId = sameIndex >= 0 ? currentList[sameIndex].id : makePresetId(kind === 'tool' ? 'tp' : 'sp')
+            const item = kind === 'tool'
+              ? { id: presetId, name, tools: values }
+              : { id: presetId, name, sections: values }
+            nextList = sameIndex >= 0
+              ? currentList.map((entry, idx) => (idx === sameIndex ? item : entry))
+              : [...currentList, item]
+            if (nextList.length > 30) throw new Error('预设数量最多 30 个')
+          }
+          await call('save-settings', kind === 'tool' ? { toolPresets: nextList } : { sectionPresets: nextList })
+          setPresetEditor(null)
+          return { message: (mode === 'rename' ? '已重命名预设：' : '已保存预设：') + name }
+        })
+      }
+
+      const deletePreset = (kind, preset) => {
+        if (busyRef.current !== null) return
+        const sourceList = kind === 'tool' ? whitelist.toolPresets : whitelist.sectionPresets
+        const nextList = sourceList
+          .filter((item) => item.id !== preset.id)
+          .map((item) => (
+            kind === 'tool'
+              ? { id: item.id, name: item.name, tools: [...item.tools] }
+              : { id: item.id, name: item.name, sections: [...item.sections] }
+          ))
+        if (presetEditor && presetEditor.id === preset.id) setPresetEditor(null)
+        runTask('preset-delete', async () => {
+          await call('save-settings', kind === 'tool' ? { toolPresets: nextList } : { sectionPresets: nextList })
+          return { message: '已删除预设：' + preset.name }
+        })
+      }
 
       const busyAny = busy !== null
 
-      const renderModelCard = (model) => {
+      // ---------- 渲染：模型详情 ----------
+      const renderDetail = (model) => {
         const runtime = model.runtime
         const stateLabel = RUNTIME_LABELS[runtime.state] || (runtime.state ? runtime.state : '未知')
         const stateTone = RUNTIME_TONES[runtime.state] || 'neutral'
         const configuredText = model.contextWindow === null ? '' : String(model.contextWindow)
-        const draft =
-          drafts[model.key] === undefined ? configuredText : String(drafts[model.key] === null ? '' : drafts[model.key])
+        const draft = drafts[model.key] === undefined ? configuredText : String(drafts[model.key] === null ? '' : drafts[model.key])
         const changed = draft.trim() !== configuredText
-        const canStart =
-          runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
+        const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
         const canStop = runtime.state !== 'stopped' && runtime.state !== 'stopping'
-
         const runtimeBits = []
         if (runtime.port !== null) runtimeBits.push('端口 ' + runtime.port)
         if (runtime.pid !== null) runtimeBits.push('PID ' + runtime.pid)
-
         const metaBits = []
         if (model.vision) metaBits.push('支持图片')
         if (model.thinking) metaBits.push('思考：' + model.thinking)
         if (model.maxTokens !== null) metaBits.push('最大输出：' + model.maxTokens)
-
         const labelFor = (key, idleLabel, busyLabel) => (busy === key ? busyLabel : idleLabel)
 
-        const headRow = h(
+        return h(
           'div',
-          { style: S.row },
-          h('span', { style: S.name }, model.name),
-          model.id ? h('code', { style: S.idChip }, model.id) : h('span', { style: S.muted }, '（缺少 id）'),
-          h('span', { style: S.grow }),
-          runtimeBits.length > 0 ? h('span', { style: S.muted }, runtimeBits.join(' · ')) : null,
-          pill(stateLabel, stateTone),
-        )
-
-        const pathRow = model.gguf ? h('div', { style: S.path, title: model.gguf }, 'GGUF：' + model.gguf) : null
-
-        const metaRow = metaBits.length > 0 ? h('div', { style: S.muted }, metaBits.join(' · ')) : null
-
-        const budgetRow = h(BudgetBar, {
-          budget: model.budget,
-          contextWindow: model.contextWindow,
-          onApplySuggestion: () => {
+          { key: 'detail:' + model.key, className: 'dsh-lm-card', id: 'local-models-detail' },
+          h(
+            'div',
+            { className: 'dsh-lm-row' },
+            h('span', { className: 'dsh-lm-name' }, model.name),
+            model.id ? h('code', { className: 'dsh-lm-id' }, model.id) : h('span', { className: 'dsh-lm-muted' }, '（缺少 id）'),
+            h('span', { className: 'dsh-lm-grow' }),
+            runtimeBits.length > 0 ? h('span', { className: 'dsh-lm-muted' }, runtimeBits.join(' · ')) : null,
+            pill(stateLabel, stateTone),
+          ),
+          model.gguf ? h('div', { className: 'dsh-lm-path', title: model.gguf }, 'GGUF：' + model.gguf) : null,
+          metaBits.length > 0 ? h('div', { className: 'dsh-lm-muted' }, metaBits.join(' · ')) : null,
+          renderBudget(model.budget, model.contextWindow, () => {
             if (model.budget && model.budget.suggestedContextWindow) {
               setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(model.budget.suggestedContextWindow) }))
             }
-          },
-        })
-
-        const contextRow = h(
-          'div',
-          { style: S.row },
-          h('label', { style: S.label, htmlFor: 'local-models-ctx-' + model.key }, '上下文 (-c)'),
-          h('input', {
-            id: 'local-models-ctx-' + model.key,
-            type: 'number',
-            step: 1024,
-            min: 1,
-            value: draft,
-            style: { ...S.input, ...(busyAny ? S.buttonDisabled : null) },
-            disabled: busyAny,
-            onChange: (event) => {
-              const value = event && event.target ? event.target.value : ''
-              setDrafts((prev) => ({ ...(prev || {}), [model.key]: value }))
-            },
           }),
-          uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
-            variant: 'primary',
-            disabled: busyAny || !changed,
-            title: changed ? '保存上下文长度到配置' : '上下文未修改',
+          h(
+            'div',
+            { className: 'dsh-lm-row' },
+            h('label', { className: 'dsh-lm-label', htmlFor: 'local-models-ctx-' + model.key }, '上下文 (-c)'),
+            h('input', {
+              id: 'local-models-ctx-' + model.key,
+              type: 'number',
+              step: 1024,
+              min: 1,
+              value: draft,
+              className: 'dsh-lm-input narrow' + (busyAny ? ' is-disabled' : ''),
+              disabled: busyAny,
+              onChange: (event) => {
+                const value = event && event.target ? event.target.value : ''
+                setDrafts((prev) => ({ ...(prev || {}), [model.key]: value }))
+              },
+            }),
+            uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
+              variant: 'primary',
+              disabled: busyAny || !changed,
+              title: changed ? '保存上下文长度到配置' : '上下文未修改',
+            }),
+            runtime.contextWindow !== null
+              ? h('span', { className: 'dsh-lm-muted' }, '实际 -c：' + runtime.contextWindow)
+              : null,
+          ),
+          h(ModelAdvancedEditor, {
+            key: 'adv:' + model.key,
+            model,
+            contextDraft: draft,
+            busyAny,
+            onSave: (patch) => onSaveAdvanced(model, patch),
           }),
-          runtime.contextWindow !== null
-            ? h('span', { style: S.muted }, '实际 -c：' + runtime.contextWindow)
+          runtime.lastError
+            ? h('div', { className: 'dsh-lm-error-text' }, '最近错误：' + runtime.lastError)
             : null,
+          h(
+            'div',
+            { className: 'dsh-lm-row' },
+            uiButton(labelFor('start:' + model.key, '启动', '启动中…'), () => onStart(model), {
+              variant: 'primary',
+              disabled: busyAny || !canStart,
+            }),
+            uiButton(labelFor('stop:' + model.key, '停止', '停止中…'), () => onStop(model), {
+              disabled: busyAny || !canStop,
+            }),
+            h('span', { className: 'dsh-lm-grow' }),
+            uiButton(labelFor('delete:' + model.key, '删除', '删除中…'), () => onDelete(model), {
+              variant: 'danger',
+              disabled: busyAny,
+            }),
+          ),
         )
+      }
 
-        const advancedEditor = h(ModelAdvancedEditor, {
-          model,
-          contextDraft: draft,
-          busyAny,
-          onSave: (patch) => onSaveAdvanced(model, patch),
+      // ---------- 渲染：白名单卡片（工具 / 说明段共用） ----------
+      const renderWhitelistCard = (kind) => {
+        if (!wlModelId || !wlModel) return null
+        const isTool = kind === 'tool'
+        const selectedNames = isTool ? wlDraft.allow : wlDraft.keepMeta
+        const selectedSet = new Set(selectedNames)
+        const catalogItems = isTool ? catalog.tools : catalog.sections
+        const catalogNames = new Set(catalogItems.map((item) => item.name))
+        const missingItems = selectedNames
+          .filter((name) => !catalogNames.has(name))
+          .map((name) => (isTool
+            ? { name, zh: '', sourceId: MISSING_GROUP_ID, sourceLabel: '已选', kind: 'plugin', installed: false, visible: false, locked: false, missing: true }
+            : { name, zh: '', sourceId: MISSING_GROUP_ID, sourceLabel: '已选', kind: 'plugin', chars: 0, missing: true }))
+        const allItems = [...catalogItems, ...missingItems]
+        const groups = groupItems(allItems)
+        const usedGroups = groups.filter((group) => group.items.length > 0)
+        const realGroupCount = usedGroups.filter((group) => group.sourceId !== MISSING_GROUP_ID).length
+        const query = (isTool ? toolQuery : sectionQuery).trim().toLowerCase()
+        const searching = query.length > 0
+        const itemMatches = (item) => {
+          if (isTool && onlyChecked && !selectedSet.has(item.name)) return false
+          if (!searching) return true
+          return item.name.toLowerCase().includes(query) ||
+            (item.zh || '').toLowerCase().includes(query) ||
+            (item.sourceId || '').toLowerCase().includes(query) ||
+            (item.sourceLabel || '').toLowerCase().includes(query)
+        }
+        const visibleGroups = []
+        for (const group of usedGroups) {
+          const matched = group.items.filter(itemMatches)
+          if (matched.length === 0) continue
+          visibleGroups.push({ group, matched })
+        }
+        const groupKeyOf = (group) => kind + ':' + group.sourceId
+        const defaultCollapsedFor = (group, index) => {
+          if (group.sourceId === MISSING_GROUP_ID) return false
+          return index !== 0
+        }
+        const isCollapsedFor = (group, index) => {
+          if (searching) return false
+          const value = collapsed[groupKeyOf(group)]
+          return value === undefined ? defaultCollapsedFor(group, index) : value === true
+        }
+        const toggleGroup = (group, index) => {
+          if (searching) return
+          const key = groupKeyOf(group)
+          const current = isCollapsedFor(group, index)
+          setCollapsed((prev) => ({ ...prev, [key]: !current }))
+        }
+        const setAllCollapsed = (value) => {
+          setCollapsed((prev) => {
+            const next = { ...prev }
+            for (const group of usedGroups) next[groupKeyOf(group)] = value
+            return next
+          })
+        }
+        const applyGroupCheck = (group, checked) => {
+          if (isTool) setGroupTools(group.items, checked)
+          else setGroupSections(group.items, checked)
+        }
+        const renderItems = (items) => {
+          if (isTool) {
+            return h('div', { className: 'dsh-lm-tools-grid' }, items.map((item) => {
+              const on = selectedSet.has(item.name)
+              const locked = item.locked === true
+              const unavailable = !item.missing && item.installed === true && item.visible === false && !locked
+              return h(
+                'label',
+                {
+                  key: item.name,
+                  className: 'dsh-lm-tool' + (on ? ' is-on' : '') + (locked ? ' is-locked' : ''),
+                  title: item.name + (item.zh ? ' — ' + item.zh : ''),
+                  'data-tool': item.name,
+                },
+                h('input', {
+                  type: 'checkbox',
+                  checked: locked ? true : on,
+                  disabled: busyAny || locked,
+                  'aria-label': '允许工具：' + item.name,
+                  onChange: (event) => setToolChecked(item.name, !!(event && event.target && event.target.checked)),
+                }),
+                h('code', null, item.name),
+                locked
+                  ? h('span', { className: 'dsh-lm-tag' }, '宿主自注册 · 不可移除')
+                  : unavailable
+                    ? h('span', { className: 'dsh-lm-tag' }, '已安装 · 当前不可用')
+                    : h('span', { className: 'dsh-lm-zh' }, item.zh || ''),
+              )
+            }))
+          }
+          return h('div', { className: 'dsh-lm-sec-grid' }, items.map((item) => {
+            const on = selectedSet.has(item.name)
+            return h(
+              'label',
+              {
+                key: item.name,
+                className: 'dsh-lm-sec-row',
+                title: item.name + (item.zh ? ' — ' + item.zh : ''),
+                'data-section': item.name,
+              },
+              h('input', {
+                type: 'checkbox',
+                checked: on,
+                disabled: busyAny,
+                'aria-label': '保留说明段：' + item.name,
+                onChange: (event) => setSectionChecked(item.name, !!(event && event.target && event.target.checked)),
+              }),
+              h('code', null, item.name),
+              item.zh ? h('span', { className: 'dsh-lm-zh' }, item.zh) : null,
+              item.chars > 0 ? h('span', { className: 'dsh-lm-sec-chars' }, item.chars + ' 字') : null,
+            )
+          }))
+        }
+        const groupNodes = visibleGroups.map(({ group, matched }, index) => {
+          const collapsedNow = isCollapsedFor(group, index)
+          const selectedInGroup = group.items.filter((item) => selectedSet.has(item.name)).length
+          const checkable = group.items.filter((item) => !item.locked)
+          const selectedCheckable = checkable.filter((item) => selectedSet.has(item.name)).length
+          const allOn = checkable.length > 0 && selectedCheckable === checkable.length
+          const someOn = selectedCheckable > 0
+          const indeterminate = someOn && !allOn
+          const stateAttr = allOn ? 'all' : indeterminate ? 'some' : 'none'
+          return h(
+            'div',
+            {
+              key: kind + ':' + group.sourceId,
+              className: 'dsh-lm-group' + (collapsedNow ? ' is-collapsed' : ''),
+              'data-group': group.sourceId,
+              'data-kind': kind,
+            },
+            h(
+              'div',
+              { className: 'dsh-lm-group-head' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-lm-group-toggle',
+                  'aria-expanded': !collapsedNow,
+                  onClick: () => toggleGroup(group, index),
+                },
+                h('span', { className: 'dsh-lm-chevron' }, '▸'),
+                h('span', { className: 'dsh-lm-group-title' + (group.kind === 'native' ? ' native' : '') }, group.sourceId),
+                h('span', { className: 'dsh-lm-group-kind' + (group.kind === 'native' ? ' native' : '') }, group.sourceLabel),
+                h('span', { className: 'dsh-lm-group-count' }, group.items.length + ' 项'),
+                selectedInGroup > 0 ? h('span', { className: 'dsh-lm-group-on' }, '已选 ' + selectedInGroup) : null,
+              ),
+              h(
+                'label',
+                {
+                  className: 'dsh-lm-group-check',
+                  title: '整组全选 / 清空',
+                  'data-state': stateAttr,
+                  'data-group-check': group.sourceId,
+                },
+                h('input', {
+                  type: 'checkbox',
+                  checked: allOn,
+                  disabled: busyAny || checkable.length === 0,
+                  'aria-label': '整组全选：' + group.sourceId,
+                  ref: (node) => {
+                    if (node && typeof node === 'object') node.indeterminate = indeterminate
+                  },
+                  onChange: (event) => applyGroupCheck(group, !!(event && event.target && event.target.checked)),
+                }),
+                h('span', null, '整组'),
+              ),
+            ),
+            h('div', { className: 'dsh-lm-group-body' }, renderItems(matched)),
+          )
         })
 
-        const runtimeErrorRow = runtime.lastError
-          ? h('div', { style: S.errorText }, '最近错误：' + runtime.lastError)
+        const cardId = isTool ? 'local-models-tools-card' : 'local-models-sections-card'
+        const title = isTool ? '允许的工具' : '保留的说明段'
+        const hintText = isTool
+          ? '按模型限制可见工具；组头复选框可整组全选 / 清空；勾选后自动保留对应的 tool:<name> 说明段'
+          : '插件独立注册到系统提示词的说明段；取消勾选 = 置空文本撤回；工具对应的 tool:<name> 段跟随工具勾选自动保留'
+        const userPresets = isTool ? whitelist.toolPresets : whitelist.sectionPresets
+        const builtins = isTool ? TOOL_PRESETS : SECTION_PRESETS
+        let hintNode = null
+        if (isTool && catalog.tools.length === 0) {
+          hintNode = h('div', { className: 'dsh-lm-empty-hint', 'data-role': 'tool-catalog-hint' },
+            '尚未采集到工具清单：点击「刷新清单」重试。')
+        } else if (!isTool && catalog.sections.length === 0) {
+          hintNode = h('div', { className: 'dsh-lm-empty-hint', 'data-role': 'section-catalog-hint' },
+            '尚未采集到说明段清单：先用本地模型发一条消息，再点「刷新清单」。')
+        }
+
+        const presetEditorNode = presetEditor && presetEditor.kind === kind
+          ? h(
+              'span',
+              { className: 'dsh-lm-preset-edit' },
+              h('input', {
+                id: 'local-models-preset-name',
+                type: 'text',
+                className: 'dsh-lm-preset-input',
+                value: presetEditor.name,
+                maxLength: PRESET_NAME_MAX,
+                placeholder: '预设名称（最多 32 字）',
+                'aria-label': '预设名称',
+                onChange: (event) => {
+                  const value = event && event.target ? event.target.value : ''
+                  setPresetEditor((prev) => (prev ? { ...prev, name: value } : prev))
+                },
+              }),
+              uiButton('保存预设', submitPresetEditor, { small: true, variant: 'primary' }),
+              uiButton('取消', () => setPresetEditor(null), { small: true }),
+            )
           : null
 
-        const actionRow = h(
+        const presetBar = h(
           'div',
-          { style: S.row },
-          uiButton(labelFor('start:' + model.key, '启动', '启动中…'), () => onStart(model), {
-            variant: 'primary',
-            disabled: busyAny || !canStart,
+          { className: 'dsh-lm-preset-bar', 'data-role': kind + '-presets' },
+          h('span', { className: 'dsh-lm-preset-label' }, '预设组合'),
+          builtins.map((preset) => h(
+            'button',
+            {
+              key: 'builtin:' + preset.name,
+              type: 'button',
+              className: 'dsh-lm-preset',
+              title: '替换当前模型勾选为「' + preset.name + '」组合',
+              'data-preset-name': preset.name,
+              onClick: () => (isTool ? applyToolPreset(preset) : applySectionPreset(preset)),
+            },
+            preset.name,
+          )),
+          userPresets.map((preset) => h(
+            'span',
+            { key: 'user:' + preset.id, className: 'dsh-lm-preset-item' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-lm-preset',
+                title: '替换当前模型勾选为「' + preset.name + '」组合',
+                'data-preset-name': preset.name,
+                onClick: () => (isTool ? applyToolPreset(preset) : applySectionPreset(preset)),
+              },
+              preset.name,
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-lm-preset-icon',
+                title: '重命名预设：' + preset.name,
+                'aria-label': '重命名预设：' + preset.name,
+                onClick: () => openPresetEditor(kind, 'rename', preset),
+              },
+              '✎',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-lm-preset-icon',
+                title: '删除预设：' + preset.name,
+                'aria-label': '删除预设：' + preset.name,
+                onClick: () => deletePreset(kind, preset),
+              },
+              '×',
+            ),
+          )),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-lm-preset-add',
+              onClick: () => openPresetEditor(kind, 'create', null),
+            },
+            '+ 保存为预设',
+          ),
+          presetEditorNode,
+        )
+
+        const searchRow = h(
+          'div',
+          { className: 'dsh-lm-row' },
+          h('input', {
+            id: 'local-models-' + kind + '-search',
+            type: 'text',
+            className: 'dsh-lm-input dsh-lm-grow',
+            value: isTool ? toolQuery : sectionQuery,
+            placeholder: isTool
+              ? '搜索工具名或中文释义，例如 read / 读取 / 浏览器'
+              : '搜索说明段，例如 identity / 身份 / file',
+            'aria-label': isTool ? '搜索工具' : '搜索说明段',
+            onChange: (event) => {
+              const value = event && event.target ? event.target.value : ''
+              if (isTool) setToolQuery(value)
+              else setSectionQuery(value)
+            },
           }),
-          uiButton(labelFor('stop:' + model.key, '停止', '停止中…'), () => onStop(model), {
-            disabled: busyAny || !canStop,
-          }),
-          h('span', { style: S.grow }),
-          uiButton(labelFor('delete:' + model.key, '删除', '删除中…'), () => onDelete(model), {
-            variant: 'danger',
-            disabled: busyAny,
-          }),
+        )
+
+        const toolbar = h(
+          'div',
+          { className: 'dsh-lm-row' },
+          uiButton('展开全部', () => setAllCollapsed(false), { small: true }),
+          uiButton('收起全部', () => setAllCollapsed(true), { small: true }),
+          isTool
+            ? uiButton('清空全部勾选', () => mutateWl((cur) => ({ ...cur, allow: [] })), { small: true })
+            : null,
+          isTool
+            ? uiButton(onlyChecked ? '显示全部工具' : '只看已勾选', () => setOnlyChecked((prev) => !prev), { small: true })
+            : null,
+          h('span', { className: 'dsh-lm-muted' }, '共 ' + catalogItems.length + ' 项 · ' + realGroupCount + ' 个来源'),
         )
 
         return h(
           'div',
-          { key: model.key, style: S.card },
-          headRow,
-          pathRow,
-          metaRow,
-          budgetRow,
-          contextRow,
-          advancedEditor,
-          runtimeErrorRow,
-          actionRow,
+          { key: 'whitelist-' + kind, className: 'dsh-lm-card', id: cardId },
+          h(
+            'div',
+            { className: 'dsh-lm-card-head' },
+            h('h3', { className: 'dsh-lm-title' }, title),
+            h('span', { className: 'dsh-lm-pill info', 'data-role': kind + '-model-chip' }, wlModel.label),
+            h('button', { type: 'button', className: 'dsh-lm-hint', title: hintText, 'aria-label': hintText }, 'i'),
+            h('span', { className: 'dsh-lm-pill ok dsh-lm-ml-auto', 'data-role': kind + '-summary' }, '已选 ' + selectedSet.size + ' 项'),
+          ),
+          hintNode,
+          presetBar,
+          searchRow,
+          toolbar,
+          groupNodes,
         )
       }
 
-      const models = data === null ? [] : data.models
-      const engine = data === null ? null : data.engine
-
       const header = h(
         'div',
-        { style: S.headerRow },
+        { className: 'dsh-lm-header' },
         h(
           'div',
-          { style: { ...S.header, ...S.grow } },
-          h('h2', { style: S.title }, '本地模型'),
-          h('p', { style: S.subtitle }, 'llama.cpp 引擎与本地 GGUF 模型'),
+          { className: 'dsh-lm-header-main' },
+          h('h2', { className: 'dsh-lm-h1' }, '本地模型'),
+          h('p', { className: 'dsh-lm-sub' }, 'llama.cpp 引擎与本地 GGUF 模型'),
         ),
-        offline ? h('span', { style: S.offline }, '连接中断，正在重试…') : null,
+        offline ? h('span', { className: 'dsh-lm-offline' }, '连接中断，正在重试…') : null,
         uiButton(busy === 'reload' ? '刷新中…' : '刷新', onRefresh, {
           disabled: busyAny,
           title: '立即重新读取本地模型状态',
         }),
       )
 
-      const engineCard =
-        engine === null
-          ? null
-          : h(
+      const engineCard = engine === null
+        ? null
+        : h(
+            'div',
+            { className: 'dsh-lm-card' },
+            h(
               'div',
-              { style: S.card },
-              h(
-                'div',
-                { style: S.row },
-                h('span', { style: S.label }, '引擎路径'),
-                engine.path
-                  ? h('span', { style: { ...S.path, ...S.grow } }, engine.path)
-                  : h('span', { style: S.muted }, '（未配置引擎路径）'),
-                engine.exists ? pill('正常', 'success') : pill('未找到', 'danger'),
-                engine.runningModelId
-                  ? h('span', { style: S.muted }, '当前接管：' + engine.runningModelId)
-                  : null,
-              ),
-              data.gpu
-                ? h(
-                    'div',
-                    { style: S.muted },
-                    'GPU：' + (data.gpu.name || '未知设备') +
-                      (data.gpu.totalMiB !== null ? ' · 总计 ' + data.gpu.totalMiB + ' MiB' : '') +
-                      (data.gpu.freeMiB !== null ? ' · 空闲 ' + data.gpu.freeMiB + ' MiB' : ''),
-                  )
-                : h('div', { style: S.muted }, 'GPU：未探测到 NVIDIA 显存信息'),
-            )
+              { className: 'dsh-lm-row' },
+              h('span', { className: 'dsh-lm-label' }, '引擎路径'),
+              engine.path
+                ? h('span', { className: 'dsh-lm-path dsh-lm-grow' }, engine.path)
+                : h('span', { className: 'dsh-lm-muted' }, '（未配置引擎路径）'),
+              engine.exists ? pill('正常', 'success') : pill('未找到', 'danger'),
+              engine.runningModelId
+                ? h('span', { className: 'dsh-lm-muted' }, '当前接管：' + engine.runningModelId)
+                : null,
+            ),
+            data.gpu
+              ? h(
+                  'div',
+                  { className: 'dsh-lm-muted' },
+                  'GPU：' + (data.gpu.name || '未知设备') +
+                    (data.gpu.totalMiB !== null ? ' · 总计 ' + data.gpu.totalMiB + ' MiB' : '') +
+                    (data.gpu.freeMiB !== null ? ' · 空闲 ' + data.gpu.freeMiB + ' MiB' : ''),
+                )
+              : h('div', { className: 'dsh-lm-muted' }, 'GPU：未探测到 NVIDIA 显存信息'),
+          )
 
-      const engineSettingsCard =
-        data === null
-          ? null
-          : h(EngineSettingsForm, { data, busyAny, onSave: onSaveEngine })
+      const engineSettingsCard = data === null
+        ? null
+        : h(EngineSettingsForm, { key: 'engine-form', data, busyAny, onSave: onSaveEngine })
 
-      const messageBar =
-        message === null
-          ? null
-          : h(
+      const messageBar = message === null
+        ? null
+        : h(
+            'div',
+            {
+              className: 'dsh-lm-banner ' + (message.tone === 'error' ? 'dsh-lm-banner-error' : 'dsh-lm-banner-success'),
+              role: message.tone === 'error' ? 'alert' : 'status',
+            },
+            h('span', { className: 'dsh-lm-grow' }, message.text),
+            h(
+              'button',
+              { type: 'button', className: 'dsh-lm-bar-close', onClick: () => setMessage(null), 'aria-label': '关闭提示' },
+              '关闭',
+            ),
+          )
+
+      const loadingBlock = data === null && loading
+        ? h('div', { className: 'dsh-lm-card dsh-lm-center' }, h('span', { className: 'dsh-lm-muted' }, '正在读取本地模型状态…'))
+        : null
+
+      const emptyBlock = data !== null && models.length === 0
+        ? h(
+            'div',
+            { className: 'dsh-lm-card dsh-lm-center' },
+            h('div', { className: 'dsh-lm-empty-title' }, '还没有配置模型'),
+            h(
               'div',
-              {
-                style: message.tone === 'error' ? S.errorBar : S.successBar,
-                role: message.tone === 'error' ? 'alert' : 'status',
-              },
-              h('span', { style: S.grow }, message.text),
-              h(
+              { className: 'dsh-lm-muted' },
+              '可以通过帖子/脚本写入配置，或调用 API（POST /api/dsh-local-models/save-model）添加模型，然后点「刷新」。',
+            ),
+            uiButton(busy === 'reload' ? '刷新中…' : '刷新', onRefresh, {
+              disabled: busyAny,
+              title: '重新读取本地模型状态',
+            }),
+          )
+        : null
+
+      const modelsRow = models.length > 0
+        ? h(
+            'div',
+            { className: 'dsh-lm-models-row' },
+            models.map((model) => {
+              const active = selectedModel !== null && selectedModel.key === model.key
+              const stateLabel = RUNTIME_LABELS[model.runtime.state] || (model.runtime.state ? model.runtime.state : '未知')
+              const stateTone = RUNTIME_TONES[model.runtime.state] || 'neutral'
+              const estimated = model.budget ? finiteNumber(model.budget.estimatedMiB) : null
+              const budgetLabel = estimated !== null ? '预计 ' + estimated + ' MiB' : '显存未知'
+              return h(
                 'button',
-                { type: 'button', style: S.barClose, onClick: () => setMessage(null), 'aria-label': '关闭提示' },
-                '关闭',
-              ),
-            )
+                {
+                  key: model.key,
+                  type: 'button',
+                  className: 'dsh-lm-model-tile' + (active ? ' is-active' : ''),
+                  'data-model-id': model.id || model.key,
+                  'aria-pressed': active,
+                  onClick: () => {
+                    if (model.id) {
+                      setSelectedModelId(model.id)
+                      setPresetEditor(null)
+                    }
+                  },
+                },
+                h(
+                  'span',
+                  { className: 'dsh-lm-tile-head' },
+                  h('span', { className: 'dsh-lm-name' }, model.name),
+                  pill(stateLabel, stateTone),
+                ),
+                h(
+                  'span',
+                  { className: 'dsh-lm-tile-meta' },
+                  model.id ? h('code', { className: 'dsh-lm-id' }, model.id) : null,
+                  h('span', { className: 'dsh-lm-muted' }, formatContext(model.contextWindow) + ' · ' + budgetLabel),
+                ),
+              )
+            }),
+          )
+        : null
 
-      const loadingBlock =
-        data === null && loading
-          ? h('div', { style: { ...S.card, ...S.emptyCard } }, h('span', { style: S.muted }, '正在读取本地模型状态…'))
-          : null
+      const detailBlock = selectedModel !== null ? renderDetail(selectedModel) : null
 
-      const emptyBlock =
-        data !== null && models.length === 0
-          ? h(
+      const settingsCard = data === null
+        ? null
+        : h(
+            'div',
+            { className: 'dsh-lm-card' },
+            h(
               'div',
-              { style: { ...S.card, ...S.emptyCard } },
-              h('div', { style: S.emptyTitle }, '还没有配置模型'),
-              h(
-                'div',
-                { style: S.muted },
-                '可以通过帖子/脚本写入配置，或调用 API（POST /api/dsh-local-models/save-model）添加模型，然后点「刷新」。',
-              ),
-              uiButton(busy === 'reload' ? '刷新中…' : '刷新', onRefresh, {
+              { className: 'dsh-lm-row' },
+              h('span', { className: 'dsh-lm-card-title' }, '全局设置'),
+              data.autoStartOnRequest === null
+                ? null
+                : h('span', { className: 'dsh-lm-muted' }, '按需自动启动：' + (data.autoStartOnRequest ? '开启' : '关闭')),
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-row' },
+              h('label', { className: 'dsh-lm-label', htmlFor: 'local-models-idle-minutes' }, '空闲卸载'),
+              h('input', {
+                id: 'local-models-idle-minutes',
+                type: 'number',
+                step: 1,
+                min: 0,
+                value: idleDraft,
+                className: 'dsh-lm-input narrow' + (busyAny ? ' is-disabled' : ''),
                 disabled: busyAny,
-                title: '重新读取本地模型状态',
+                onChange: (event) => {
+                  idleDirtyRef.current = true
+                  setIdleDraft(event && event.target ? event.target.value : '')
+                },
               }),
-            )
-          : null
+              h('span', { className: 'dsh-lm-muted' }, '分钟'),
+              uiButton(busy === 'settings' ? '保存中…' : '保存', onSaveSettings, {
+                variant: 'primary',
+                disabled: busyAny,
+                title: '保存空闲卸载分钟数',
+              }),
+              h(
+                'span',
+                { className: 'dsh-lm-muted' },
+                data.idleMinutes === null
+                  ? '空闲超过该时长后自动停止引擎进程'
+                  : '当前生效：' + data.idleMinutes + ' 分钟',
+              ),
+            ),
+          )
 
-      const listBlock =
-        models.length > 0 ? h('div', { style: S.list }, models.map((model) => renderModelCard(model))) : null
+      const whitelistCards = data !== null && wlModelId
+        ? [renderWhitelistCard('tool'), renderWhitelistCard('section')]
+        : []
 
-      const settingsCard =
-        data === null
-          ? null
-          : h(
-              'div',
-              { style: S.card },
-              h(
-                'div',
-                { style: S.row },
-                h('span', { style: S.cardTitle }, '全局设置'),
-                data.autoStartOnRequest === null
-                  ? null
-                  : h(
-                      'span',
-                      { style: S.muted },
-                      '按需自动启动：' + (data.autoStartOnRequest ? '开启' : '关闭'),
-                    ),
-              ),
-              h(
-                'div',
-                { style: S.row },
-                h('label', { style: S.label, htmlFor: 'local-models-idle-minutes' }, '空闲卸载'),
-                h('input', {
-                  id: 'local-models-idle-minutes',
-                  type: 'number',
-                  step: 1,
-                  min: 0,
-                  value: idleDraft,
-                  style: { ...S.input, ...(busyAny ? S.buttonDisabled : null) },
-                  disabled: busyAny,
-                  onChange: (event) => {
-                    idleDirtyRef.current = true
-                    setIdleDraft(event && event.target ? event.target.value : '')
-                  },
-                }),
-                h('span', { style: S.muted }, '分钟'),
-                uiButton(busy === 'settings' ? '保存中…' : '保存', onSaveSettings, {
-                  variant: 'primary',
-                  disabled: busyAny,
-                  title: '保存空闲卸载分钟数',
-                }),
-                h(
-                  'span',
-                  { style: S.muted },
-                  data.idleMinutes === null
-                    ? '空闲超过该时长后自动停止引擎进程'
-                    : '当前生效：' + data.idleMinutes + ' 分钟',
-                ),
-              ),
-            )
+      let statusText = ''
+      let statusClass = 'dsh-lm-action-state'
+      if (wlDirty) {
+        statusText = '有未保存改动'
+        statusClass += ' is-dirty'
+      } else if (wlModelId && savedAt[wlModelId]) {
+        statusText = '已保存 · ' + (wlModel ? wlModel.label : wlModelId) + ' · ' + savedAt[wlModelId]
+        statusClass += ' is-saved'
+      } else if (catalog.updatedAt) {
+        statusText = '采集于 ' + formatClock(catalog.updatedAt) + ' · 工具 ' + catalog.tools.length + ' 项 · 说明段 ' + catalog.sections.length + ' 项'
+      } else {
+        statusText = '尚未采集清单 · 点击「刷新清单」重试'
+      }
+      const saveDisabled = busyAny || !wlModelId || !wlDirty || wlDraft.allow.length === 0
+      const actionBar = data !== null && wlModelId
+        ? h(
+            'div',
+            { className: 'dsh-lm-action-bar' },
+            uiButton(busy === 'whitelist-save' ? '保存中…' : '保存白名单', onSaveWhitelist, {
+              variant: 'primary',
+              disabled: saveDisabled,
+              title: '保存当前模型的工具与说明段覆盖；保存后已打开的会话自动生效，无需重启 DSH',
+            }),
+            uiButton(busy === 'whitelist-reset' ? '恢复中…' : '恢复默认', onResetWhitelist, {
+              disabled: busyAny || !wlModelId,
+              title: '删除该模型的覆盖值，回到代码默认白名单',
+            }),
+            uiButton(busy === 'reload' ? '刷新中…' : '刷新清单', onRefresh, {
+              disabled: busyAny,
+              title: '重新读取运行时采集的工具与说明段清单',
+            }),
+            wlDraft.allow.length === 0
+              ? h('span', { className: 'dsh-lm-warn-text', 'data-role': 'whitelist-empty-warning' }, '至少保留一个工具')
+              : null,
+            h('span', { className: statusClass, 'data-role': 'whitelist-status' }, statusText),
+          )
+        : null
 
-      const toolProfilesCard =
-        data === null
-          ? null
-          : h(
-              'div',
-              { style: S.card },
-              h('div', { style: S.row }, h('span', { style: S.cardTitle }, '工具与说明白名单')),
-              h(
-                'div',
-                { style: S.row },
-                h('span', { style: S.label }, '本地模型'),
-                dropDown({
-                  id: 'local-models-tool-profile-model',
-                  value: toolModelDraft,
-                  options: TOOL_PROFILE_MODELS.map((item) => [item.id, item.label]),
-                  disabled: busyAny,
-                  openId: toolMenuOpen,
-                  setOpenId: setToolMenuOpen,
-                  width: '220px',
-                  onChange: (value) => {
-                    toolDirtyRef.current = false
-                    setToolModelDraft(value)
-                  },
-                }),
-                h(
-                  'span',
-                  { style: S.muted },
-                  data.toolProfiles[toolModelDraft] ? '当前：已自定义' : '当前：默认',
-                ),
-              ),
-              h(
-                'label',
-                { style: S.field },
-                h('span', { style: S.label }, '允许的工具（每行一个，逗号/空格分隔也可）'),
-                h('textarea', {
-                  id: 'local-models-tool-profile-allow',
-                  value: toolAllowDraft,
-                  disabled: busyAny,
-                  style: { ...S.textarea, ...(busyAny ? S.buttonDisabled : null) },
-                  onChange: (event) => {
-                    toolDirtyRef.current = true
-                    setToolAllowDraft(event && event.target ? event.target.value : '')
-                  },
-                }),
-              ),
-              h(
-                'label',
-                { style: S.field },
-                h('span', { style: S.label }, '保留的元信息段（每行一个）'),
-                h('textarea', {
-                  id: 'local-models-tool-profile-meta',
-                  value: toolMetaDraft,
-                  disabled: busyAny,
-                  style: { ...S.textarea, ...(busyAny ? S.buttonDisabled : null) },
-                  onChange: (event) => {
-                    toolDirtyRef.current = true
-                    setToolMetaDraft(event && event.target ? event.target.value : '')
-                  },
-                }),
-              ),
-              h(
-                'div',
-                { style: S.row },
-                uiButton(busy === 'tool-profile' ? '保存中…' : '保存白名单', onSaveToolProfile, {
-                  variant: 'primary',
-                  disabled: busyAny,
-                  title: '保存后已打开的会话自动生效，无需重启 DSH',
-                }),
-                uiButton(busy === 'tool-profile-reset' ? '恢复中…' : '恢复默认', onResetToolProfile, {
-                  disabled: busyAny,
-                  title: '删除该模型的覆盖值，回到代码默认白名单',
-                }),
-                h('span', { style: S.muted }, '只控制模型可见的工具与说明段，不改写工具定义 schema'),
-              ),
-            )
-
-      return h('div', { style: S.page }, header, engineCard, engineSettingsCard, messageBar, loadingBlock, emptyBlock, listBlock, settingsCard, toolProfilesCard)
+      return h(
+        'div',
+        { className: 'dsh-lm-page' },
+        h('style', null, CSS_TEXT),
+        header,
+        engineCard,
+        engineSettingsCard,
+        messageBar,
+        loadingBlock,
+        emptyBlock,
+        modelsRow,
+        detailBlock,
+        settingsCard,
+        ...whitelistCards,
+        actionBar,
+      )
     }
 
     return {

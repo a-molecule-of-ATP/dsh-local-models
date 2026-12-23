@@ -1,5 +1,6 @@
-// Contract tests for client.js (§4): module loader registration, plugins.tab slot,
-// bridge-only data access, rendering, actions, error handling and CSS-variable-only styles.
+// Contract tests for the rebuilt client.js: classic-script loader, plugins.tab slot,
+// bridge-only data access, horizontal model strip, checkbox whitelist with tri-state
+// groups, custom presets, budget display and CSS-variable-only styles.
 // Self-contained: client.js runs inside node:vm with a mock __ModuleLoader__, mock React
 // hooks renderer and an in-memory mock fetch bridge. No browser, no network, no host.
 import test from 'node:test'
@@ -156,13 +157,19 @@ function buttonsByText(tree, label) {
 
 function buttonByText(tree, label) {
   const hits = buttonsByText(tree, label)
-  if (hits.length !== 1) throw new Error(`expected exactly one button "${label}", got ${hits.length}; text=${textOf(tree)}`)
+  if (hits.length !== 1) throw new Error(`expected exactly one button "${label}", got ${hits.length}; text=${textOf(tree).slice(0, 400)}`)
   return hits[0]
 }
 
-function inputById(tree, id) {
-  const hits = findAll(tree, (node) => node.type === 'input' && node.props.id === id)
-  if (hits.length !== 1) throw new Error(`expected exactly one input#${id}, got ${hits.length}`)
+function buttonIn(node, label) {
+  const hits = buttonsByText(node, label)
+  if (hits.length !== 1) throw new Error(`expected exactly one button "${label}" in subtree, got ${hits.length}`)
+  return hits[0]
+}
+
+function buttonByAria(tree, label) {
+  const hits = buttons(tree).filter((node) => node.props['aria-label'] === label)
+  if (hits.length !== 1) throw new Error(`expected exactly one button[aria-label="${label}"], got ${hits.length}`)
   return hits[0]
 }
 
@@ -172,36 +179,202 @@ function nodeById(tree, id) {
   return hits[0]
 }
 
-// DSH 0.3 真实提供的主题变量；旧 --card/--foreground 等变量在当前宿主中不存在。
-const ALLOWED_VAR = /^--(dsw-alias-[a-z0-9-]+|dsw-radius-[a-z0-9-]+)$/
+function inputById(tree, id) {
+  const hits = findAll(tree, (node) => node.type === 'input' && node.props.id === id)
+  if (hits.length !== 1) throw new Error(`expected exactly one input#${id}, got ${hits.length}`)
+  return hits[0]
+}
 
-/** Styles must be inline + host CSS variables only: no hardcoded colors/gradients/shadows. */
-function checkStyles(tree) {
+function toolLabel(tree, name) {
+  const hits = findAll(tree, (node) => node.props && node.props['data-tool'] === name)
+  if (hits.length !== 1) throw new Error(`expected exactly one tool label ${name}, got ${hits.length}`)
+  return hits[0]
+}
+
+function toolInput(tree, name) {
+  return findAll(toolLabel(tree, name), (node) => node.type === 'input')[0]
+}
+
+function sectionLabel(tree, name) {
+  const hits = findAll(tree, (node) => node.props && node.props['data-section'] === name)
+  if (hits.length !== 1) throw new Error(`expected exactly one section label ${name}, got ${hits.length}`)
+  return hits[0]
+}
+
+function sectionInput(tree, name) {
+  return findAll(sectionLabel(tree, name), (node) => node.type === 'input')[0]
+}
+
+function groupNode(tree, kind, sourceId) {
+  const hits = findAll(tree, (node) => node.props && node.props['data-kind'] === kind && node.props['data-group'] === sourceId)
+  if (hits.length !== 1) throw new Error(`expected exactly one group ${kind}/${sourceId}, got ${hits.length}`)
+  return hits[0]
+}
+
+function groupNodes(tree, kind) {
+  return findAll(tree, (node) => node.props && node.props['data-kind'] === kind && node.props['data-group'] !== undefined)
+}
+
+function groupCheck(tree, kind, sourceId) {
+  const node = groupNode(tree, kind, sourceId)
+  const hits = findAll(node, (child) => child.props && child.props['data-group-check'] === sourceId)
+  if (hits.length !== 1) throw new Error(`expected group check label for ${sourceId}, got ${hits.length}`)
+  return hits[0]
+}
+
+function roleText(tree, role) {
+  const hits = findAll(tree, (node) => node.props && node.props['data-role'] === role)
+  if (hits.length !== 1) throw new Error(`expected one data-role=${role}, got ${hits.length}`)
+  return textOf(hits[0])
+}
+
+function cardById(tree, id) {
+  return nodeById(tree, id)
+}
+
+function callChange(input, value) {
+  input.props.onChange({ target: { value } })
+}
+
+function callCheck(input, checked) {
+  input.props.onChange({ target: { checked } })
+}
+
+// ---------------- style contract ----------------
+// DSH 0.3.0-rc.4 真实定义的主题令牌；旧 --card / --foreground / --dsw-alias-bg-l2 等均不存在。
+const ALLOWED_TOKENS = new Set([
+  '--dsw-alias-bg-base',
+  '--dsw-alias-bg-layer-1',
+  '--dsw-alias-bg-layer-2',
+  '--dsw-alias-card-fill',
+  '--dsw-alias-border-l1',
+  '--dsw-alias-border-l2',
+  '--dsw-alias-label-primary',
+  '--dsw-alias-label-secondary',
+  '--dsw-alias-brand-primary',
+  '--dsw-alias-state-success-primary',
+  '--dsw-alias-state-warn-primary',
+  '--dsw-alias-state-error-primary',
+])
+
+function checkInlineStyles(tree) {
   const nodes = findAll(tree, (node) => node.props && node.props.style)
   for (const node of nodes) {
     for (const [key, value] of Object.entries(node.props.style)) {
       if (value === null || value === undefined) continue
-      const text = String(value)
-      assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(text), `硬编码十六进制颜色 ${key}=${text}`)
-      assert.ok(!/\brgba?\(|\bhsla?\(/i.test(text), `硬编码 rgb/hsl 颜色 ${key}=${text}`)
-      assert.ok(!/gradient/i.test(text), `不允许渐变 ${key}=${text}`)
-      assert.ok(!/shadow/i.test(key) && !/shadow/i.test(text), `不允许阴影 ${key}=${text}`)
-      if (text.includes('var(--')) {
-        for (const match of text.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
-          assert.match(match[1], ALLOWED_VAR, `使用了白名单外的 CSS 变量 ${match[1]}`)
-        }
-      }
+      assert.equal(key, 'width', `内联样式只允许动态宽度，发现 ${key}=${String(value)}`)
+      assert.match(String(value), /^\d+%$/, `内联宽度应为百分比：${String(value)}`)
     }
   }
 }
 
-async function flush(rounds = 14) {
-  for (let i = 0; i < rounds; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+function styleText(tree) {
+  const styles = findAll(tree, (node) => node.type === 'style')
+  assert.equal(styles.length, 1, '页面应注入一份 <style>')
+  return textOf(styles[0])
+}
+
+async function flush(rounds = 20) {
+  for (let i = 0; i < rounds; i += 1) await new Promise((resolve) => setImmediate(resolve))
 }
 
 const clone = (value) => JSON.parse(JSON.stringify(value))
 
 const stoppedRuntime = () => ({ state: 'stopped', pid: null, port: null, contextWindow: null, startedAt: null, lastError: null })
+
+const WHITELIST_MODELS = [
+  {
+    id: 'qwen3.5-4b',
+    label: '4B 视觉 OCR',
+    defaultAllow: ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'],
+    defaultKeepMeta: ['context:file-reference'],
+  },
+  {
+    id: 'deepseek-r1-8b',
+    label: 'R1 长文推理',
+    defaultAllow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'],
+    defaultKeepMeta: ['context:file-reference'],
+  },
+  {
+    id: 'qwen3.5-9b',
+    label: '9B 中文与代码',
+    defaultAllow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'],
+    defaultKeepMeta: ['context:file-reference'],
+  },
+]
+
+function sampleCatalog() {
+  return {
+    updatedAt: '2026-12-23T12:00:00.000Z',
+    tools: [
+      { name: 'read', zh: '读取文件内容', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', installed: true, visible: true, locked: false },
+      { name: 'read_image', zh: '读取图片（视觉模型）', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', installed: true, visible: true, locked: false },
+      { name: 'write', zh: '新建或覆盖写入文件', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', installed: true, visible: false, locked: false },
+      { name: 'cua_run_code', zh: '', sourceId: '其他', sourceLabel: '未归类', kind: 'plugin', installed: false, visible: true, locked: true },
+      { name: 'dsh_browser_click', zh: '点击页面元素', sourceId: 'dsh-builtin-browser', sourceLabel: '第三方插件 · 浏览器自动化', kind: 'plugin', installed: true, visible: true, locked: false },
+      { name: 'dsh_browser_open', zh: '打开或复用页面', sourceId: 'dsh-builtin-browser', sourceLabel: '第三方插件 · 浏览器自动化', kind: 'plugin', installed: true, visible: true, locked: false },
+    ],
+    sections: [
+      { name: 'context:file-reference', zh: '文件引用元信息（@ 路径说明）', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', chars: 30 },
+      { name: 'harness:identity', zh: 'Harness 身份声明', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', chars: 400 },
+      { name: 'tool:dsh-builtin-browser', zh: '内置浏览器工具说明', sourceId: 'dsh-builtin-browser', sourceLabel: '第三方插件 · 浏览器自动化', kind: 'plugin', chars: 200 },
+    ],
+  }
+}
+
+function sampleModel(id, name, extra = {}) {
+  return {
+    id,
+    name,
+    gguf: 'C:/models/' + id + '.gguf',
+    mmproj: null,
+    contextWindow: 32768,
+    maxTokens: 4096,
+    vision: false,
+    thinking: 'toggle',
+    ngl: 99,
+    fit: false,
+    flashAttention: 'on',
+    kvType: 'q8_0',
+    parallel: 1,
+    imageMinTokens: null,
+    imageMaxTokens: null,
+    extraArgs: [],
+    runtime: stoppedRuntime(),
+    budget: {
+      estimatedMiB: 5240,
+      weightsMiB: 3724,
+      kvMiB: 1012,
+      safetyMiB: 504,
+      freeMiB: 7412,
+      basisFreeMiB: 7412,
+      liveFreeMiB: 7412,
+      totalMiB: 8188,
+      fits: true,
+      suggestedContextWindow: 32768,
+      architectureNote: '8 层占用 KV',
+    },
+    ...extra,
+  }
+}
+
+function serializeState(db) {
+  return {
+    version: 1,
+    engine: db.engine,
+    gpu: db.gpu,
+    idleMinutes: db.idleMinutes,
+    autoStartOnRequest: db.autoStartOnRequest,
+    toolProfiles: db.toolProfiles,
+    whitelist: {
+      models: db.whitelistModels,
+      catalog: db.catalog,
+      toolPresets: db.toolPresets,
+      sectionPresets: db.sectionPresets,
+    },
+    models: db.models,
+  }
+}
 
 function makeSandbox() {
   const intervals = []
@@ -211,24 +384,19 @@ function makeSandbox() {
   let confirmCalls = []
   let confirmResult = true
   const db = {
-    version: 1,
     engine: { path: 'D:/llama-poc/engine/llama-server.exe', exists: true, runningModelId: null },
+    gpu: { name: 'Fake GPU', totalMiB: 8188, freeMiB: 7412 },
     idleMinutes: 10,
     autoStartOnRequest: true,
     toolProfiles: {},
+    whitelistModels: clone(WHITELIST_MODELS),
+    catalog: sampleCatalog(),
+    toolPresets: [],
+    sectionPresets: [],
     models: [
-      {
-        id: 'qwen3.5-4b',
-        name: 'Qwen3.5 4B 视觉',
-        gguf: 'C:/models/qwen3.5-4b.gguf',
-        mmproj: null,
-        contextWindow: 32768,
-        maxTokens: 4096,
-        vision: true,
-        thinking: 'toggle',
-        extraArgs: [],
-        runtime: stoppedRuntime(),
-      },
+      sampleModel('qwen3.5-4b', 'Qwen3.5 4B 视觉', { vision: true, mmproj: 'C:/models/mmproj.gguf' }),
+      sampleModel('deepseek-r1-8b', 'DeepSeek R1 8B 推理', { thinking: 'always' }),
+      sampleModel('qwen3.5-9b', 'Qwen3.5 9B 纯文本'),
     ],
   }
   const controls = {
@@ -303,21 +471,21 @@ function makeSandbox() {
       }
       if (route === 'state') {
         if (controls.rawStateBody) return respond(controls.rawStateBody)
-        return respond({ ok: true, state: clone(db) })
+        return respond({ ok: true, state: clone(serializeState(db)) })
       }
       if (route === 'save-model') {
         const model = body.model
         const index = db.models.findIndex((m) => m.id === model.id)
         const existing = index >= 0 ? db.models[index] : {}
-        const merged = { ...existing, ...model, runtime: existing.runtime || stoppedRuntime() }
+        const merged = { ...existing, ...model, runtime: existing.runtime || stoppedRuntime(), budget: existing.budget }
         if (index >= 0) db.models[index] = merged
         else db.models.push(merged)
-        return respond({ ok: true, state: clone(db) })
+        return respond({ ok: true, state: clone(serializeState(db)) })
       }
       if (route === 'start') {
         const model = db.models.find((m) => m.id === body.id)
         if (!model) return respond({ ok: false, error: '模型未找到：' + body.id })
-        model.runtime = { state: 'running', pid: 4321, port: 18080, contextWindow: model.contextWindow, startedAt: '2026-12-20T10:00:00Z', lastError: null }
+        model.runtime = { state: 'running', pid: 4321, port: 18080, contextWindow: model.contextWindow, startedAt: '2026-12-23T10:00:00Z', lastError: null }
         db.engine.runningModelId = model.id
         return respond({ ok: true, runtime: clone(model.runtime) })
       }
@@ -329,19 +497,21 @@ function makeSandbox() {
       }
       if (route === 'delete-model') {
         db.models = db.models.filter((m) => m.id !== body.id)
-        return respond({ ok: true, state: clone(db) })
+        return respond({ ok: true, state: clone(serializeState(db)) })
       }
       if (route === 'save-settings') {
         if (typeof body.idleMinutes === 'number') db.idleMinutes = body.idleMinutes
         if (typeof body.enginePath === 'string') db.engine.path = body.enginePath
+        if (typeof body.autoStartOnRequest === 'boolean') db.autoStartOnRequest = body.autoStartOnRequest
         if (body.toolProfiles && typeof body.toolProfiles === 'object') {
-          db.toolProfiles = db.toolProfiles || {}
           for (const [key, value] of Object.entries(body.toolProfiles)) {
             if (value === null) delete db.toolProfiles[key]
             else db.toolProfiles[key] = value
           }
         }
-        return respond({ ok: true, state: clone(db) })
+        if (Array.isArray(body.toolPresets)) db.toolPresets = body.toolPresets
+        if (Array.isArray(body.sectionPresets)) db.sectionPresets = body.sectionPresets
+        return respond({ ok: true, state: clone(serializeState(db)) })
       }
       return respond({ ok: false, error: 'unknown route ' + route }, 404)
     },
@@ -424,351 +594,609 @@ test('factory/apply：inject=[slots]，在 plugins.tab 注册「本地模型」�
     label: '本地模型',
   })
   assert.equal(typeof client.slotCalls.register[0].component, 'function')
-
-  assert.doesNotThrow(() => client.plugin.apply({}))
-  assert.doesNotThrow(() => client.plugin.apply(null))
-  assert.doesNotThrow(() => client.plugin.apply(undefined))
+  assert.equal(client.registerResult, undefined)
+  assert.equal(typeof client.plugin.apply({}), 'undefined')
+  assert.equal(typeof client.plugin.apply(null), 'undefined')
+  assert.equal(typeof client.plugin.apply(undefined), 'undefined')
 })
 
-test('静态契约：只 require("react")，样式里的 CSS 变量都在宿主白名单内', () => {
-  const requires = [...clientSource.matchAll(/require\(\s*(['"])(.*?)\1\s*\)/g)].map((m) => m[2])
-  assert.ok(requires.length > 0)
-  for (const name of requires) assert.equal(name, 'react', `client.js 不得引入其它包：${name}`)
-
-  const vars = new Set([...clientSource.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]))
-  assert.ok(vars.size > 0, '应使用宿主 CSS 变量')
-  for (const name of vars) assert.match(name, ALLOWED_VAR, `CSS 变量 ${name} 不在契约白名单内`)
-  // DSH 0.3 真实提供的核心变量；不得再使用旧版不存在的 --card / --foreground 等
-  for (const required of [
-    '--dsw-alias-label-primary',
-    '--dsw-alias-label-secondary',
-    '--dsw-alias-card-fill',
-    '--dsw-alias-bg-base',
-    '--dsw-alias-bg-l2',
-    '--dsw-alias-border-l2',
-    '--dsw-radius-md',
-  ]) {
-    assert.ok(vars.has(required), `应使用 ${required}`)
-  }
-  assert.ok(![...vars].some((name) => !name.startsWith('--dsw-')), '不得使用 DSH 不存在的旧 CSS 变量')
-  assert.ok(
-    !/h\(\s*['"](select|option)['"]/.test(clientSource),
-    '不得使用原生 <select>/<option>（弹层在 Windows 上白底白字）',
-  )
-})
-
-test('首屏：挂载即 POST /state，渲染标题/引擎/模型卡/状态/输入框/按钮；样式合规', async () => {
+test('静态契约：样式表只用 12 个已核实令牌、选择器以 .dsh-lm- 限定；无未定义变量与原生下拉', async () => {
   const client = await bootClient()
-  const { controls } = client
-  assert.deepEqual(controls.violations, [])
-  assert.equal(controls.requests[0].route, 'state', '挂载后首个请求应为 /state')
+  const css = styleText(client.tree())
+  assert.ok(css.length > 1000, '应注入完整样式表')
+  const tokens = [...css.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1])
+  assert.ok(tokens.length > 50)
+  for (const token of new Set(tokens)) {
+    assert.ok(ALLOWED_TOKENS.has(token), `CSS 使用了白名单外的变量 ${token}`)
+  }
+  assert.equal(clientSource.includes('--dsw-alias-bg-l2'), false, '不得残留未定义的 --dsw-alias-bg-l2')
+  assert.equal(/var\(--(card|muted|border|foreground|muted-foreground|status-)/.test(css), false, '不得使用旧主题变量')
+  assert.equal(/--dsw-alias-bg-layer-2/.test(css), true)
+
+  // 选择器全部以 .dsh-lm- 限定（@media 内部规则同样如此）
+  const withoutMedia = css.replace(/@media[^{]*\{/g, '')
+  for (const block of withoutMedia.split('}')) {
+    const text = block.trim()
+    if (!text) continue
+    const brace = text.indexOf('{')
+    if (brace < 0) continue
+    const selectorPart = text.slice(0, brace).trim()
+    for (const selector of selectorPart.split(',')) {
+      assert.ok(selector.trim().startsWith('.dsh-lm-'), `选择器未限定前缀：${selector.trim()}`)
+    }
+  }
+
+  // 禁止原生 select / option 元素（Windows 弹层白底白字）
+  assert.equal(clientSource.includes("h('select'"), false)
+  assert.equal(clientSource.includes("h('option'"), false)
+  assert.equal(clientSource.includes('React.Fragment'), false)
+
+  // 内联样式只允许动态宽度
+  checkInlineStyles(client.tree())
+})
+
+test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 白名单两卡 / 操作条', async () => {
+  const client = await bootClient()
+  const tree = client.tree()
   const text = client.text()
-  assert.ok(text.includes('本地模型'))
-  assert.ok(text.includes('D:/llama-poc/engine/llama-server.exe'))
-  assert.ok(text.includes('正常'))
-  assert.ok(!text.includes('未找到'))
-  assert.ok(text.includes('Qwen3.5 4B 视觉'))
-  assert.ok(text.includes('已停止'))
-  assert.ok(text.includes('全局设置'))
-  checkStyles(client.tree())
 
-  assert.equal(inputById(client.tree(), 'local-models-ctx-qwen3.5-4b').props.value, '32768')
-  assert.equal(inputById(client.tree(), 'local-models-idle-minutes').props.value, '10')
+  assert.deepEqual(client.controls.requests[0], { route: 'state', body: {} })
+  assert.match(text, /本地模型/)
+  assert.match(text, /llama\.cpp 引擎与本地 GGUF 模型/)
+  assert.match(text, /D:\/llama-poc\/engine\/llama-server\.exe/)
+  assert.match(text, /GPU：Fake GPU · 总计 8188 MiB · 空闲 7412 MiB/)
 
-  assert.ok(buttonsByText(client.tree(), '刷新').length >= 1)
-  assert.equal(buttonByText(client.tree(), '启动').props.disabled, false)
-  assert.equal(buttonByText(client.tree(), '停止').props.disabled, true)
-  assert.equal(buttonByText(client.tree(), '删除').props.disabled, false)
-  // 模型卡保存在前，全局设置保存在后
-  const saves = buttonsByText(client.tree(), '保存')
-  assert.ok(saves.length >= 2, `应有模型卡与全局设置两个「保存」按钮，实际 ${saves.length}`)
+  // 横向模型条三张
+  const tiles = findAll(tree, (node) => node.type === 'button' && node.props['data-model-id'])
+  assert.deepEqual(tiles.map((tile) => tile.props['data-model-id']), ['qwen3.5-4b', 'deepseek-r1-8b', 'qwen3.5-9b'])
+  assert.equal(tiles[0].props.className.includes('is-active'), true)
+  assert.equal(tiles[0].props['aria-pressed'], true)
+  assert.equal(tiles[1].props.className.includes('is-active'), false)
+  assert.match(textOf(tiles[0]), /Qwen3\.5 4B 视觉/)
+  assert.match(textOf(tiles[0]), /32K · 预计 5240 MiB/)
 
-  assert.equal(controls.intervals.length, 1, '应注册一个轮询定时器')
-  assert.equal(controls.intervals[0].ms, 2000, '轮询间隔应为 2 秒')
+  // 详情卡展示选中模型与预算
+  const detail = cardById(tree, 'local-models-detail')
+  const detailText = textOf(detail)
+  assert.match(detailText, /Qwen3\.5 4B 视觉/)
+  assert.match(detailText, /qwen3\.5-4b/)
+  assert.match(detailText, /GGUF：C:\/models\/qwen3\.5-4b\.gguf/)
+  assert.match(detailText, /显存预算/)
+  assert.match(detailText, /可容纳/)
+  assert.match(detailText, /预计 5240 MiB \/ 空闲 7412 MiB \/ 总计 8188 MiB/)
+  assert.match(detailText, /权重 3724 MiB · KV 1012 MiB · 安全余量 504 MiB · 8 层占用 KV/)
+  assert.match(detailText, /上下文 \(-c\)/)
+  assert.ok(inputById(tree, 'local-models-ctx-qwen3.5-4b'))
+  assert.match(detailText, /启动/)
+  assert.match(detailText, /停止/)
+  assert.match(detailText, /删除/)
+
+  // 预算的 i 提示说明了空闲显存口径
+  const hints = findAll(detail, (node) => node.props && node.props['aria-label'] === '显存预算按空闲显存基线估算')
+  assert.equal(hints.length, 1)
+  assert.match(hints[0].props.title, /没有本地模型运行时的空闲显存/)
+
+  // 白名单两卡
+  const toolCard = cardById(tree, 'local-models-tools-card')
+  const sectionCard = cardById(tree, 'local-models-sections-card')
+  assert.match(textOf(toolCard), /允许的工具/)
+  assert.match(roleText(tree, 'tool-summary'), /已选 6 项/)
+  assert.equal(roleText(tree, 'tool-model-chip'), '4B 视觉 OCR')
+  assert.match(textOf(sectionCard), /保留的说明段/)
+  assert.match(roleText(tree, 'section-summary'), /已选 1 项/)
+
+  // 工具分组：原生 / 未归类(locked) / 第三方 / 默认勾选但不在清单中的项
+  const toolGroups = groupNodes(tree, 'tool')
+  assert.deepEqual(toolGroups.map((group) => group.props['data-group']), ['DSH 核心', '其他', 'dsh-builtin-browser', '未在当前清单中的已选项'])
+  assert.match(textOf(groupNode(tree, 'tool', 'DSH 核心')), /DSH 核心原生内置（app\.asar）3 项已选 2/)
+  assert.equal(groupNode(tree, 'tool', 'DSH 核心').props.className.includes('is-collapsed'), false, '首组默认展开')
+  assert.equal(groupNode(tree, 'tool', 'dsh-builtin-browser').props.className.includes('is-collapsed'), true, '其余组默认收起')
+
+  // 三个状态的小标签
+  assert.match(textOf(toolLabel(tree, 'write')), /^write已安装 · 当前不可用$/)
+  assert.match(toolLabel(tree, 'write').props.title, /新建或覆盖写入文件/)
+  assert.match(textOf(toolLabel(tree, 'cua_run_code')), /宿主自注册 · 不可移除/)
+  const lockedInput = toolInput(tree, 'cua_run_code')
+  assert.equal(lockedInput.props.disabled, true)
+  assert.equal(lockedInput.props.checked, true)
+  assert.match(textOf(toolLabel(tree, 'dsh_browser_click')), /点击页面元素/)
+  assert.match(textOf(toolLabel(tree, 'read')), /读取文件内容/)
+
+  // 组头三态：原生 2/3 部分选中 → some；浏览器 0/2 → none
+  assert.equal(groupCheck(tree, 'tool', 'DSH 核心').props['data-state'], 'some')
+  assert.equal(groupCheck(tree, 'tool', 'dsh-builtin-browser').props['data-state'], 'none')
+
+  // 说明段：只列可控段，每行带字数
+  const sectionGroups = groupNodes(tree, 'section')
+  assert.deepEqual(sectionGroups.map((group) => group.props['data-group']), ['DSH 核心', 'dsh-builtin-browser'])
+  assert.match(textOf(sectionLabel(tree, 'context:file-reference')), /文件引用元信息（@ 路径说明）30 字/)
+  assert.equal(sectionLabel(tree, 'harness:identity').props.title.includes('Harness 身份声明'), true)
+
+  // 操作条
+  assert.match(roleText(tree, 'whitelist-status'), /^采集于 \d\d:\d\d · 工具 6 项 · 说明段 3 项$/)
+  assert.equal(buttonByText(tree, '保存白名单').props.disabled, true, '未改动时保存禁用')
+  assert.equal(buttonByText(tree, '恢复默认').props.disabled, false)
+  assert.equal(buttonByText(tree, '刷新清单').props.disabled, false)
+  assert.equal(findAll(tree, (node) => node.props && node.props['data-role'] === 'whitelist-empty-warning').length, 0)
+  checkInlineStyles(tree)
+  assert.deepEqual(client.controls.violations, [])
 })
 
 test('轮询：2 秒一次；document.hidden 时跳过；卸载时清理定时器', async () => {
   const client = await bootClient()
-  const { controls, sandbox } = client
-  const stateCount = () => controls.requests.filter((r) => r.route === 'state').length
-  const before = stateCount()
-  assert.ok(before >= 1)
-
-  sandbox.document.hidden = true
-  controls.intervals[0].fn()
-  await flush(4)
-  assert.equal(stateCount(), before, '页面不可见时不应轮询')
-
-  sandbox.document.hidden = false
-  controls.intervals[0].fn()
+  assert.equal(client.controls.intervals.length, 1)
+  assert.equal(client.controls.intervals[0].ms, 2000)
+  const poll = client.controls.intervals[0].fn
+  const before = client.controls.requests.filter((req) => req.route === 'state').length
+  poll()
   await flush()
-  assert.equal(stateCount(), before + 1, '页面可见时应重新拉取 /state')
-
+  assert.equal(client.controls.requests.filter((req) => req.route === 'state').length, before + 1)
+  client.sandbox.document.hidden = true
+  poll()
+  await flush()
+  assert.equal(client.controls.requests.filter((req) => req.route === 'state').length, before + 1, '页面隐藏时不轮询')
+  client.sandbox.document.hidden = false
   client.view.unmount()
-  assert.equal(controls.intervals[0].cleared, true, '卸载后应清理定时器')
+  assert.equal(client.controls.intervals[0].cleared, true)
+  assert.deepEqual(client.controls.violations, [])
 })
 
-test('启动/停止：POST /start {id} 与 /stop {id}，状态标签与按钮可用性随运行态变化', async () => {
+test('横向模型条：点击切换详情与白名单目标，各模型草稿互不影响', async () => {
   const client = await bootClient()
-  const { controls } = client
+  const tile = (id) => findAll(client.tree(), (node) => node.type === 'button' && node.props['data-model-id'] === id)[0]
 
-  buttonByText(client.tree(), '启动').props.onClick()
+  // 切到 R1
+  tile('deepseek-r1-8b').props.onClick()
   await flush()
-  const startReq = controls.requests.filter((r) => r.route === 'start')
+  assert.equal(tile('deepseek-r1-8b').props.className.includes('is-active'), true)
+  assert.equal(tile('qwen3.5-4b').props.className.includes('is-active'), false)
+  const detail = textOf(cardById(client.tree(), 'local-models-detail'))
+  assert.match(detail, /DeepSeek R1 8B 推理/)
+  assert.match(detail, /deepseek-r1-8b/)
+  assert.ok(inputById(client.tree(), 'local-models-ctx-deepseek-r1-8b'))
+  assert.equal(roleText(client.tree(), 'tool-model-chip'), 'R1 长文推理')
+  assert.match(roleText(client.tree(), 'tool-summary'), /已选 7 项/)
+
+  // 在 R1 上勾选浏览器工具（未保存）
+  callCheck(toolInput(client.tree(), 'dsh_browser_click'), true)
+  await flush()
+  assert.match(roleText(client.tree(), 'tool-summary'), /已选 8 项/)
+  assert.match(roleText(client.tree(), 'whitelist-status'), /有未保存改动/)
+
+  // 切到 9B：自己的草稿（8 项默认），不包含浏览器工具
+  tile('qwen3.5-9b').props.onClick()
+  await flush()
+  assert.ok(inputById(client.tree(), 'local-models-ctx-qwen3.5-9b'))
+  assert.match(roleText(client.tree(), 'tool-summary'), /已选 8 项/)
+  assert.equal(toolInput(client.tree(), 'dsh_browser_click').props.checked, false)
+  assert.match(roleText(client.tree(), 'whitelist-status'), /采集于/)
+
+  // 切回 R1：未保存改动仍在
+  tile('deepseek-r1-8b').props.onClick()
+  await flush()
+  assert.equal(toolInput(client.tree(), 'dsh_browser_click').props.checked, true)
+  assert.match(roleText(client.tree(), 'tool-summary'), /已选 8 项/)
+  assert.match(roleText(client.tree(), 'whitelist-status'), /有未保存改动/)
+})
+
+test('启动 / 停止：POST /start 与 /stop，状态标签与按钮可用性随运行态变化', async () => {
+  const client = await bootClient()
+  const detail = () => cardById(client.tree(), 'local-models-detail')
+  const startBtn = () => buttonIn(detail(), '启动')
+  const stopBtn = () => buttonIn(detail(), '停止')
+  assert.equal(startBtn().props.disabled, false)
+  assert.equal(stopBtn().props.disabled, true)
+
+  startBtn().props.onClick()
+  await flush()
+  const startReq = client.controls.requests.filter((req) => req.route === 'start')
   assert.equal(startReq.length, 1)
   assert.deepEqual(startReq[0].body, { id: 'qwen3.5-4b' })
-  let text = client.text()
-  assert.ok(text.includes('运行中'), text)
-  assert.ok(text.includes('端口 18080'))
-  assert.ok(text.includes('PID 4321'))
-  assert.equal(buttonByText(client.tree(), '启动').props.disabled, true)
-  assert.equal(buttonByText(client.tree(), '停止').props.disabled, false)
-  checkStyles(client.tree())
+  assert.match(textOf(detail()), /运行中/)
+  assert.match(textOf(detail()), /端口 18080/)
+  assert.match(textOf(detail()), /PID 4321/)
+  assert.equal(buttonIn(detail(), '启动').props.disabled, true)
+  assert.equal(buttonIn(detail(), '停止').props.disabled, false)
+  assert.match(client.text(), /已启动：Qwen3\.5 4B 视觉/)
 
-  buttonByText(client.tree(), '停止').props.onClick()
+  buttonIn(detail(), '停止').props.onClick()
   await flush()
-  const stopReq = controls.requests.filter((r) => r.route === 'stop')
+  const stopReq = client.controls.requests.filter((req) => req.route === 'stop')
   assert.equal(stopReq.length, 1)
   assert.deepEqual(stopReq[0].body, { id: 'qwen3.5-4b' })
-  text = client.text()
-  assert.ok(text.includes('已停止'))
-  assert.ok(!text.includes('运行中'))
-  assert.equal(buttonByText(client.tree(), '启动').props.disabled, false)
-  assert.equal(buttonByText(client.tree(), '停止').props.disabled, true)
-  assert.deepEqual(controls.violations, [])
+  assert.match(textOf(detail()), /已停止/)
+  assert.equal(buttonIn(detail(), '启动').props.disabled, false)
 })
 
-test('保存上下文：提交去掉 runtime 的整张 model 对象 + 新 contextWindow；非法值不发请求', async () => {
+test('保存上下文：提交去掉 runtime 的 model + 新 contextWindow；非法值给出错误提示且不发请求', async () => {
   const client = await bootClient()
-  const { controls } = client
-  const ctxInput = () => inputById(client.tree(), 'local-models-ctx-qwen3.5-4b')
+  const detail = () => cardById(client.tree(), 'local-models-detail')
+  const input = () => inputById(client.tree(), 'local-models-ctx-qwen3.5-4b')
+  assert.equal(buttonIn(detail(), '保存').props.disabled, true)
 
-  ctxInput().props.onChange({ target: { value: '12.5' } })
-  await flush(4)
-  buttonsByText(client.tree(), '保存')[0].props.onClick()
+  callChange(input(), '16384')
   await flush()
-  assert.equal(controls.requests.filter((r) => r.route === 'save-model').length, 0, '非法上下文不应发送保存请求')
-  assert.match(client.text(), /上下文长度需为正整数|正整数/)
+  assert.equal(buttonIn(detail(), '保存').props.disabled, false)
+  buttonIn(detail(), '保存').props.onClick()
+  await flush()
+  const saves = client.controls.requests.filter((req) => req.route === 'save-model')
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].body.model.id, 'qwen3.5-4b')
+  assert.equal(saves[0].body.model.contextWindow, 16384)
+  assert.equal(saves[0].body.model.runtime, undefined)
+  assert.equal(saves[0].body.model.name, 'Qwen3.5 4B 视觉')
+  assert.equal(client.controls.db.models[0].contextWindow, 16384)
+  assert.match(client.text(), /已保存上下文/)
+  assert.equal(buttonIn(detail(), '保存').props.disabled, true)
 
-  ctxInput().props.onChange({ target: { value: '65536' } })
-  await flush(4)
-  buttonsByText(client.tree(), '保存')[0].props.onClick()
+  callChange(input(), 'abc')
   await flush()
-  const saveReq = controls.requests.filter((r) => r.route === 'save-model')
-  assert.equal(saveReq.length, 1)
-  const sent = saveReq[0].body.model
-  assert.equal(sent.id, 'qwen3.5-4b')
-  assert.equal(sent.name, 'Qwen3.5 4B 视觉')
-  assert.equal(sent.gguf, 'C:/models/qwen3.5-4b.gguf')
-  assert.equal(sent.contextWindow, 65536)
-  assert.equal(sent.maxTokens, 4096)
-  assert.equal(sent.vision, true)
-  assert.equal(sent.thinking, 'toggle')
-  assert.deepEqual(sent.extraArgs, [])
-  assert.equal(Object.hasOwn(sent, 'runtime'), false, '提交的 model 不应包含只读 runtime')
-  assert.equal(ctxInput().props.value, '65536')
-  assert.equal(controls.db.models[0].contextWindow, 65536)
-  checkStyles(client.tree())
-  assert.deepEqual(controls.violations, [])
+  buttonIn(detail(), '保存').props.onClick()
+  await flush()
+  assert.equal(client.controls.requests.filter((req) => req.route === 'save-model').length, 1, '非法值不发请求')
+  assert.match(client.text(), /上下文长度需为正整数/)
+  assert.equal(client.controls.db.models[0].contextWindow, 16384)
 })
 
-test('业务错误：响应 ok:false 时展示 error 文案，点「关闭」收起，页面不崩溃', async () => {
+test('删除：window.confirm 取消不发请求；确认后 POST /delete-model', async () => {
   const client = await bootClient()
-  const { controls } = client
-  const ctxInput = () => inputById(client.tree(), 'local-models-ctx-qwen3.5-4b')
+  const detail = () => cardById(client.tree(), 'local-models-detail')
 
-  ctxInput().props.onChange({ target: { value: '131072' } })
-  await flush(4)
-  controls.failNext = { route: 'save-model', kind: 'business', message: '上下文长度超出上限' }
-  buttonsByText(client.tree(), '保存')[0].props.onClick()
+  client.controls.setConfirm(false)
+  buttonIn(detail(), '删除').props.onClick()
   await flush()
-  assert.ok(client.text().includes('上下文长度超出上限'), client.text())
-  checkStyles(client.tree())
+  assert.equal(client.controls.confirmCalls.length, 1)
+  assert.match(client.controls.confirmCalls[0], /Qwen3\.5 4B 视觉/)
+  assert.equal(client.controls.requests.filter((req) => req.route === 'delete-model').length, 0)
+  assert.equal(client.controls.db.models.length, 3)
 
-  buttonByText(client.tree(), '关闭').props.onClick()
-  await flush(4)
-  assert.ok(!client.text().includes('上下文长度超出上限'), '点关闭后错误条应消失')
-  assert.ok(client.text().includes('本地模型'), '页面应仍正常渲染')
-  assert.deepEqual(controls.violations, [])
+  client.controls.setConfirm(true)
+  buttonIn(detail(), '删除').props.onClick()
+  await flush()
+  const deletes = client.controls.requests.filter((req) => req.route === 'delete-model')
+  assert.equal(deletes.length, 1)
+  assert.deepEqual(deletes[0].body, { id: 'qwen3.5-4b' })
+  assert.equal(client.controls.db.models.length, 2)
+  assert.equal(findAll(client.tree(), (node) => node.type === 'button' && node.props['data-model-id']).length, 2)
+  assert.match(client.text(), /已删除：Qwen3\.5 4B 视觉/)
+  // 选中自动落到第一个剩余模型
+  assert.match(textOf(cardById(client.tree(), 'local-models-detail')), /DeepSeek R1 8B 推理/)
 })
 
-test('删除：window.confirm 取消不发请求；确认后 POST /delete-model 并进入空态', async () => {
+test('全局设置：空闲卸载保存与非法输入拦截', async () => {
   const client = await bootClient()
-  const { controls } = client
+  const input = () => inputById(client.tree(), 'local-models-idle-minutes')
+  const saveIdle = () => findAll(client.tree(), (node) => node.type === 'button' && node.props.title === '保存空闲卸载分钟数')[0]
 
-  controls.setConfirm(false)
-  buttonByText(client.tree(), '删除').props.onClick()
-  await flush(4)
-  assert.equal(controls.confirmCalls.length, 1, '删除前应调用 window.confirm')
-  assert.equal(controls.requests.filter((r) => r.route === 'delete-model').length, 0, '取消后不应发请求')
-  assert.ok(client.text().includes('Qwen3.5 4B 视觉'))
-
-  controls.setConfirm(true)
-  buttonByText(client.tree(), '删除').props.onClick()
+  callChange(input(), '30')
   await flush()
-  const delReq = controls.requests.filter((r) => r.route === 'delete-model')
-  assert.equal(delReq.length, 1)
-  assert.deepEqual(delReq[0].body, { id: 'qwen3.5-4b' })
-  const text = client.text()
-  assert.ok(text.includes('还没有配置模型'), `空态提示缺失：${text}`)
-  assert.ok(!text.includes('C:/models/qwen3.5-4b.gguf'), '删除后模型卡（含 GGUF 路径）应消失；成功提示里允许出现模型名')
-  assert.ok(buttonsByText(client.tree(), '刷新').length >= 1, '空态下仍应能刷新')
-  assert.ok(buttonsByText(client.tree(), '保存').length >= 1, '空态下仍可保存全局设置')
-  checkStyles(client.tree())
-  assert.deepEqual(controls.violations, [])
+  saveIdle().props.onClick()
+  await flush()
+  const reqs = client.controls.requests.filter((req) => req.route === 'save-settings')
+  assert.equal(reqs.length, 1)
+  assert.equal(reqs[0].body.idleMinutes, 30)
+  assert.equal(client.controls.db.idleMinutes, 30)
+  assert.match(client.text(), /当前生效：30 分钟/)
+
+  callChange(input(), '-1')
+  await flush()
+  saveIdle().props.onClick()
+  await flush()
+  assert.equal(client.controls.requests.filter((req) => req.route === 'save-settings').length, 1, '非法值不发请求')
+  assert.match(client.text(), /空闲卸载分钟数需为非负整数/)
 })
 
-test('全局设置：保存 POST /save-settings；非法空闲分钟数不发请求并提示', async () => {
+test('白名单分组交互：组级三态复选框、搜索强制展开、只看已勾选、展开 / 收起全部', async () => {
   const client = await bootClient()
-  const { controls } = client
-  const idleInput = () => inputById(client.tree(), 'local-models-idle-minutes')
-  const settingsSave = () => {
-    const saves = buttonsByText(client.tree(), '保存')
-    return saves[saves.length - 1]
-  }
+  const tree = () => client.tree()
 
-  idleInput().props.onChange({ target: { value: '15' } })
-  await flush(4)
-  settingsSave().props.onClick()
+  // 组头三态：浏览器组未选 → 点整组选中，两个工具都选中
+  assert.equal(groupCheck(tree(), 'tool', 'dsh-builtin-browser').props['data-state'], 'none')
+  callCheck(findAll(groupCheck(tree(), 'tool', 'dsh-builtin-browser'), (node) => node.type === 'input')[0], true)
   await flush()
-  const setReq = controls.requests.filter((r) => r.route === 'save-settings')
-  assert.equal(setReq.length, 1)
-  assert.equal(setReq[0].body.idleMinutes, 15)
-  assert.equal(controls.db.idleMinutes, 15)
-  assert.equal(idleInput().props.value, '15')
+  assert.equal(toolInput(tree(), 'dsh_browser_click').props.checked, true)
+  assert.equal(toolInput(tree(), 'dsh_browser_open').props.checked, true)
+  assert.match(roleText(tree(), 'tool-summary'), /已选 8 项/)
+  assert.equal(groupCheck(tree(), 'tool', 'dsh-builtin-browser').props['data-state'], 'all')
+  assert.match(textOf(groupNode(tree(), 'tool', 'dsh-builtin-browser')), /已选 2/)
 
-  idleInput().props.onChange({ target: { value: '-1' } })
-  await flush(4)
-  settingsSave().props.onClick()
+  // 再次点整组 → 清空该组
+  callCheck(findAll(groupCheck(tree(), 'tool', 'dsh-builtin-browser'), (node) => node.type === 'input')[0], false)
   await flush()
-  assert.equal(controls.requests.filter((r) => r.route === 'save-settings').length, 1, '非法值不应发请求')
-  assert.match(client.text(), /空闲卸载分钟数需为非负整数|非负整数/)
-  assert.deepEqual(controls.violations, [])
+  assert.equal(toolInput(tree(), 'dsh_browser_click').props.checked, false)
+  assert.match(roleText(tree(), 'tool-summary'), /已选 6 项/)
+
+  // locked 工具不受整组操作影响，也不能勾选
+  assert.equal(toolInput(tree(), 'cua_run_code').props.disabled, true)
+
+  // 搜索：命中浏览器组并强制展开，其它组隐藏
+  callChange(inputById(tree(), 'local-models-tool-search'), '浏览器')
+  await flush()
+  assert.equal(groupNodes(tree(), 'tool').length, 1)
+  assert.equal(groupNode(tree(), 'tool', 'dsh-builtin-browser').props.className.includes('is-collapsed'), false)
+  assert.equal(toolLabel(tree(), 'dsh_browser_click').props.title, 'dsh_browser_click — 点击页面元素')
+  assert.equal(findAll(tree(), (node) => node.props && node.props['data-tool'] === 'read').length, 0)
+
+  // 清空搜索恢复折叠状态
+  callChange(inputById(tree(), 'local-models-tool-search'), '')
+  await flush()
+  assert.equal(groupNodes(tree(), 'tool').length, 4)
+  assert.equal(groupNode(tree(), 'tool', 'dsh-builtin-browser').props.className.includes('is-collapsed'), true)
+
+  // 只看已勾选：隐藏未选项（write 与浏览器组）
+  buttonIn(cardById(tree(), 'local-models-tools-card'), '只看已勾选').props.onClick()
+  await flush()
+  assert.equal(findAll(tree(), (node) => node.props && node.props['data-tool'] === 'write').length, 0)
+  assert.equal(groupNodes(tree(), 'tool').some((node) => node.props['data-group'] === 'dsh-builtin-browser'), false)
+  assert.equal(findAll(tree(), (node) => node.props && node.props['data-tool'] === 'read').length, 1)
+  buttonIn(cardById(tree(), 'local-models-tools-card'), '显示全部工具').props.onClick()
+  await flush()
+
+  // 展开全部 / 收起全部（白名单两卡各有一套按钮，限定到工具卡）
+  buttonIn(cardById(tree(), 'local-models-tools-card'), '展开全部').props.onClick()
+  await flush()
+  assert.equal(groupNodes(tree(), 'tool').every((node) => !node.props.className.includes('is-collapsed')), true)
+  buttonIn(cardById(tree(), 'local-models-tools-card'), '收起全部').props.onClick()
+  await flush()
+  assert.equal(groupNodes(tree(), 'tool').every((node) => node.props.className.includes('is-collapsed')), true)
+
+  // 说明段整组全选：原生组两项全选，并显示 2 项已选
+  assert.equal(groupCheck(tree(), 'section', 'DSH 核心').props['data-state'], 'some')
+  callCheck(findAll(groupCheck(tree(), 'section', 'DSH 核心'), (node) => node.type === 'input')[0], true)
+  await flush()
+  assert.equal(sectionInput(tree(), 'harness:identity').props.checked, true)
+  assert.match(roleText(tree(), 'section-summary'), /已选 2 项/)
+  assert.equal(toolInput(tree(), 'dsh_browser_click').props.checked, false, '说明段改动不影响工具草稿')
 })
 
-test('错误处理：刷新失败/网络异常/超时给出可见错误提示；首次加载失败不白屏', async () => {
-  // 首次加载即失败：页面仍渲染标题与错误提示
-  const first = await bootClient({
-    beforeMount({ controls }) {
-      controls.failNext = { route: 'state', kind: 'network' }
+test('白名单保存 / 恢复默认：仅提交当前模型覆盖，支持空 keepMeta 与空工具拦截', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const saveBtn = () => buttonByText(tree(), '保存白名单')
+
+  // 初始未改动：保存禁用
+  assert.equal(saveBtn().props.disabled, true)
+  assert.match(roleText(tree(), 'whitelist-status'), /^采集于/)
+
+  // 勾选 write → dirty → 保存
+  callCheck(toolInput(tree(), 'write'), true)
+  await flush()
+  assert.match(roleText(tree(), 'whitelist-status'), /有未保存改动/)
+  assert.equal(saveBtn().props.disabled, false)
+  saveBtn().props.onClick()
+  await flush()
+
+  const saveReq = client.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
+  assert.deepEqual(saveReq.body, {
+    toolProfiles: {
+      'qwen3.5-4b': {
+        allow: ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history', 'write'],
+        keepMeta: ['context:file-reference'],
+      },
     },
   })
-  assert.ok(first.text().includes('本地模型'), '首次加载失败仍应渲染标题')
-  assert.match(first.text(), /无法连接本地模型接口|读取状态失败/)
-  first.view.unmount()
+  assert.equal(client.controls.db.toolProfiles['qwen3.5-4b'].allow.includes('write'), true)
+  assert.match(roleText(tree(), 'whitelist-status'), /^已保存 · 4B 视觉 OCR · \d\d:\d\d$/)
+  assert.equal(saveBtn().props.disabled, true)
+  assert.match(client.text(), /已保存工具与说明白名单/)
 
-  const client = await bootClient()
-  const { controls } = client
-
-  controls.failNext = { route: 'state', kind: 'http', message: '内核错误' }
-  buttonsByText(client.tree(), '刷新')[0].props.onClick()
+  // 恢复默认：发送 null 删除覆盖，草稿回到默认
+  buttonByText(tree(), '恢复默认').props.onClick()
   await flush()
-  assert.ok(client.text().includes('内核错误'), client.text())
-  assert.ok(client.text().includes('本地模型'))
+  const resetReq = client.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
+  assert.deepEqual(resetReq.body, { toolProfiles: { 'qwen3.5-4b': null } })
+  assert.equal(client.controls.db.toolProfiles['qwen3.5-4b'], undefined)
+  assert.equal(toolInput(tree(), 'write').props.checked, false)
+  assert.match(roleText(tree(), 'tool-summary'), /已选 6 项/)
+  assert.match(roleText(tree(), 'whitelist-status'), /^采集于/)
 
-  controls.failNext = { route: 'state', kind: 'abort' }
-  buttonsByText(client.tree(), '刷新')[0].props.onClick()
+  // 说明段全部取消勾选：keepMeta 显式保存为 []
+  callCheck(sectionInput(tree(), 'context:file-reference'), false)
   await flush()
-  assert.match(client.text(), /请求超时|超时/)
+  assert.match(roleText(tree(), 'whitelist-status'), /有未保存改动/)
+  saveBtn().props.onClick()
+  await flush()
+  const keepReq = client.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
+  assert.deepEqual(keepReq.body.toolProfiles['qwen3.5-4b'].keepMeta, [])
+  assert.deepEqual(client.controls.db.toolProfiles['qwen3.5-4b'].keepMeta, [])
+  assert.equal(sectionInput(tree(), 'context:file-reference').props.checked, false)
+  assert.match(roleText(tree(), 'section-summary'), /已选 0 项/)
 
-  controls.failNext = { route: 'state', kind: 'network' }
-  buttonsByText(client.tree(), '刷新')[0].props.onClick()
+  // 清空全部工具：出现“至少保留一个工具”警告，保存按钮禁用
+  buttonIn(cardById(tree(), 'local-models-tools-card'), '清空全部勾选').props.onClick()
   await flush()
-  assert.match(client.text(), /无法连接本地模型接口|读取状态失败/)
-
-  // 恢复正常后页面仍可用
-  buttonsByText(client.tree(), '刷新')[0].props.onClick()
-  await flush()
-  assert.ok(client.text().includes('Qwen3.5 4B 视觉'))
-  checkStyles(client.tree())
-  assert.deepEqual(controls.violations, [])
+  assert.match(roleText(tree(), 'whitelist-empty-warning'), /至少保留一个工具/)
+  assert.equal(saveBtn().props.disabled, true)
+  assert.match(roleText(tree(), 'tool-summary'), /已选 0 项/)
 })
 
-test('容错：state 缺字段/异常模型条目时仍渲染页面并给出可读状态与最近错误', async () => {
+test('自定义预设：保存 / 同名覆盖 / 改名 / 删除 / 内置预设应用 / 说明段预设 / 名称冲突拦截', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const toolCard = () => cardById(tree(), 'local-models-tools-card')
+  const sectionCard = () => cardById(tree(), 'local-models-sections-card')
+  const lastSave = () => client.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
+
+  // 内置工具预设：识图 OCR 按当前 catalog 可用工具过滤（read_image、read）
+  buttonIn(toolCard(), '识图 OCR').props.onClick()
+  await flush()
+  assert.equal(toolInput(tree(), 'read_image').props.checked, true)
+  assert.equal(toolInput(tree(), 'read').props.checked, true)
+  assert.equal(toolInput(tree(), 'write').props.checked, false)
+  assert.equal(toolInput(tree(), 'dsh_browser_click').props.checked, false)
+  assert.match(roleText(tree(), 'tool-summary'), /已选 2 项/)
+  assert.match(roleText(tree(), 'whitelist-status'), /有未保存改动/)
+
+  // 另存为预设
+  buttonIn(toolCard(), '+ 保存为预设').props.onClick()
+  await flush()
+  callChange(inputById(tree(), 'local-models-preset-name'), '识图精简')
+  await flush()
+  buttonIn(toolCard(), '保存预设').props.onClick()
+  await flush()
+  let saved = lastSave()
+  assert.equal(Array.isArray(saved.body.toolPresets), true)
+  assert.equal(saved.body.toolPresets.length, 1)
+  assert.match(saved.body.toolPresets[0].id, /^tp-[a-z0-9]+$/)
+  assert.deepEqual(
+    { name: saved.body.toolPresets[0].name, tools: saved.body.toolPresets[0].tools },
+    { name: '识图精简', tools: ['read_image', 'read'] },
+  )
+  assert.match(textOf(toolCard()), /识图精简/)
+  assert.equal(findAll(tree(), (node) => node.props && node.props.id === 'local-models-preset-name').length, 0, '保存后编辑器关闭')
+
+  // 同名再次保存 → 覆盖而不新增
+  buttonIn(toolCard(), '+ 保存为预设').props.onClick()
+  await flush()
+  callChange(inputById(tree(), 'local-models-preset-name'), '识图精简')
+  await flush()
+  buttonIn(toolCard(), '保存预设').props.onClick()
+  await flush()
+  saved = lastSave()
+  assert.equal(saved.body.toolPresets.length, 1)
+  const presetId = saved.body.toolPresets[0].id
+
+  // 改名
+  buttonByAria(tree(), '重命名预设：识图精简').props.onClick()
+  await flush()
+  assert.equal(inputById(tree(), 'local-models-preset-name').props.value, '识图精简')
+  callChange(inputById(tree(), 'local-models-preset-name'), '我的识图')
+  await flush()
+  buttonIn(toolCard(), '保存预设').props.onClick()
+  await flush()
+  saved = lastSave()
+  assert.deepEqual(saved.body.toolPresets, [{ id: presetId, name: '我的识图', tools: ['read_image', 'read'] }])
+  assert.match(textOf(toolCard()), /我的识图/)
+  assert.equal(findAll(tree(), (node) => node.props && node.props['aria-label'] === '删除预设：我的识图').length, 1)
+
+  // 内置预设名称冲突：拦截且不发请求
+  const beforeCount = client.controls.requests.filter((req) => req.route === 'save-settings').length
+  buttonIn(toolCard(), '+ 保存为预设').props.onClick()
+  await flush()
+  callChange(inputById(tree(), 'local-models-preset-name'), '编程')
+  await flush()
+  buttonIn(toolCard(), '保存预设').props.onClick()
+  await flush()
+  assert.match(client.text(), /预设名称与内置预设重复：编程/)
+  assert.equal(client.controls.requests.filter((req) => req.route === 'save-settings').length, beforeCount)
+
+  // 空名拦截
+  callChange(inputById(tree(), 'local-models-preset-name'), '   ')
+  await flush()
+  buttonIn(toolCard(), '保存预设').props.onClick()
+  await flush()
+  assert.match(client.text(), /预设名称不能为空/)
+
+  // 取消编辑器
+  buttonIn(toolCard(), '取消').props.onClick()
+  await flush()
+  assert.equal(findAll(tree(), (node) => node.props && node.props.id === 'local-models-preset-name').length, 0)
+
+  // 删除用户预设
+  buttonByAria(tree(), '删除预设：我的识图').props.onClick()
+  await flush()
+  assert.deepEqual(lastSave().body, { toolPresets: [] })
+  assert.equal(client.controls.db.toolPresets.length, 0)
+  assert.equal(findAll(tree(), (node) => node.props && node.props['data-preset-name'] === '我的识图').length, 0)
+  assert.match(client.text(), /已删除预设：我的识图/)
+
+  // 说明段预设：全部撤回 → 清空 keepMeta → 保存为 []
+  buttonIn(sectionCard(), '全部撤回').props.onClick()
+  await flush()
+  assert.match(roleText(tree(), 'section-summary'), /已选 0 项/)
+  buttonByText(tree(), '保存白名单').props.onClick()
+  await flush()
+  assert.deepEqual(lastSave().body.toolProfiles['qwen3.5-4b'].keepMeta, [])
+
+  // 说明段自定义预设（保存空列表也合法，表示撤回全部）
+  buttonIn(sectionCard(), '+ 保存为预设').props.onClick()
+  await flush()
+  callChange(inputById(tree(), 'local-models-preset-name'), '全撤回')
+  await flush()
+  buttonIn(sectionCard(), '保存预设').props.onClick()
+  await flush()
+  saved = lastSave()
+  assert.equal(saved.body.sectionPresets.length, 1)
+  assert.deepEqual({ name: saved.body.sectionPresets[0].name, sections: saved.body.sectionPresets[0].sections }, { name: '全撤回', sections: [] })
+  assert.match(saved.body.sectionPresets[0].id, /^sp-[a-z0-9]+$/)
+
+  // 应用说明段预设「仅元信息」：重新勾选 context:file-reference
+  buttonIn(sectionCard(), '仅元信息').props.onClick()
+  await flush()
+  assert.equal(sectionInput(tree(), 'context:file-reference').props.checked, true)
+  assert.match(roleText(tree(), 'section-summary'), /已选 1 项/)
+})
+
+test('清单为空：显示两处提示、默认勾选项进入“未在当前清单中”分组、预设给出错误', async () => {
   const client = await bootClient({
-    beforeMount({ controls }) {
-      controls.rawStateBody = {
-        ok: true,
-        state: {
-          models: [null, 42, {}, { id: 'x' }, { id: 'y', runtime: { state: 'error', lastError: '端口被占用' }, contextWindow: 'oops' }],
-        },
+    beforeLoad({ controls }) {
+      controls.db.catalog = { updatedAt: null, tools: [], sections: [] }
+    },
+  })
+  const tree = () => client.tree()
+  assert.match(client.text(), /尚未采集到工具清单：点击「刷新清单」重试/)
+  assert.match(client.text(), /尚未采集到说明段清单：先用本地模型发一条消息，再点「刷新清单」/)
+  assert.equal(roleText(tree(), 'whitelist-status'), '尚未采集清单 · 点击「刷新清单」重试')
+  const missingTool = groupNode(tree(), 'tool', '未在当前清单中的已选项')
+  assert.match(textOf(missingTool), /6 项/)
+  assert.equal(findAll(missingTool, (node) => node.props && node.props['data-tool'] === 'read').length, 1)
+  const missingSection = groupNode(tree(), 'section', '未在当前清单中的已选项')
+  assert.equal(findAll(missingSection, (node) => node.props && node.props['data-section'] === 'context:file-reference').length, 1)
+
+  buttonIn(cardById(tree(), 'local-models-tools-card'), '识图 OCR').props.onClick()
+  await flush()
+  assert.match(client.text(), /尚未采集到工具清单，无法应用预设/)
+})
+
+test('显存预算：展示空闲基线与实时空闲差异说明', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      const model = controls.db.models[0]
+      model.budget = {
+        ...model.budget,
+        freeMiB: 9000,
+        basisFreeMiB: 9000,
+        liveFreeMiB: 3000,
+        fits: true,
+        estimatedMiB: 5240,
       }
     },
   })
-  const text = client.text()
-  assert.ok(text.includes('本地模型'), '异常 state 下页面仍应渲染')
-  assert.ok(text.includes('未找到'), '缺少 engine 信息时应显示引擎未找到')
-  assert.ok(text.includes('出错'), 'runtime.state=error 应显示「出错」')
-  assert.ok(text.includes('最近错误：端口被占用'), text)
-  assert.ok(text.includes('未命名模型') || text.includes('缺少 id'), text)
-  checkStyles(client.tree())
-
-  // 接口返回缺少 state 字段：显示错误但页面不白屏
-  client.controls.rawStateBody = { ok: true }
-  buttonsByText(client.tree(), '刷新')[0].props.onClick()
-  await flush()
-  assert.match(client.text(), /读取状态失败|缺少 state/)
-  assert.ok(client.text().includes('本地模型'))
-  checkStyles(client.tree())
-  assert.deepEqual(client.controls.violations, [])
+  const detail = textOf(cardById(client.tree(), 'local-models-detail'))
+  assert.match(detail, /预计 5240 MiB \/ 空闲 9000 MiB \/ 总计 8188 MiB/)
+  assert.match(detail, /实时空闲 3000 MiB，已加回当前运行模型占用 6000 MiB/)
 })
 
-test('工具白名单卡片：保存覆盖、非法工具拦截、恢复默认', async () => {
-  const client = await bootClient()
-  const { controls } = client
-  assert.ok(client.text().includes('工具与说明白名单'))
-  const allow = () => nodeById(client.tree(), 'local-models-tool-profile-allow')
-  const meta = () => nodeById(client.tree(), 'local-models-tool-profile-meta')
-  assert.match(allow().props.value, /read/)
-  assert.match(meta().props.value, /context:file-reference/)
+test('读取失败与异常 state：显示错误提示、连接中断标记，不白屏', async () => {
+  const failing = await bootClient({
+    beforeLoad({ controls }) {
+      controls.failNext = { route: 'state', kind: 'network' }
+    },
+  })
+  assert.match(failing.text(), /读取状态失败/)
+  assert.match(failing.text(), /无法连接本地模型接口/)
+  assert.match(failing.text(), /连接中断，正在重试…/)
+  assert.match(failing.text(), /本地模型/)
 
-  allow().props.onChange({ target: { value: 'read, grep\nweb_fetch' } })
-  await flush(4)
+  const minimal = await bootClient({
+    beforeLoad({ controls }) {
+      controls.rawStateBody = { ok: true, state: {} }
+    },
+  })
+  assert.match(minimal.text(), /还没有配置模型/)
+  assert.equal(minimal.controls.violations.length, 0)
+
+  // 业务错误（save-settings 返回 ok:false）显示服务端文案
+  const client = await bootClient()
+  callCheck(toolInput(client.tree(), 'write'), true)
+  await flush()
+  client.controls.failNext = { route: 'save-settings', kind: 'biz', message: '磁盘写入失败' }
   buttonByText(client.tree(), '保存白名单').props.onClick()
   await flush()
-  const saved = controls.requests.filter((r) => r.route === 'save-settings')
-  assert.equal(saved.length, 1)
-  assert.deepEqual(saved[0].body.toolProfiles['deepseek-r1-8b'].allow, ['read', 'grep', 'web_fetch'])
-  assert.deepEqual(controls.db.toolProfiles['deepseek-r1-8b'].allow, ['read', 'grep', 'web_fetch'])
-  assert.match(client.text(), /当前：已自定义/)
-
-  allow().props.onChange({ target: { value: 'read\nbash' } })
-  await flush(4)
-  buttonByText(client.tree(), '保存白名单').props.onClick()
+  assert.match(client.text(), /磁盘写入失败/)
+  assert.match(roleText(client.tree(), 'whitelist-status'), /有未保存改动/)
+  // 关闭提示
+  buttonByText(client.tree(), '关闭').props.onClick()
   await flush()
-  assert.equal(controls.requests.filter((r) => r.route === 'save-settings').length, 1, '非法工具不应发请求')
-  assert.match(client.text(), /不支持的工具：bash/)
-
-  buttonByText(client.tree(), '恢复默认').props.onClick()
-  await flush()
-  assert.equal(controls.db.toolProfiles['deepseek-r1-8b'], undefined)
-  assert.match(client.text(), /当前：默认/)
-  checkStyles(client.tree())
-  assert.deepEqual(controls.violations, [])
-})
-
-test('自定义下拉：菜单为宿主 DOM、颜色走 --dsw-alias-*，切换模型联动工具草稿', async () => {
-  const client = await bootClient()
-  const trigger = () => nodeById(client.tree(), 'local-models-tool-profile-model')
-  assert.equal(trigger().type, 'button', '下拉触发器应为 button')
-  assert.match(textOf(trigger()), /R1 长文推理/)
-  assert.equal(findAll(client.tree(), (n) => n.type === 'select' || n.type === 'option').length, 0)
-
-  trigger().props.onClick()
-  await flush(4)
-  const options = findAll(client.tree(), (n) => n.props && n.props.role === 'option')
-  assert.equal(options.length, 3)
-  assert.deepEqual(options.map((o) => textOf(o).trim()), ['4B 视觉 OCR', 'R1 长文推理✓', '9B 中文与代码'])
-  const menu = findAll(client.tree(), (n) => n.props && n.props.role === 'listbox')
-  assert.equal(menu.length, 1)
-  assert.equal(menu[0].props.style.background, 'var(--dsw-alias-bg-l2)')
-  assert.equal(menu[0].props.style.color, 'var(--dsw-alias-label-primary)')
-  checkStyles(client.tree())
-
-  options[0].props.onClick()
-  await flush(4)
-  assert.match(textOf(trigger()), /4B 视觉 OCR/)
-  assert.match(nodeById(client.tree(), 'local-models-tool-profile-allow').props.value, /read_image/)
-  checkStyles(client.tree())
-  assert.deepEqual(client.controls.violations, [])
+  assert.equal(client.text().includes('磁盘写入失败'), false)
 })
