@@ -53,6 +53,27 @@ test('来源/中文标注：原生、插件、未归类与工具段自动跟随�
   assert.equal(ref.zh, '文件引用元信息（@ 路径说明）')
   assert.deepEqual(classifySection('new:section'), { sourceId: '其他', sourceLabel: '未归类', kind: 'plugin', zh: '' })
 
+  // 2026-12-23 复核：DSH 官方包（app.asar 内）的工具与说明段必须是 native，不能算第三方或未归类
+  for (const name of ['cua_run_code', 'team_task_create', 'team_task_get', 'enter_worktree', 'exit_worktree', 'timeline_read', 'timeline_tree']) {
+    assert.equal(classifyTool(name).sourceId, 'DSH 核心', name)
+    assert.equal(classifyTool(name).kind, 'native', name)
+  }
+  assert.equal(classifyTool('apk_vm').sourceId, 'dsh-apk-vm')
+  assert.equal(classifyTool('qqbot_send_file').sourceId, '@tencent-connect/dsh-qqbot')
+  for (const name of ['extract_archive', 'create_archive', 'check_archive', 'diff_archive', 'compress_file', 'detect_format']) {
+    assert.equal(classifyTool(name).sourceId, '@local/bandizip', name)
+  }
+  for (const name of [
+    'tool:read', 'tool:write', 'tool:edit', 'tool:apply_patch', 'tool:glob', 'tool:grep',
+    'tool:schedule', 'tool:subagent', 'computer-use:dsh-cua', 'deployment:persona-suffix',
+  ]) {
+    assert.equal(classifySection(name).sourceId, 'DSH 核心', name)
+    assert.equal(classifySection(name).kind, 'native', name)
+  }
+  // 未显式收录的 tool:* 说明段跟随同名工具的来源，工具也未收录才落「未归类」
+  assert.equal(classifySection('tool:ghost_download').sourceId, 'dsh-ghost-download')
+  assert.deepEqual(classifySection('tool:brand_new_tool'), { sourceId: '其他', sourceLabel: '未归类', kind: 'plugin', zh: '' })
+
   assert.equal(isAutoToolSection('tool:read'), true)
   assert.equal(isAutoToolSection('tool:read', new Set(['read'])), true)
   assert.equal(isAutoToolSection('tool:read', new Set(['grep'])), false)

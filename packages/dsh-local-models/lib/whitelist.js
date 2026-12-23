@@ -41,7 +41,7 @@ const TOOL_SOURCES = [
   {
     "id": "DSH 核心",
     "kind": "native",
-    "label": "原生内置（app.asar）",
+    "label": "DSH 官方（原生）",
     "tools": [
       [
         "read",
@@ -254,6 +254,54 @@ const TOOL_SOURCES = [
       [
         "load_workspace_dependencies",
         "加载工作区依赖"
+      ],
+      [
+        "cua_run_code",
+        "执行 Computer Use 桌面操作"
+      ],
+      [
+        "enter_worktree",
+        "进入临时 Git worktree"
+      ],
+      [
+        "exit_worktree",
+        "退出并清理临时 Git worktree"
+      ],
+      [
+        "team_task_create",
+        "创建团队任务"
+      ],
+      [
+        "team_task_get",
+        "查看团队任务"
+      ],
+      [
+        "team_task_list",
+        "列出团队任务"
+      ],
+      [
+        "team_task_update",
+        "更新团队任务"
+      ],
+      [
+        "timeline_pull",
+        "拉取时间线任务"
+      ],
+      [
+        "timeline_read",
+        "读取时间线"
+      ],
+      [
+        "timeline_reply",
+        "回复时间线节点"
+      ],
+      [
+        "timeline_tasks",
+        "查看时间线任务"
+      ],
+      [
+        "timeline_tree",
+        "查看时间线树"
       ]
     ]
   },
@@ -711,7 +759,43 @@ const TOOL_SOURCES = [
     "tools": [
       [
         "bandizip",
-        "压缩包：创建 / 解压 / 列表 / 校验 / 浏览 / 转换"
+        "压缩包：创建 / 解压 / 列表 / 校验 / 浏览 / 转换（旧版单工具）"
+      ],
+      [
+        "create_archive",
+        "创建压缩包"
+      ],
+      [
+        "extract_archive",
+        "解压压缩包"
+      ],
+      [
+        "list_archive",
+        "列出压缩包内容"
+      ],
+      [
+        "check_archive",
+        "校验压缩包完整性"
+      ],
+      [
+        "diff_archive",
+        "比较压缩包差异"
+      ],
+      [
+        "convert_archive",
+        "转换压缩包格式"
+      ],
+      [
+        "compress_file",
+        "压缩单个文件"
+      ],
+      [
+        "decompress_file",
+        "解压单个文件"
+      ],
+      [
+        "detect_format",
+        "识别压缩包格式"
       ]
     ]
   },
@@ -725,6 +809,32 @@ const TOOL_SOURCES = [
         "查看子代理模型守卫状态"
       ]
     ]
+  },
+  {
+    "id": "dsh-apk-vm",
+    "kind": "plugin",
+    "label": "第三方插件 · APK 虚拟机",
+    "tools": [
+      [
+        "apk_vm",
+        "管理 Android 虚拟机（安装 / 启停 / 截图 / 输入）"
+      ]
+    ]
+  },
+  {
+    "id": "@tencent-connect/dsh-qqbot",
+    "kind": "plugin",
+    "label": "第三方插件 · QQ 机器人",
+    "tools": [
+      [
+        "qqbot_describe_image",
+        "描述 QQ 图片内容"
+      ],
+      [
+        "qqbot_send_file",
+        "通过 QQ 机器人发送文件"
+      ]
+    ]
   }
 ]
 
@@ -732,7 +842,7 @@ const SECTION_SOURCES = [
   {
     "id": "DSH 核心",
     "kind": "native",
-    "label": "原生内置（app.asar）",
+    "label": "DSH 官方（原生）",
     "sections": [
       [
         "context:file-reference",
@@ -745,6 +855,46 @@ const SECTION_SOURCES = [
       [
         "deployment:persona-prefix",
         "人格前缀"
+      ],
+      [
+        "deployment:persona-suffix",
+        "人格后缀"
+      ],
+      [
+        "computer-use:dsh-cua",
+        "Computer Use 桌面操作说明（dsh-cua）"
+      ],
+      [
+        "tool:read",
+        "读取文件工具说明"
+      ],
+      [
+        "tool:write",
+        "写入文件工具说明"
+      ],
+      [
+        "tool:edit",
+        "编辑文件工具说明"
+      ],
+      [
+        "tool:apply_patch",
+        "补丁修改工具说明"
+      ],
+      [
+        "tool:glob",
+        "文件查找工具说明"
+      ],
+      [
+        "tool:grep",
+        "内容搜索工具说明"
+      ],
+      [
+        "tool:schedule",
+        "定时任务工具说明"
+      ],
+      [
+        "tool:subagent",
+        "子代理工具说明"
       ],
       [
         "workspace:instructions",
@@ -910,10 +1060,6 @@ const SECTION_SOURCES = [
     "label": "第三方插件 · 其他扩展",
     "sections": [
       [
-        "computer-use:dsh-cua",
-        "电脑操作说明"
-      ],
-      [
         "mnemon:routing",
         "记忆路由说明"
       ],
@@ -987,6 +1133,19 @@ export function classifySection(name) {
   const key = String(name)
   const hit = SECTION_INFO.get(key)
   if (hit) return { sourceId: hit.sourceId, sourceLabel: hit.sourceLabel, kind: hit.kind, zh: hit.zh }
+  // 工具说明段默认与同名的工具同源（例如 tool:ghost_download ↔ 工具 ghost_download）；
+  // 显式表没收录的新工具说明段也能跟着工具来源归类，不会掉进「未归类」。
+  if (key.startsWith('tool:')) {
+    const tool = classifyTool(key.slice('tool:'.length))
+    if (tool.sourceId !== '其他') {
+      return {
+        sourceId: tool.sourceId,
+        sourceLabel: tool.sourceLabel,
+        kind: tool.kind,
+        zh: tool.zh ? `${tool.zh}（工具说明）` : '',
+      }
+    }
+  }
   return { sourceId: '其他', sourceLabel: '未归类', kind: 'plugin', zh: '' }
 }
 

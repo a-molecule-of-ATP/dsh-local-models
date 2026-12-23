@@ -30,7 +30,7 @@ test('annotateCatalog：来源/中文标注、locked 判定与排序；空输入
   })
   assert.equal(out.updatedAt, '2026-12-23T12:00:00.000Z')
   const byName = Object.fromEntries(out.tools.map((tool) => [tool.name, tool]))
-  assert.deepEqual(out.tools.map((tool) => tool.name), ['read', 'dsh_browser_click', 'cua_run_code', 'future_tool'])
+  assert.deepEqual(out.tools.map((tool) => tool.name), ['cua_run_code', 'read', 'dsh_browser_click', 'future_tool'])
   assert.equal(byName.read.zh, '读取文件内容')
   assert.equal(byName.read.sourceId, 'DSH 核心')
   assert.equal(byName.read.kind, 'native')
