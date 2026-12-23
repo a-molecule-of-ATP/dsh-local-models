@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { estimateModelVram, readGgufMetadata } from '../lib/gguf.js'
+import { budgetBasis, estimateModelVram, idleFreeMiB, readGgufMetadata } from '../lib/gguf.js'
 
 const MIB = 1024 * 1024
 
@@ -131,4 +131,47 @@ test('readGgufMetadata：非 GGUF 文件明确报错', (t) => {
   const file = path.join(dir, 'bad.gguf')
   fs.writeFileSync(file, Buffer.from('not a gguf'))
   assert.throws(() => readGgufMetadata(file), /not a GGUF/)
+})
+
+test('idleFreeMiB：无运行模型用实时值；加回本插件占用并封顶；非法输入返回 null', () => {
+  const gpu = { totalMiB: 8188, freeMiB: 1000 }
+  assert.equal(idleFreeMiB(gpu, 0), 1000)
+  assert.equal(idleFreeMiB(gpu, 3200), 4200)
+  assert.equal(idleFreeMiB(gpu, 99999), 8188)
+  assert.equal(idleFreeMiB({ totalMiB: 8188, freeMiB: -50 }, 0), 0)
+  assert.equal(idleFreeMiB(null, 100), null)
+  assert.equal(idleFreeMiB({ totalMiB: 0, freeMiB: 0 }, 100), null)
+})
+
+test('budgetBasis：运行中模型的估算占用加回空闲基线，不压低其它模型的建议', (t) => {
+  const dir = tempDir(t)
+  const gguf = path.join(dir, 'running.gguf')
+  writeGguf(gguf, [
+    metaString('general.architecture', 'qwen3'),
+    metaU32('qwen3.block_count', 32),
+    metaU32('qwen3.attention.head_count_kv', 4),
+    metaU32('qwen3.attention.key_length', 128),
+    metaU32('qwen3.attention.value_length', 128),
+  ], 100 * MIB)
+  const running = { gguf, mmproj: null, contextWindow: 8192, kvType: 'q8_0' }
+  const gpu = { totalMiB: 8188, freeMiB: 500 }
+  const footprint = estimateModelVram(running, { totalMiB: gpu.totalMiB, freeMiB: gpu.totalMiB }).estimatedMiB
+  assert.ok(footprint > 100)
+  const basis = budgetBasis(gpu, running)
+  assert.equal(basis.runningFootprintMiB, footprint)
+  assert.equal(basis.liveFreeMiB, 500)
+  assert.equal(basis.basisFreeMiB, 500 + footprint)
+  assert.equal(basis.gpu.freeMiB, 500 + footprint)
+  // 原始 gpu 不被修改
+  assert.equal(gpu.freeMiB, 500)
+  // 另一个同规模模型：如果没有加回，500 MiB 必然放不下；加回后 fits 为 true
+  const other = estimateModelVram(running, basis.gpu)
+  assert.equal(other.freeMiB, 500 + footprint)
+  assert.equal(other.fits, true)
+  // 无运行模型时退化为实时值
+  const plain = budgetBasis(gpu, null)
+  assert.equal(plain.basisFreeMiB, 500)
+  assert.equal(plain.runningFootprintMiB, 0)
+  // GPU 缺失时全部为 null
+  assert.deepEqual(budgetBasis(null, running), { gpu: null, basisFreeMiB: null, liveFreeMiB: null, runningFootprintMiB: 0 })
 })

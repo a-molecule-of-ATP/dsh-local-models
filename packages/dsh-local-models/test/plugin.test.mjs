@@ -154,14 +154,52 @@ test('save-settings：toolProfiles 覆盖与恢复默认写回 config.json', asy
       }
       route.handler(req, res)
     })
-    const saved = await post({ toolProfiles: { 'deepseek-r1-8b': { allow: ['read', 'grep', 'bash'] } } })
+    const saved = await post({ toolProfiles: { 'deepseek-r1-8b': { allow: ['read', 'grep', 'bash'], keepMeta: [] } } })
     assert.equal(saved.ok, true)
-    assert.deepEqual(saved.state.toolProfiles, { 'deepseek-r1-8b': { allow: ['read', 'grep'] } })
+    assert.deepEqual(saved.state.toolProfiles, {
+      'deepseek-r1-8b': { allow: ['read', 'grep', 'bash'], keepMeta: [] },
+    })
     const disk = JSON.parse((await import('node:fs')).readFileSync(`${tempDir}/config.json`, 'utf8'))
-    assert.deepEqual(disk.toolProfiles, { 'deepseek-r1-8b': { allow: ['read', 'grep'] } })
+    assert.deepEqual(disk.toolProfiles, {
+      'deepseek-r1-8b': { allow: ['read', 'grep', 'bash'], keepMeta: [] },
+    })
+    assert.equal(Array.isArray(disk.toolPresets), true)
+    assert.equal(Array.isArray(disk.sectionPresets), true)
+
+    // state 提供面板所需的白名单元数据与空清单（未采集时）
+    const state = await post({})
+    assert.equal(state.ok, true)
+    assert.equal(state.state.whitelist.models.length, 3)
+    assert.deepEqual(state.state.whitelist.models.find((m) => m.id === 'deepseek-r1-8b').defaultKeepMeta, ['context:file-reference'])
+    assert.deepEqual(state.state.whitelist.catalog, { updatedAt: null, tools: [], sections: [] })
+    assert.deepEqual(state.state.whitelist.toolPresets, [])
+    assert.deepEqual(state.state.whitelist.sectionPresets, [])
+
+    // 预设整体替换 + 同名覆盖 + 非法项过滤
+    const presets = await post({
+      toolPresets: [
+        { id: 'tp-1', name: '代码审查', tools: ['read', 'grep'] },
+        { id: 'tp-2', name: '代码审查', tools: ['read', 'glob'] },
+        { id: 'tp-3', name: '', tools: ['read'] },
+      ],
+      sectionPresets: [{ id: 'sp-1', name: '轻量', sections: ['context:file-reference'] }],
+    })
+    assert.equal(presets.ok, true)
+    assert.deepEqual(presets.state.whitelist.toolPresets, [
+      { id: 'tp-2', name: '代码审查', tools: ['read', 'glob'] },
+    ])
+    assert.deepEqual(presets.state.whitelist.sectionPresets, [
+      { id: 'sp-1', name: '轻量', sections: ['context:file-reference'] },
+    ])
+    const badPresets = await post({ toolPresets: 'not-an-array' })
+    assert.equal(badPresets.ok, false)
+
+    // 空 allow 保存 = 删除覆盖（回退默认）
     const reset = await post({ toolProfiles: { 'deepseek-r1-8b': null } })
     assert.equal(reset.ok, true)
     assert.deepEqual(reset.state.toolProfiles, {})
+    const savedPresets = await post({})
+    assert.equal(savedPresets.state.whitelist.toolPresets.length, 1)
   } finally {
     for (const dispose of cleanups) { try { dispose() } catch { /* ignore */ } }
     if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR

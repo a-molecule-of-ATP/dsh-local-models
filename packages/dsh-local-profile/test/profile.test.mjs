@@ -1,9 +1,21 @@
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { apply, inject, name } from '../lib/index.js'
+import { apply, buildCatalog, DEFAULT_PROFILES, inject, name } from '../lib/index.js'
+
+// 隔离 stateDir（config.json / catalog.json），避免测试读写用户的 ~/.dsh/local-models。
+const TEST_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-local-profile-state-'))
+const PREVIOUS_STATE_DIR = process.env.DSH_LOCAL_MODELS_STATE_DIR
+process.env.DSH_LOCAL_MODELS_STATE_DIR = TEST_STATE_DIR
+after(() => {
+  if (PREVIOUS_STATE_DIR === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+  else process.env.DSH_LOCAL_MODELS_STATE_DIR = PREVIOUS_STATE_DIR
+  fs.rmSync(TEST_STATE_DIR, { recursive: true, force: true })
+})
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function makeCtx(agents = []) {
   const handlers = new Map()

@@ -23,12 +23,52 @@ export const DEFAULT_KEEP_META_SECTIONS = [
 
 export const DEFAULT_DROP_CONTEXTS = ['mnemon:memory-view', 'mnemon:runtime-memory', 'soul:recall']
 
-/** 与 dsh-local-models 共享同一份 config.json（面板设置持久化位置）。 */
-function panelConfigPath() {
+/** 与 dsh-local-models 共享同一份 stateDir（config.json 与 catalog.json）。 */
+function stateDir() {
   const explicit = String(process.env.DSH_LOCAL_MODELS_STATE_DIR ?? '').trim()
-  if (explicit) return path.join(path.resolve(explicit), 'config.json')
+  if (explicit) return path.resolve(explicit)
   const dshHome = String(process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh')
-  return path.join(dshHome, 'local-models', 'config.json')
+  return path.join(dshHome, 'local-models')
+}
+
+function panelConfigPath() {
+  return path.join(stateDir(), 'config.json')
+}
+
+function catalogPath() {
+  return path.join(stateDir(), 'catalog.json')
+}
+
+/**
+ * 生成 catalog.json 的原始结构（未做来源/中文标注，标注由 dsh-local-models 读取时完成）。
+ * 由运行时工具清单 + 本步可见工具 + 系统提示词段落组成，供面板展示勾选清单。
+ */
+export function buildCatalog({ installed = [], visible = [], sections = [], updatedAt = new Date().toISOString() } = {}) {
+  const installedSet = new Set(installed.map((name) => String(name ?? '').trim()).filter(Boolean))
+  const visibleSet = new Set(visible.map((name) => String(name ?? '').trim()).filter(Boolean))
+  const toolNames = [...new Set([...installedSet, ...visibleSet])].sort()
+  const seenSections = new Set()
+  const sectionList = []
+  for (const section of Array.isArray(sections) ? sections : []) {
+    const name = String(section?.name ?? '').trim()
+    if (!name || seenSections.has(name)) continue
+    seenSections.add(name)
+    sectionList.push({
+      name,
+      chars: Math.max(0, Math.trunc(Number(section?.chars) || 0)),
+      complete: section?.complete === true,
+    })
+  }
+  return {
+    version: 1,
+    updatedAt,
+    tools: toolNames.map((name) => ({
+      name,
+      installed: installedSet.has(name),
+      visible: visibleSet.has(name),
+    })),
+    sections: sectionList,
+  }
 }
 
 let panelCache = { key: '', toolProfiles: {} }
@@ -51,7 +91,7 @@ function readPanelToolProfiles() {
   }
 }
 
-const DEFAULT_PROFILES = [
+export const DEFAULT_PROFILES = [
   {
     id: 'vision-ocr',
     match: { provider: 'local-native', model: 'qwen3.5-4b' },
@@ -115,8 +155,8 @@ export function apply(ctx, config = {}) {
       if (allow.length === 0) continue
       profile.tools = { ...(profile.tools ?? {}), allow }
       if (Array.isArray(override.keepMeta)) {
-        const keepMeta = override.keepMeta.map((name) => String(name ?? '').trim()).filter(Boolean)
-        if (keepMeta.length > 0) profile.keepMeta = keepMeta
+        // 显式数组（含空数组）都采用：[] = 用户撤回了全部独立说明段。
+        profile.keepMeta = override.keepMeta.map((name) => String(name ?? '').trim()).filter(Boolean)
       }
     }
     return base
@@ -134,6 +174,68 @@ export function apply(ctx, config = {}) {
     } catch {
       /* logging must never break the plugin */
     }
+  }
+
+  // ---- 运行时清单采集：写 catalog.json 供面板勾选（工具 + 说明段） ----
+  let catalogInstalled = []
+  let catalogVisible = []
+  let catalogSections = []
+  let catalogTimer = null
+  let lastCatalogSignature = ''
+  let catalogWarned = false
+
+  const readInstalledToolNames = () => {
+    try {
+      const service = ctx.tools
+      if (!service || typeof service.getAll !== 'function') return []
+      const list = service.getAll()
+      if (!Array.isArray(list)) return []
+      return list
+        .map((tool) => (typeof tool === 'string' ? tool : String(tool?.name ?? '')))
+        .filter(Boolean)
+    } catch {
+      return []
+    }
+  }
+
+  const writeCatalogNow = () => {
+    catalogTimer = null
+    try {
+      const signature = JSON.stringify([
+        catalogInstalled,
+        catalogVisible,
+        catalogSections,
+      ])
+      if (signature === lastCatalogSignature) return
+      const payload = buildCatalog({
+        installed: catalogInstalled,
+        visible: catalogVisible,
+        sections: catalogSections,
+      })
+      const file = catalogPath()
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+      fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+      fs.renameSync(tmp, file)
+      lastCatalogSignature = signature
+    } catch (error) {
+      if (!catalogWarned) {
+        catalogWarned = true
+        log(`catalog write failed: ${error?.message ?? error}`)
+      }
+    }
+  }
+
+  const scheduleCatalogWrite = () => {
+    if (stopped) return
+    if (catalogTimer) return
+    catalogTimer = setTimeout(writeCatalogNow, 120)
+    if (typeof catalogTimer.unref === 'function') catalogTimer.unref()
+  }
+
+  const refreshInstalledTools = () => {
+    catalogInstalled = readInstalledToolNames()
+    scheduleCatalogWrite()
   }
 
   const matchModel = (pattern, model) => {
@@ -284,6 +386,7 @@ export function apply(ctx, config = {}) {
     } catch (error) { log(`session/event: ${error}`) }
   })
   ctx.on('tools/change', () => {
+    try { refreshInstalledTools() } catch { /* catalog is best-effort */ }
     try { planAll() } catch (error) { log(`tools/change: ${error}`) }
   })
 
@@ -322,9 +425,8 @@ export function apply(ctx, config = {}) {
   // （DSH assembleSystemAdmission 规定：省略已提交段不会撤回，置空才会）。
   // 带 complete:true 的段由宿主重建，无法撤回，跳过。
   const allowedSections = (profile) => {
-    const keep = new Set(Array.isArray(profile?.keepMeta) && profile.keepMeta.length > 0
-      ? profile.keepMeta
-      : DEFAULT_KEEP_META_SECTIONS)
+    const meta = Array.isArray(profile?.keepMeta) ? profile.keepMeta : DEFAULT_KEEP_META_SECTIONS
+    const keep = new Set(meta)
     for (const tool of profile?.tools?.allow ?? []) keep.add(`tool:${tool}`)
     return keep
   }
@@ -371,6 +473,19 @@ export function apply(ctx, config = {}) {
       if (visible) {
         log(`${profile.id}: visible=[${visible.join(',')}] missing=[${missing.join(',')}] extra=[${extra.join(',')}]`)
       }
+      // 在置空之前记录清单：说明段名 / 原文字数 / complete 标记；可见工具来自 toolStep。
+      try {
+        catalogSections = sections.map((section) => ({
+          name: String(section?.name ?? '').trim(),
+          chars: String(section?.text ?? '').length,
+          complete: section?.complete === true,
+        }))
+        const declarations = context?.toolStep?.declarations
+        if (Array.isArray(declarations)) {
+          catalogVisible = declarations.map((tool) => String(tool?.name ?? '')).filter(Boolean)
+        }
+        scheduleCatalogWrite()
+      } catch { /* catalog is best-effort */ }
       const dropContexts = dropList(profile.dropContexts, DEFAULT_DROP_CONTEXTS)
       let dropped = 0
       let blanked = 0
@@ -403,6 +518,7 @@ export function apply(ctx, config = {}) {
     if (stopped) return
     stopped = true
     if (pollTimer) clearInterval(pollTimer)
+    if (catalogTimer) clearTimeout(catalogTimer)
     for (const agent of [...records.keys()]) release(agent)
   }
   if (typeof ctx.effect === 'function') ctx.effect(() => dispose)
@@ -413,8 +529,18 @@ export function apply(ctx, config = {}) {
     const timer = setTimeout(() => { try { planAll() } catch { /* ignore */ } }, delay)
     if (typeof timer.unref === 'function') timer.unref()
   }
-  // 面板保存到 config.json 后，下一次轮询即重算 tools.restrict（signature 变化时 release + 重装）。
-  pollTimer = setInterval(() => { try { planAll() } catch { /* ignore */ } }, 2000)
+  // 先采集一次“工具清单、无说明段”的版本，用户不必先发消息就能在面板看到工具。
+  refreshInstalledTools()
+  // 面板保存到 config.json 后，下一次轮询若发现 toolProfiles 变化才重算 tools.restrict
+  // （signature 变化时 release + 重装）；无变化不重复 planAll。
+  let lastToolProfilesKey = JSON.stringify(readPanelToolProfiles())
+  pollTimer = setInterval(() => {
+    let key
+    try { key = JSON.stringify(readPanelToolProfiles()) } catch { return }
+    if (key === lastToolProfilesKey) return
+    lastToolProfilesKey = key
+    try { planAll() } catch { /* ignore */ }
+  }, 2000)
   if (typeof pollTimer.unref === 'function') pollTimer.unref()
   log('local-profile applied (skill-only mode)')
 }

@@ -6,7 +6,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { loadLib, makeTempDir, removeDir } from './helpers.mjs'
 
-const { validateModel, loadConfig, saveConfig, normalizeToolProfiles } = await loadLib('store.js')
+const {
+  validateModel,
+  loadConfig,
+  saveConfig,
+  normalizeToolProfiles,
+  normalizeToolPresets,
+  normalizeSectionPresets,
+} = await loadLib('store.js')
 
 let previousStateDir
 let tempStateDir
@@ -135,7 +142,16 @@ test('validateModel：拒绝非正的 contextWindow / maxTokens', () => {
 
 test('loadConfig：目录/文件不存在时返回默认配置', () => {
   const config = loadConfig()
-  assert.deepEqual(config, { version: 1, enginePath: '', idleMinutes: 10, autoStartOnRequest: true, models: [], toolProfiles: {} })
+  assert.deepEqual(config, {
+    version: 1,
+    enginePath: '',
+    idleMinutes: 10,
+    autoStartOnRequest: true,
+    models: [],
+    toolProfiles: {},
+    toolPresets: [],
+    sectionPresets: [],
+  })
 })
 
 test('saveConfig/loadConfig：临时目录往返一致，写入 <stateDir>/config.json 且无临时文件残留', () => {
@@ -166,6 +182,8 @@ test('saveConfig/loadConfig：临时目录往返一致，写入 <stateDir>/confi
       },
     ],
     toolProfiles: {},
+    toolPresets: [],
+    sectionPresets: [],
   }
   const saved = saveConfig(config)
   assert.deepEqual(saved, config)
@@ -220,20 +238,68 @@ test('loadConfig：磁盘上的非法模型条目被跳过，合法条目保留'
   assert.equal(config.autoStartOnRequest, false)
 })
 
-test('normalizeToolProfiles：只保留已知模型与允许工具，空 allow/非法项丢弃', () => {
+test('normalizeToolProfiles：接受任意合法工具名（不再限定 9 项）；空 allow 丢弃；支持显式空 keepMeta', () => {
   const out = normalizeToolProfiles({
     'deepseek-r1-8b': {
-      allow: ['read', 'web_fetch', 'read', 'bash', 'cua_run_code', '', 'glob'],
+      allow: ['read', 'web_fetch', 'read', 'bash', 'cua_run_code', '', 'bad name', 'glob'],
       keepMeta: ['context:file-reference', 'BAD NAME', 'context:file-reference'],
     },
-    'qwen3.5-4b': { allow: [] },
-    'qwen3.5-9b': { allow: ['skill'] },
+    'qwen3.5-4b': { allow: [], keepMeta: ['context:file-reference'] },
+    'qwen3.5-9b': { allow: ['skill', 'dsh_browser_click', 'mcp__github__search'], keepMeta: [] },
     'unknown-model': { allow: ['read'] },
   })
   assert.deepEqual(out, {
-    'deepseek-r1-8b': { allow: ['read', 'web_fetch', 'glob'], keepMeta: ['context:file-reference'] },
-    'qwen3.5-9b': { allow: ['skill'] },
+    'deepseek-r1-8b': {
+      allow: ['read', 'web_fetch', 'bash', 'cua_run_code', 'glob'],
+      keepMeta: ['context:file-reference'],
+    },
+    'qwen3.5-9b': {
+      allow: ['skill', 'dsh_browser_click', 'mcp__github__search'],
+      keepMeta: [],
+    },
   })
+  // 非数组 keepMeta 表示没有覆盖，不写入该字段
+  assert.deepEqual(normalizeToolProfiles({ 'qwen3.5-9b': { allow: ['read'], keepMeta: 'nope' } }), {
+    'qwen3.5-9b': { allow: ['read'] },
+  })
+})
+
+test('normalizeToolProfiles：工具数量上限 300 且去重', () => {
+  const many = Array.from({ length: 400 }, (_, index) => `tool_${index}`)
+  const out = normalizeToolProfiles({ 'qwen3.5-4b': { allow: many } })
+  assert.equal(out['qwen3.5-4b'].allow.length, 300)
+  assert.equal(out['qwen3.5-4b'].allow[0], 'tool_0')
+  assert.equal(out['qwen3.5-4b'].allow[299], 'tool_299')
+})
+
+test('normalizeToolPresets / normalizeSectionPresets：校验、同名覆盖、无效项丢弃、补齐 id', () => {
+  const tools = normalizeToolPresets([
+    { id: 'tp-a', name: '  代码审查  ', tools: ['read', 'grep', 'read', 'bad name'] },
+    { id: 'tp-b', name: '代码审查', tools: ['read', 'glob'] }, // 同名覆盖，后者生效
+    { id: 'tp-c', name: '空工具', tools: [] },
+    { id: '', name: '无 id', tools: ['read'] },
+    { id: 'bad id!', name: '坏 id', tools: ['bash'] },
+    { id: 'tp-e', name: 'x'.repeat(33), tools: ['read'] },
+    null,
+    { id: 'tp-f', name: '   ', tools: ['read'] },
+  ])
+  assert.equal(tools.length, 3)
+  assert.deepEqual(tools[0], { id: 'tp-b', name: '代码审查', tools: ['read', 'glob'] })
+  assert.match(tools[1].id, /^tp-[0-9a-z]+$/)
+  assert.deepEqual({ ...tools[1], id: '' }, { id: '', name: '无 id', tools: ['read'] })
+  assert.match(tools[2].id, /^tp-[0-9a-z]+$/)
+  assert.deepEqual({ ...tools[2], id: '' }, { id: '', name: '坏 id', tools: ['bash'] })
+  assert.notEqual(tools[1].id, tools[2].id)
+
+  const sections = normalizeSectionPresets([
+    { id: 'sp-1', name: '轻量', sections: ['context:file-reference', 'tool:goal', 'tool:goal', 'BAD'] },
+    { id: 'sp-2', name: '全部撤回', sections: [] },
+  ])
+  assert.deepEqual(sections, [
+    { id: 'sp-1', name: '轻量', sections: ['context:file-reference', 'tool:goal'] },
+  ])
+  assert.deepEqual(normalizeToolPresets('nope'), [])
+  assert.deepEqual(normalizeSectionPresets(null), [])
 })
 
 test('saveConfig/loadConfig：toolProfiles 往返一致', () => {

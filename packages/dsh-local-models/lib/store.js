@@ -1,20 +1,26 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {
+  normalizeSectionPresets,
+  normalizeToolPresets,
+  normalizeToolProfiles,
+  TOOL_PROFILE_DEFAULTS,
+  TOOL_PROFILE_MODELS,
+  WHITELIST_MODELS,
+} from './whitelist.js'
+
+export {
+  normalizeSectionPresets,
+  normalizeToolPresets,
+  normalizeToolProfiles,
+  TOOL_PROFILE_DEFAULTS,
+  TOOL_PROFILE_MODELS,
+  WHITELIST_MODELS,
+}
 
 export const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 export const THINKING_MODES = new Set(['toggle', 'always', 'none'])
-export const TOOL_PROFILE_MODELS = ['qwen3.5-4b', 'deepseek-r1-8b', 'qwen3.5-9b']
-export const TOOL_PROFILE_ALLOWED_TOOLS = new Set([
-  'read_image', 'read', 'grep', 'glob', 'im_read', 'im_history',
-  'web_fetch', 'read_mcp_resource', 'skill',
-])
-export const TOOL_PROFILE_DEFAULTS = {
-  'qwen3.5-4b': ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'],
-  'deepseek-r1-8b': ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'],
-  'qwen3.5-9b': ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'],
-}
-const SECTION_NAME_RE = /^[a-z][a-z0-9:_-]{0,79}$/
 
 export function stateDir() {
   const explicit = String(process.env.DSH_LOCAL_MODELS_STATE_DIR ?? '').trim()
@@ -32,36 +38,16 @@ export function logPath(id) {
 }
 
 export function defaultConfig() {
-  return { version: 1, enginePath: '', idleMinutes: 10, autoStartOnRequest: true, models: [], toolProfiles: {} }
-}
-
-/** 面板保存的模型工具白名单覆盖；无效条目静默丢弃，保证面板/插件不被写坏。 */
-export function normalizeToolProfiles(raw) {
-  const out = {}
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out
-  for (const key of TOOL_PROFILE_MODELS) {
-    const entry = raw[key]
-    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
-    const allow = []
-    if (Array.isArray(entry.allow)) {
-      for (const item of entry.allow) {
-        const name = String(item ?? '').trim()
-        if (TOOL_PROFILE_ALLOWED_TOOLS.has(name) && !allow.includes(name)) allow.push(name)
-      }
-    }
-    if (allow.length === 0) continue
-    const norm = { allow }
-    if (Array.isArray(entry.keepMeta)) {
-      const keepMeta = []
-      for (const item of entry.keepMeta) {
-        const name = String(item ?? '').trim()
-        if (SECTION_NAME_RE.test(name) && !keepMeta.includes(name) && keepMeta.length < 16) keepMeta.push(name)
-      }
-      if (keepMeta.length > 0) norm.keepMeta = keepMeta
-    }
-    out[key] = norm
+  return {
+    version: 1,
+    enginePath: '',
+    idleMinutes: 10,
+    autoStartOnRequest: true,
+    models: [],
+    toolProfiles: {},
+    toolPresets: [],
+    sectionPresets: [],
   }
-  return out
 }
 
 export function validateModel(input) {
@@ -172,6 +158,8 @@ export function normalizeConfig(raw) {
     autoStartOnRequest: raw.autoStartOnRequest === undefined ? true : Boolean(raw.autoStartOnRequest),
     models,
     toolProfiles: normalizeToolProfiles(raw.toolProfiles),
+    toolPresets: normalizeToolPresets(raw.toolPresets),
+    sectionPresets: normalizeSectionPresets(raw.sectionPresets),
   }
 }
 

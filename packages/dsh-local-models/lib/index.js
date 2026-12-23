@@ -3,10 +3,12 @@ import path from 'node:path'
 import { Config, resolveConfig } from './config.js'
 import { createAdapter, PROVIDER_ID } from './adapter.js'
 import { createBridgeRoutes } from './bridge.js'
+import { readCatalog } from './catalog.js'
 import { detectGpu } from './gpu.js'
-import { estimateModelVram } from './gguf.js'
+import { budgetBasis, estimateModelVram } from './gguf.js'
 import { createSupervisor } from './supervisor.js'
-import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, normalizeToolProfiles, saveConfig, stateDir, TOOL_PROFILE_MODELS, validateModel } from './store.js'
+import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, stateDir, TOOL_PROFILE_MODELS, validateModel } from './store.js'
+import { WHITELIST_MODELS } from './whitelist.js'
 
 export const name = 'dsh-local-models'
 export const inject = ['llm']
@@ -70,6 +72,10 @@ export function apply(ctx, config) {
           engineExists = false
         }
       }
+      // 预算按“没有本地模型运行时的空闲显存”估算：切换模型会先停旧再起新。
+      // 只把本插件正在运行的模型占用加回；gpu 顶层仍保留实时值供引擎卡展示。
+      const runningModel = runningModelId ? cfg.models.find((model) => model.id === runningModelId) : undefined
+      const basis = budgetBasis(gpu, runningModel ?? null)
       return {
         version: 1,
         engine: { path: enginePath, exists: engineExists, runningModelId },
@@ -77,9 +83,24 @@ export function apply(ctx, config) {
         idleMinutes: cfg.idleMinutes,
         autoStartOnRequest: cfg.autoStartOnRequest,
         toolProfiles: cfg.toolProfiles ?? {},
+        whitelist: {
+          models: WHITELIST_MODELS.map((item) => ({
+            id: item.id,
+            label: item.label,
+            defaultAllow: [...item.defaultAllow],
+            defaultKeepMeta: [...item.defaultKeepMeta],
+          })),
+          catalog: readCatalog(),
+          toolPresets: cfg.toolPresets ?? [],
+          sectionPresets: cfg.sectionPresets ?? [],
+        },
         models: cfg.models.map((model) => ({
           ...model,
-          budget: estimateModelVram(model, gpu),
+          budget: {
+            ...estimateModelVram(model, basis.gpu),
+            basisFreeMiB: basis.basisFreeMiB,
+            liveFreeMiB: basis.liveFreeMiB,
+          },
           runtime: runtimes[model.id] ?? supervisor.snapshot(model.id),
         })),
       }
@@ -129,7 +150,7 @@ export function apply(ctx, config) {
     },
 
     async saveSettings(patch) {
-      const cfg = getConfig()
+      let cfg = getConfig()
       if (patch.enginePath !== undefined) cfg.enginePath = String(patch.enginePath ?? '').trim()
       if (patch.idleMinutes !== undefined) {
         const value = Number(patch.idleMinutes)
@@ -149,18 +170,26 @@ export function apply(ctx, config) {
             } else if (typeof value !== 'object' || Array.isArray(value)) {
               throw new Error(`模型 ${key} 的工具配置必须是对象`)
             } else if (Array.isArray(value.allow) && value.allow.length === 0) {
+              // 空 allow 语义 = 删除覆盖、回退默认（面板禁止直接保存空工具集）。
               delete merged[key]
             } else {
               merged[key] = value
             }
           }
-          cfg.toolProfiles = merged
+          cfg.toolProfiles = normalizeToolProfiles(merged)
         } else {
           throw new Error('toolProfiles 必须是对象')
         }
       }
-      const saved = saveConfig(cfg)
-      cfg.toolProfiles = normalizeToolProfiles(saved.toolProfiles)
+      if (patch.toolPresets !== undefined) {
+        if (!Array.isArray(patch.toolPresets)) throw new Error('toolPresets 必须是数组')
+        cfg.toolPresets = normalizeToolPresets(patch.toolPresets)
+      }
+      if (patch.sectionPresets !== undefined) {
+        if (!Array.isArray(patch.sectionPresets)) throw new Error('sectionPresets 必须是数组')
+        cfg.sectionPresets = normalizeSectionPresets(patch.sectionPresets)
+      }
+      cfg = saveConfig(cfg)
       return this.getState()
     },
 
