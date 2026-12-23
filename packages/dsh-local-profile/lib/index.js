@@ -39,6 +39,9 @@ function catalogPath() {
   return path.join(stateDir(), 'catalog.json')
 }
 
+/** 每个说明段原文存入 catalog.json 的上限（字符）；面板预览用。 */
+const MAX_SECTION_TEXT = 20000
+
 /**
  * 生成 catalog.json 的原始结构（未做来源/中文标注，标注由 dsh-local-models 读取时完成）。
  * 由运行时工具清单 + 本步可见工具 + 系统提示词段落组成，供面板展示勾选清单。
@@ -53,10 +56,13 @@ export function buildCatalog({ installed = [], visible = [], sections = [], upda
     const name = String(section?.name ?? '').trim()
     if (!name || seenSections.has(name)) continue
     seenSections.add(name)
+    // text：置空前采集到的原文（按 MAX_SECTION_TEXT 截断），供面板「预览」展示。
+    const rawText = typeof section?.text === 'string' ? section.text : ''
     sectionList.push({
       name,
       chars: Math.max(0, Math.trunc(Number(section?.chars) || 0)),
       complete: section?.complete === true,
+      text: rawText.length > MAX_SECTION_TEXT ? rawText.slice(0, MAX_SECTION_TEXT) : rawText,
     })
   }
   return {
@@ -196,6 +202,7 @@ export function apply(ctx, config = {}) {
             name: String(section?.name ?? '').trim(),
             chars: Math.max(0, Math.trunc(Number(section?.chars) || 0)),
             complete: section?.complete === true,
+            text: typeof section?.text === 'string' ? section.text.slice(0, MAX_SECTION_TEXT) : '',
           }))
           .filter((section) => section.name)
       }
@@ -497,12 +504,13 @@ export function apply(ctx, config = {}) {
       if (visible) {
         log(`${profile.id}: visible=[${visible.join(',')}] missing=[${missing.join(',')}] extra=[${extra.join(',')}]`)
       }
-      // 在置空之前记录清单：说明段名 / 原文字数 / complete 标记；可见工具来自 toolStep。
+      // 在置空之前记录清单：说明段名 / 原文 / 原文字数 / complete 标记；可见工具来自 toolStep。
       try {
         catalogSections = sections.map((section) => ({
           name: String(section?.name ?? '').trim(),
           chars: String(section?.text ?? '').length,
           complete: section?.complete === true,
+          text: String(section?.text ?? '').slice(0, MAX_SECTION_TEXT),
         }))
         const declarations = context?.toolStep?.declarations
         if (Array.isArray(declarations)) {

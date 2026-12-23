@@ -23,7 +23,7 @@ test('annotateCatalog：来源/中文标注、locked 判定与排序；空输入
       { name: 'tool:schedule', chars: 60, complete: false }, // 后缀不是工具名的共享说明段，保留
       { name: 'tool:dsh-builtin-browser', chars: 200, complete: false }, // 独立段，保留
       { name: 'tool:pwsh-runtime', chars: 50, complete: false },
-      { name: 'context:file-reference', chars: 30, complete: false },
+      { name: 'context:file-reference', chars: 30, complete: false, text: '@ ref preview' },
       { name: 'harness:identity', chars: 400, complete: true }, // complete 段跳过
       { name: 'soul:persona', chars: 80, complete: false },
       { name: 'unknown:section', chars: 12, complete: false },
@@ -59,6 +59,8 @@ test('annotateCatalog：来源/中文标注、locked 判定与排序；空输入
   const ref = out.sections.find((section) => section.name === 'context:file-reference')
   assert.equal(ref.zh, '文件引用元信息（@ 路径说明）')
   assert.equal(ref.chars, 30)
+  assert.equal(ref.text, '@ ref preview')
+  assert.equal(out.sections.find((s) => s.name === 'unknown:section').text, '')
   assert.equal(out.sections.find((s) => s.name === 'unknown:section').sourceId, '其他')
 
   assert.deepEqual(annotateCatalog(null), { updatedAt: null, tools: [], sections: [] })

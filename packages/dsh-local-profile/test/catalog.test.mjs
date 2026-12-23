@@ -74,7 +74,7 @@ test('导出 DEFAULT_PROFILES 与 buildCatalog：默认三模型与清单结构�
     sections: [
       { name: 'tool:read', chars: 12 },
       { name: 'tool:read', chars: 99 },
-      { name: 'context:file-reference', chars: 20, complete: false },
+      { name: 'context:file-reference', chars: 20, complete: false, text: '@ paths help' },
       { name: 'x', chars: 5, complete: true },
       { name: '', chars: 1 },
     ],
@@ -89,11 +89,16 @@ test('导出 DEFAULT_PROFILES 与 buildCatalog：默认三模型与清单结构�
       { name: 'read', installed: true, visible: true },
     ],
     sections: [
-      { name: 'tool:read', chars: 12, complete: false },
-      { name: 'context:file-reference', chars: 20, complete: false },
-      { name: 'x', chars: 5, complete: true },
+      { name: 'tool:read', chars: 12, complete: false, text: '' },
+      { name: 'context:file-reference', chars: 20, complete: false, text: '@ paths help' },
+      { name: 'x', chars: 5, complete: true, text: '' },
     ],
   })
+  // 原文按 20000 字截断保存
+  const longText = 'y'.repeat(25000)
+  const capped = buildCatalog({ sections: [{ name: 'long:section', chars: 25000, text: longText }] })
+  assert.equal(capped.sections[0].text.length, 20000)
+  assert.equal(capped.sections[0].chars, 25000)
 })
 
 test('面板覆盖：keepMeta: [] 表示撤回全部独立说明段（context:file-reference 也被置空）', async (t) => {
@@ -198,6 +203,8 @@ test('catalog 采集：apply 先写工具清单，assemble 后补可见工具与
   ])
   assert.deepEqual(next.sections.map((s) => s.name), ['tool:read', 'context:file-reference', 'harness:identity', 'complete:one'])
   assert.equal(next.sections[0].chars, 'read guidance body'.length, '置空前的原始字数')
+  assert.equal(next.sections[0].text, 'read guidance body', '置空前的原文保存给面板预览')
+  assert.equal(next.sections[1].text, '@ paths')
   assert.equal(next.sections[1].chars, '@ paths'.length)
   assert.equal(next.sections[2].chars, 400)
   assert.equal(next.sections[3].complete, true)

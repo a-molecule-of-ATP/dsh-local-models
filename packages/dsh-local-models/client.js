@@ -196,7 +196,10 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-tool input:checked::after, .dsh-lm-sec-row input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .dsh-lm-tool input:disabled { cursor: default; }
 .dsh-lm-sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 2px 12px; }
-.dsh-lm-sec-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 7px; cursor: pointer; min-width: 0; }
+.dsh-lm-sec-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px; min-width: 0; }
+.dsh-lm-sec-label { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; cursor: pointer; }
+.dsh-lm-sec-preview { flex: none; font: inherit; font-size: 11px; line-height: 1.4; padding: 2px 8px; border-radius: 999px; cursor: pointer; color: var(--dsw-alias-label-secondary); background: transparent; border: 1px solid var(--dsw-alias-border-l2); }
+.dsh-lm-sec-preview:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-secondary); }
 .dsh-lm-sec-row:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
 .dsh-lm-sec-row code { font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 .dsh-lm-sec-chars { flex: none; font-size: 10.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
@@ -204,6 +207,14 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-action-state { margin-left: auto; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .dsh-lm-action-state.is-dirty { color: var(--dsw-alias-state-warn-primary); }
 .dsh-lm-action-state.is-saved { color: var(--dsw-alias-state-success-primary); }
+.dsh-lm-modal-mask { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 28px; background: rgba(0, 0, 0, .55); }
+.dsh-lm-modal { display: flex; flex-direction: column; width: min(820px, 100%); max-height: 82vh; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, .5); overflow: hidden; }
+.dsh-lm-modal-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); flex-wrap: wrap; }
+.dsh-lm-modal-title { display: flex; align-items: baseline; gap: 8px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
+.dsh-lm-modal-title code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.dsh-lm-modal-meta { flex: none; font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.dsh-lm-modal-body { margin: 0; padding: 14px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-primary); }
+.dsh-lm-modal-empty { padding: 22px 16px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
 `
 
     function describeError(error) {
@@ -398,7 +409,7 @@ const LOCAL_MODELS_MODULE = {
               locked: item.locked === true,
             }
           }
-          return { ...base, chars: finiteNumber(item.chars) || 0 }
+          return { ...base, chars: finiteNumber(item.chars) || 0, text: asString(item.text) }
         }).filter(Boolean)
       }
       const normalizePresets = (list, field) => {
@@ -854,6 +865,7 @@ const LOCAL_MODELS_MODULE = {
       const [onlyChecked, setOnlyChecked] = React.useState(false)
       const [collapsed, setCollapsed] = React.useState({})
       const [presetEditor, setPresetEditor] = React.useState(null)
+      const [previewSection, setPreviewSection] = React.useState(null)
 
       const busyRef = React.useRef(null)
       const seqRef = React.useRef(0)
@@ -1425,7 +1437,7 @@ const LOCAL_MODELS_MODULE = {
           .filter((name) => !catalogNames.has(name))
           .map((name) => (isTool
             ? { name, zh: '', sourceId: MISSING_GROUP_ID, sourceLabel: '已选', kind: 'plugin', installed: false, visible: false, locked: false, missing: true }
-            : { name, zh: '', sourceId: MISSING_GROUP_ID, sourceLabel: '已选', kind: 'plugin', chars: 0, missing: true }))
+            : { name, zh: '', sourceId: MISSING_GROUP_ID, sourceLabel: '已选', kind: 'plugin', chars: 0, text: '', missing: true }))
         const allItems = [...catalogItems, ...missingItems]
         const groups = groupItems(allItems)
         const usedGroups = groups.filter((group) => group.items.length > 0)
@@ -1505,24 +1517,39 @@ const LOCAL_MODELS_MODULE = {
           }
           return h('div', { className: 'dsh-lm-sec-grid' }, items.map((item) => {
             const on = selectedSet.has(item.name)
+            const text = typeof item.text === 'string' ? item.text : ''
+            const hasPreview = !item.missing && (item.chars > 0 || text.length > 0)
             return h(
-              'label',
+              'div',
               {
                 key: item.name,
                 className: 'dsh-lm-sec-row',
                 title: item.name + (item.zh ? ' — ' + item.zh : ''),
                 'data-section': item.name,
               },
-              h('input', {
-                type: 'checkbox',
-                checked: on,
-                disabled: busyAny,
-                'aria-label': '保留说明段：' + item.name,
-                onChange: (event) => setSectionChecked(item.name, !!(event && event.target && event.target.checked)),
-              }),
-              h('code', null, item.name),
-              item.zh ? h('span', { className: 'dsh-lm-zh' }, item.zh) : null,
-              item.chars > 0 ? h('span', { className: 'dsh-lm-sec-chars' }, item.chars + ' 字') : null,
+              h(
+                'label',
+                { className: 'dsh-lm-sec-label' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: on,
+                  disabled: busyAny,
+                  'aria-label': '保留说明段：' + item.name,
+                  onChange: (event) => setSectionChecked(item.name, !!(event && event.target && event.target.checked)),
+                }),
+                h('code', null, item.name),
+                item.zh ? h('span', { className: 'dsh-lm-zh' }, item.zh) : null,
+                item.chars > 0 ? h('span', { className: 'dsh-lm-sec-chars' }, item.chars + ' 字') : null,
+              ),
+              hasPreview
+                ? h('button', {
+                    type: 'button',
+                    className: 'dsh-lm-sec-preview',
+                    title: '预览该说明段的原文（置空前采集）',
+                    'data-preview': item.name,
+                    onClick: () => setPreviewSection({ name: item.name, zh: item.zh || '', chars: item.chars || 0, text }),
+                  }, '预览')
+                : null,
             )
           }))
         }
@@ -1589,7 +1616,7 @@ const LOCAL_MODELS_MODULE = {
         const title = isTool ? '允许的工具' : '保留的说明段'
         const hintText = isTool
           ? '按模型限制可见工具；组头复选框可整组全选 / 清空；勾选后自动保留对应的 tool:<name> 说明段'
-          : '插件独立注册到系统提示词的说明段；取消勾选 = 置空文本撤回；工具对应的 tool:<name> 段跟随工具勾选自动保留'
+          : '插件独立注册到系统提示词的说明段；取消勾选 = 置空文本撤回；点「预览」看采集到的原文；工具对应的 tool:<name> 段跟随工具勾选自动保留'
         const userPresets = isTool ? whitelist.toolPresets : whitelist.sectionPresets
         const builtins = isTool ? TOOL_PRESETS : SECTION_PRESETS
         let hintNode = null
@@ -1958,6 +1985,43 @@ const LOCAL_MODELS_MODULE = {
           )
         : null
 
+      const previewModal = previewSection === null
+        ? null
+        : h(
+            'div',
+            {
+              className: 'dsh-lm-modal-mask',
+              onClick: (event) => {
+                if (event.target === event.currentTarget) setPreviewSection(null)
+              },
+            },
+            h(
+              'div',
+              {
+                className: 'dsh-lm-modal',
+                role: 'dialog',
+                'aria-modal': 'true',
+                'aria-label': '说明段预览：' + previewSection.name,
+                'data-role': 'section-preview',
+              },
+              h(
+                'div',
+                { className: 'dsh-lm-modal-head' },
+                h(
+                  'div',
+                  { className: 'dsh-lm-modal-title' },
+                  h('code', null, previewSection.name),
+                  previewSection.zh ? h('span', { className: 'dsh-lm-muted' }, previewSection.zh) : null,
+                ),
+                h('span', { className: 'dsh-lm-modal-meta' }, (previewSection.chars || previewSection.text.length) + ' 字'),
+                h('button', { type: 'button', className: 'dsh-lm-btn sm', onClick: () => setPreviewSection(null) }, '关闭'),
+              ),
+              previewSection.text
+                ? h('pre', { className: 'dsh-lm-modal-body' }, previewSection.text)
+                : h('div', { className: 'dsh-lm-modal-empty' }, '尚未采集到该说明段的原文：用本地模型发一条消息后，再点「刷新清单」采集。'),
+            ),
+          )
+
       return h(
         'div',
         { className: 'dsh-lm-page' },
@@ -1973,6 +2037,7 @@ const LOCAL_MODELS_MODULE = {
         settingsCard,
         ...whitelistCards,
         actionBar,
+        previewModal,
       )
     }
 

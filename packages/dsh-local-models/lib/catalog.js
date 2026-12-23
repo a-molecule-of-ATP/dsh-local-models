@@ -91,6 +91,7 @@ export function annotateCatalog(raw) {
       sourceLabel: meta.sourceLabel,
       kind: meta.kind,
       chars: Number.isFinite(Number(item?.chars)) ? Math.max(0, Math.trunc(Number(item.chars))) : 0,
+      text: typeof item?.text === 'string' ? item.text : '',
       complete: false,
     })
   }

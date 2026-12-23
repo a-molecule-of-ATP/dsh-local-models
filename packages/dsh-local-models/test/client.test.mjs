@@ -318,7 +318,7 @@ function sampleCatalog() {
       { name: 'dsh_browser_open', zh: '打开或复用页面', sourceId: 'dsh-builtin-browser', sourceLabel: '第三方插件 · 浏览器自动化', kind: 'plugin', installed: true, visible: true, locked: false },
     ],
     sections: [
-      { name: 'context:file-reference', zh: '文件引用元信息（@ 路径说明）', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', chars: 30 },
+      { name: 'context:file-reference', zh: '文件引用元信息（@ 路径说明）', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', chars: 30, text: '@ paths help text' },
       { name: 'harness:identity', zh: 'Harness 身份声明', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', chars: 400 },
       { name: 'tool:dsh-builtin-browser', zh: '内置浏览器工具说明', sourceId: 'dsh-builtin-browser', sourceLabel: '第三方插件 · 浏览器自动化', kind: 'plugin', chars: 200 },
     ],
@@ -1207,4 +1207,35 @@ test('读取失败与异常 state：显示错误提示、连接中断标记，�
   buttonByText(client.tree(), '关闭').props.onClick()
   await flush()
   assert.equal(client.text().includes('磁盘写入失败'), false)
+})
+
+test('说明段预览：点「预览」弹窗显示原文；关闭按钮可关闭；无原文时给出采集提示', async () => {
+  const client = await bootClient()
+  const findPreview = (tree, name) => findAll(sectionLabel(tree, name), (n) => n.type === 'button' && textOf(n) === '预览')[0]
+  const previewBtn = findPreview(client.tree(), 'context:file-reference')
+  assert.ok(previewBtn, '说明段行应有「预览」按钮')
+  previewBtn.props.onClick()
+  await flush()
+  let dialog = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'section-preview')[0]
+  assert.ok(dialog, '应弹出预览对话框')
+  assert.match(textOf(dialog), /context:file-reference/)
+  assert.match(textOf(dialog), /@ paths help text/)
+  assert.match(textOf(dialog), /30 字/)
+  const closeBtn = findAll(dialog, (n) => n.type === 'button' && textOf(n) === '关闭')[0]
+  assert.ok(closeBtn, '对话框应有「关闭」')
+  closeBtn.props.onClick()
+  await flush()
+  assert.equal(findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'section-preview').length, 0, '关闭后弹窗消失')
+
+  // 只有字数、没采集到原文的说明段：预览给提示
+  findPreview(client.tree(), 'tool:dsh-builtin-browser').props.onClick()
+  await flush()
+  dialog = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'section-preview')[0]
+  assert.match(textOf(dialog), /尚未采集到该说明段的原文/)
+  // 点遮罩关闭
+  const mask = findAll(client.tree(), (n) => n.props && n.props.className === 'dsh-lm-modal-mask')[0]
+  const sameTarget = {}
+  mask.props.onClick({ target: sameTarget, currentTarget: sameTarget })
+  await flush()
+  assert.equal(findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'section-preview').length, 0)
 })
