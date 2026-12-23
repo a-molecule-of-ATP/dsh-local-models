@@ -6,6 +6,7 @@ import { createBridgeRoutes } from './bridge.js'
 import { readCatalog } from './catalog.js'
 import { detectGpu } from './gpu.js'
 import { budgetBasis, estimateModelVram } from './gguf.js'
+import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
 import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, stateDir, TOOL_PROFILE_MODELS, validateModel } from './store.js'
 import { WHITELIST_MODELS } from './whitelist.js'
@@ -19,6 +20,7 @@ export function apply(ctx, config) {
   const log = (line) => {
     try {
       fs.mkdirSync(stateDir(), { recursive: true })
+      rotateIfLarge(pluginLog(), 2 * 1024 * 1024)
       fs.appendFileSync(pluginLog(), `[${new Date().toISOString()}] ${line}\n`, 'utf8')
     } catch {
       /* logging must never break the plugin */

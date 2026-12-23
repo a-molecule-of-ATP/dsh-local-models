@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
+import { rotateIfLarge } from './logrotate.js'
 import { logPath, stateDir } from './store.js'
 
 function freePort() {
@@ -145,6 +146,7 @@ export function createSupervisor({ getEnginePath }) {
     const dir = path.join(stateDir(), 'logs')
     fs.mkdirSync(dir, { recursive: true })
     const logFile = logPath(model.id)
+    rotateIfLarge(logFile, 5 * 1024 * 1024)
     const logStream = fs.createWriteStream(logFile, { flags: 'a' })
     const args = buildLaunchArgs(model, port)
     logStream.write(`\n[${new Date().toISOString()}] spawn ${enginePath} ${args.join(' ')}\n`)
