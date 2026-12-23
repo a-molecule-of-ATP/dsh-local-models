@@ -3,7 +3,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-23）：Phase 1、Phase 2 的显存预算/完整模型设置、Phase 3 精简层与新版面板均已完成，测试 140/140 通过；引擎下载与 GGUF/Ollama 导入仍待后续。**
+> **当前状态（2026-12-24）：Phase 1、Phase 2 的显存预算/完整模型设置、Phase 3 精简层与新版面板均已完成；引擎托管下载/校验/安装后端（P0-1）已落地（面板入口待接），测试 159/159 通过；GGUF/Ollama 导入与「新增模型」（P0-2）仍待做。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)。
 

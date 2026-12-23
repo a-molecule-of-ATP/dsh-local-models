@@ -19,6 +19,7 @@ node scripts/seed-dev-state.mjs --apply
 - 配置：`${DSH_HOME:-~/.dsh}/local-models/config.json`
 - 清单：`${DSH_HOME:-~/.dsh}/local-models/catalog.json`（由 `dsh-local-profile` 写入，面板读取）
 - 日志：`${DSH_HOME:-~/.dsh}/local-models/logs/<id>.log`（启动前超 5 MiB 轮转）、`plugin.log`（超 2 MiB 轮转）
+- 托管引擎：`<stateDir>/runtime/<dirName>/`（如 `b13526-cuda13.5-x64`）；`.downloads/` 存 zip 与 `.part`（可续传），`.install.json` 为安装完成标记
 - 测试可用 `DSH_LOCAL_MODELS_STATE_DIR` 覆盖状态目录。
 
 ```json
@@ -123,6 +124,17 @@ node scripts/seed-dev-state.mjs --apply
   `恢复默认` 发送 `{ toolProfiles: { [模型]: null } }` 删除覆盖；`刷新清单` 重新拉 `/state`。保存后 `dsh-local-profile` 在下个轮询周期热生效，无需重启 DSH。
 - **样式约束**：`client.js` 只注入 `.dsh-lm-*` 作用域 CSS，仅使用 12 个已核实的 `--dsw-alias-*` 令牌；禁用原生 `<select>/<option>`；内联 style 只用于预算条宽度百分比。
 
+## 引擎托管下载（P0-1 后端）
+
+- **静态版本表** `lib/engine-plans.js`：release `b13526`，三种后端——`cuda13.5`（推荐，主包 240,449,213 B + cudart 426,314,199 B，sha256 写死）、`vulkan`（31,107,162 B）、`cpu`（27,726,376 B）；资产含官方下载 URL、GitHub asset id / API 端点、必需文件列表。运行时不查 GitHub API。
+- **下载通道** `lib/engine-download.js`：Windows 调 `System32\curl.exe`（继承系统代理 env）；每个资产按「API 资产端点（`Accept: application/octet-stream`，经代理更稳）→ 浏览器下载地址」尝试；带代理全部失败时用 `--noproxy *` 直连重试一轮。`.part` 断点续传（`-C -`），轮询文件大小上报进度；完成后校验大小 + sha256，不匹配删坏文件并整体重试 1 次；取消保留 `.part`。
+  2026-12-24 实测：当前本机代理拦截 `github.com`，但 API 资产端点 → `release-assets.githubusercontent.com` 可用；CPU 包真实下载 4.1s 完成、sha256 与静态表一致。
+- **解压与安装** `lib/engine-install.js`：`System32\tar.exe`（bsdtar 3.8.9）先 `-tf` / `-tvf` 列出条目，拒绝绝对路径、`..`、反斜杠、空字节、符号/硬链接条目；解压到 `runtime/.tmp-*` → 校验 `requiredFiles` → 写 `.install.json` → 清理无效旧目录后原子 rename 为 `runtime/<version>-<backend>-x64/`；失败/取消清理临时目录（保留 `.downloads/`）。已有有效安装（标记与文件均匹配）直接复用，不联网、不重解压。
+- **状态与任务** `lib/engine-manager.js`：单任务互斥，`state.engine` 增加
+  `managed: [{version, backend, dirName, dir, exePath, valid, installedAt}]`、`job: null | {id, state, version, backend, asset, received, total, completedBytes, totalBytes, percent, resumed, direct, via, dir, exePath, enginePath, error:{code,message}|null, startedAt, finishedAt}`、`backends: [...摘要]`。
+  `state` 为 `checking / downloading / extracting / done / error / canceled`。安装成功仅当当前 `enginePath` 为空或文件不存在时自动写入托管 `llama-server.exe`（不覆盖用户已有有效引擎）；错误 code 如 `ENGINE_DISK_FULL / ENGINE_DOWNLOAD_FAILED / ENGINE_DOWNLOAD_CANCELED / ENGINE_ARCHIVE_HASH_MISMATCH / ENGINE_ARCHIVE_SIZE_MISMATCH / ENGINE_ARCHIVE_UNSAFE / ENGINE_INSTALL_INCOMPLETE`。
+- **面板入口待接**：UI 冻结期间未加按钮；接入设计见工作区 `UI未处理事项.md` §3（下载确认、进度、sha 校验、失败提示、引擎卡更新）。
+
 ## 插件页 bridge
 
 全部为 POST JSON 请求，`auth: 'anonymous'` + 回环/Host/Origin 校验；非本机请求返回 403。
@@ -135,6 +147,8 @@ node scripts/seed-dev-state.mjs --apply
 | `/api/dsh-local-models/save-model` | `{model}` | 新增/覆盖模型卡 |
 | `/api/dsh-local-models/delete-model` | `{id}` | 停止并删除配置（不删 GGUF） |
 | `/api/dsh-local-models/save-settings` | `{enginePath?, idleMinutes?, autoStartOnRequest?, toolProfiles?, toolPresets?, sectionPresets?}` | 保存全局设置 / 白名单覆盖（按模型键合并，`null` 删除）/ 预设（整体替换） |
+| `/api/dsh-local-models/engine-install` | `{confirm: true, version?, backend?}` | 后台下载/校验/解压托管引擎；`confirm` 非 `true` 拒绝；同一时刻仅一个任务；进度读 `state.engine.job` |
+| `/api/dsh-local-models/engine-cancel` | `{}` | 取消进行中的引擎任务（保留 `.part` 与已下载 zip，可续传） |
 | `/api/dsh-local-models/log-tail` | `{id, bytes?}` | 读取日志尾部 |
 
 成功：`{ "ok": true, ... }`；业务错误：`{ "ok": false, "error": "..." }`。
@@ -143,7 +157,7 @@ node scripts/seed-dev-state.mjs --apply
 
 - **插件页没有「本地模型」标签**：确认 `dsh.profile.bundles` 含 `dsh-local-models`，profile 目录执行过 `pnpm install`，并重启 DSH。
 - **启动报找不到引擎**：在标签页全局设置或 `config.json` 填写 `llama-server.exe` 绝对路径。
-- **CUDA 未生效**：当前插件不会自动下载 cudart；请使用 Phase 0 验证过的完整 llama.cpp CUDA 构建（主包 + cudart）。
+- **CUDA 未生效**：优先用托管下载（`engine-install`，CUDA 13.5 自动包含主包 + cudart 并校验 sha256）；手动引擎请确认同时放了 `ggml-cuda.dll` 与 `cublas64_13.dll / cublasLt64_13.dll / cudart64_13.dll`。面板下载入口尚未接（UI 冻结），当前可经 bridge 或后续 UI 触发。
 - **模型启动了但请求失败**：查看标签页错误提示与 `logs/<id>.log`；确认端口为回环、模型文件存在、显存足够。
 - **带透明图片被省略**：插件内没有可解析的 `sharp`；当前会退化为文本占位，不会让整次对话失败。
 - **改了上下文但运行状态没变**：保存模型会先停止该模型，再写入新配置；下次启动按新 `-c` 生效，不会静默重启。
@@ -156,4 +170,4 @@ npm run verify
 node packages/dsh-local-models/test/verify.mjs
 ```
 
-覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期。测试只使用临时目录与随机回环端口，不启动真实模型。
+覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期，以及引擎静态表/下载回退与续传/哈希校验/zip 安全校验/安装标记与清理/单任务 job 控制器（`engine.test.mjs` 13 项、`engine-manager.test.mjs` 5 项）。测试只使用临时目录与随机回环端口，不启动真实模型。

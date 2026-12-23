@@ -164,6 +164,14 @@ function makeStub(overrides = {}) {
       calls.push(['saveSettings', patch])
       return sampleState
     },
+    async startEngineInstall(payload) {
+      calls.push(['startEngineInstall', payload])
+      return sampleState
+    },
+    async cancelEngineInstall() {
+      calls.push(['cancelEngineInstall'])
+      return sampleState
+    },
     async logTail(id, bytes) {
       calls.push(['logTail', id, bytes])
       return 'log tail text'
@@ -178,6 +186,8 @@ test('createBridgeHandlers：路由集合与契约一致', () => {
   const handlers = createBridgeHandlers(manager)
   assert.deepEqual(Object.keys(handlers).sort(), [
     'delete-model',
+    'engine-cancel',
+    'engine-install',
     'log-tail',
     'save-model',
     'save-settings',
@@ -224,6 +234,11 @@ test('createBridgeHandlers：各路由成功返回契约规定的 data 形状', 
   assert.deepEqual(await handlers['save-settings'](patch), { state: sampleState })
   assert.deepEqual(calls.at(-1), ['saveSettings', patch])
 
+  assert.deepEqual(await handlers['engine-install']({ confirm: true, backend: 'cpu' }), { state: sampleState })
+  assert.deepEqual(calls.at(-1), ['startEngineInstall', { confirm: true, backend: 'cpu' }])
+  assert.deepEqual(await handlers['engine-cancel']({}), { state: sampleState })
+  assert.deepEqual(calls.at(-1), ['cancelEngineInstall'])
+
   assert.deepEqual(await handlers['log-tail']({ id: 'qwen3.5-4b' }), { text: 'log tail text' })
   assert.deepEqual(calls.at(-1), ['logTail', 'qwen3.5-4b', undefined])
   assert.deepEqual(await handlers['log-tail']({ id: 'qwen3.5-4b', bytes: 2048 }), { text: 'log tail text' })
@@ -259,6 +274,12 @@ test('createBridgeHandlers：manager 抛业务错误时 handler 以 Error 拒绝
     async saveSettings() {
       throw new Error('boom:saveSettings')
     },
+    async startEngineInstall() {
+      throw new Error('boom:startEngineInstall')
+    },
+    async cancelEngineInstall() {
+      throw new Error('boom:cancelEngineInstall')
+    },
     async logTail() {
       throw new Error('boom:logTail')
     },
@@ -271,6 +292,8 @@ test('createBridgeHandlers：manager 抛业务错误时 handler 以 Error 拒绝
     ['save-model', () => handlers['save-model']({ model: { id: 'm1' } }), /boom:saveModel/],
     ['delete-model', () => handlers['delete-model']({ id: 'm1' }), /boom:deleteModel/],
     ['save-settings', () => handlers['save-settings']({ idleMinutes: 5 }), /boom:saveSettings/],
+    ['engine-install', () => handlers['engine-install']({ confirm: true }), /boom:startEngineInstall/],
+    ['engine-cancel', () => handlers['engine-cancel']({}), /boom:cancelEngineInstall/],
     ['log-tail', () => handlers['log-tail']({ id: 'm1' }), /boom:logTail/],
   ]
   for (const [name, invoke, pattern] of cases) {
@@ -352,7 +375,7 @@ function rawRequest(port, { method = 'POST', path, headers = {}, body }) {
 test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正确', { skip: !createBridgeRoutes && '当前 lib/bridge.js 未导出 createBridgeRoutes' }, () => {
   const { manager } = makeStub()
   const routes = createBridgeRoutes(manager)
-  assert.equal(routes.length, 7)
+  assert.equal(routes.length, 9)
   for (const route of routes) {
     assert.equal(route.kind, 'exact')
     assert.equal(route.auth, 'anonymous')
@@ -361,6 +384,8 @@ test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正�
   }
   assert.deepEqual(routes.map((r) => r.path).sort(), [
     'delete-model',
+    'engine-cancel',
+    'engine-install',
     'log-tail',
     'save-model',
     'save-settings',
@@ -464,4 +489,13 @@ test('createBridgeRoutes HTTP：200 成功 / 业务错误 200 {ok:false} / 405 /
   })
   assert.equal(legit.status, 200)
   assert.deepEqual(legit.json, { ok: true, text: 'log tail text' })
+})
+
+test('createBridgeHandlers：engine-install 必须 confirm:true，缺确认不调用 manager', async () => {
+  const { manager, calls } = makeStub()
+  const handlers = createBridgeHandlers(manager)
+  for (const payload of [{}, { backend: 'cpu' }, { confirm: false, backend: 'cpu' }, undefined, null]) {
+    await assert.rejects(() => handlers['engine-install'](payload), /confirm: true/)
+  }
+  assert.equal(calls.length, 0, '未确认不应触发下载任务')
 })

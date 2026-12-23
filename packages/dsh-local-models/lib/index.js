@@ -8,6 +8,9 @@ import { detectGpu } from './gpu.js'
 import { budgetBasis, estimateModelVram } from './gguf.js'
 import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
+import { listEngineBackends } from './engine-plans.js'
+import { createEngineManager } from './engine-manager.js'
+import { runtimeRoot } from './engine-install.js'
 import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, stateDir, TOOL_PROFILE_MODELS, validateModel } from './store.js'
 import { WHITELIST_MODELS } from './whitelist.js'
 
@@ -47,6 +50,17 @@ export function apply(ctx, config) {
   const lastUsed = new Map()
   let disposed = false
 
+  const engineManager = createEngineManager({
+    getConfig,
+    log,
+    saveEnginePath: (exePath) => {
+      const cfg = getConfig()
+      cfg.enginePath = exePath
+      saveConfig(cfg)
+      log(`enginePath updated to managed runtime: ${exePath}`)
+    },
+  })
+
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
 
   const stopOtherModels = async (exceptId) => {
@@ -80,7 +94,15 @@ export function apply(ctx, config) {
       const basis = budgetBasis(gpu, runningModel ?? null)
       return {
         version: 1,
-        engine: { path: enginePath, exists: engineExists, runningModelId },
+        engine: {
+          path: enginePath,
+          exists: engineExists,
+          runningModelId,
+          runtimeRoot: runtimeRoot(),
+          managed: engineManager.managed(),
+          job: engineManager.snapshot(),
+          backends: listEngineBackends(),
+        },
         gpu,
         idleMinutes: cfg.idleMinutes,
         autoStartOnRequest: cfg.autoStartOnRequest,
@@ -148,6 +170,20 @@ export function apply(ctx, config) {
       if (cfg.models.length === before) throw new Error(`没有这个模型：${id}`)
       saveConfig(cfg)
       notifyModelsUpdated()
+      return this.getState()
+    },
+
+    async startEngineInstall(payload = {}) {
+      engineManager.start({
+        version: payload?.version,
+        backend: payload?.backend,
+        confirm: payload?.confirm === true,
+      })
+      return this.getState()
+    },
+
+    async cancelEngineInstall() {
+      engineManager.cancel()
       return this.getState()
     },
 
@@ -351,6 +387,7 @@ export function apply(ctx, config) {
     if (disposed) return
     disposed = true
     clearInterval(idleTimer)
+    engineManager.dispose()
     void supervisor.stopAll().catch(() => {})
     try {
       if (typeof registration === 'function') registration()

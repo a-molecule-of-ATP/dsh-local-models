@@ -93,7 +93,7 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
       defaultEffort: 'off',
     })
 
-    assert.equal(routes.length, 7, '应注册 7 条 bridge 路由')
+    assert.equal(routes.length, 9, '应注册 9 条 bridge 路由')
     for (const route of routes) {
       assert.equal(route.kind, 'exact')
       assert.equal(route.auth, 'anonymous')
@@ -101,6 +101,8 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
     }
     assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/state'))
     assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/save-model'))
+    assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/engine-install'))
+    assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/engine-cancel'))
   } finally {
     for (const dispose of cleanups) {
       try {
@@ -174,6 +176,11 @@ test('save-settings：toolProfiles 覆盖与恢复默认写回 config.json', asy
     assert.deepEqual(state.state.whitelist.catalog, { updatedAt: null, tools: [], sections: [] })
     assert.deepEqual(state.state.whitelist.toolPresets, [])
     assert.deepEqual(state.state.whitelist.sectionPresets, [])
+    assert.equal(state.state.engine.path, '')
+    assert.deepEqual(state.state.engine.managed, [])
+    assert.equal(state.state.engine.job, null)
+    assert.deepEqual(state.state.engine.backends.map((item) => item.id), ['cuda13.5', 'vulkan', 'cpu'])
+    assert.equal(state.state.engine.backends[0].assets.length, 2)
 
     // 预设整体替换 + 同名覆盖 + 非法项过滤
     const presets = await post({

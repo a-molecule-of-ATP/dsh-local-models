@@ -83,4 +83,4 @@
 node packages/dsh-local-profile/test/verify.mjs
 ```
 
-覆盖：三模型默认工具集、白名单/动态收紧、`keepMeta: []`、catalog 写入与置空前原始字数、配置变化才触发轮询、面板覆盖热更新；另有运行包内的跨包默认值一致性测试。当前精简层 22 项（`profile.test.mjs` 18 + `catalog.test.mjs` 4）。
+覆盖：三模型默认工具集、白名单/动态收紧、`keepMeta: []`、catalog 写入与置空前原始字数、配置变化才触发轮询、面板覆盖热更新；另有运行包内的跨包默认值一致性测试。当前精简层 23 项（`profile.test.mjs` 18 + `catalog.test.mjs` 5）。

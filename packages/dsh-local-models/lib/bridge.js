@@ -99,6 +99,11 @@ export function createBridgeHandlers(manager) {
     'save-model': async (payload) => ({ state: await manager.saveModel(payload?.model) }),
     'delete-model': async (payload) => ({ state: await manager.deleteModel(String(payload?.id ?? '').trim()) }),
     'save-settings': async (payload) => ({ state: await manager.saveSettings(payload ?? {}) }),
+    'engine-install': async (payload) => {
+      if (payload?.confirm !== true) throw new Error('下载引擎前需要用户确认（confirm: true）')
+      return { state: await manager.startEngineInstall(payload ?? {}) }
+    },
+    'engine-cancel': async () => ({ state: await manager.cancelEngineInstall() }),
     'log-tail': async (payload) => ({ text: await manager.logTail(String(payload?.id ?? '').trim(), payload?.bytes) }),
   }
 }
