@@ -184,6 +184,30 @@ export function apply(ctx, config = {}) {
   let lastCatalogSignature = ''
   let catalogWarned = false
 
+  // DSH 重启后先把上一次采集到的说明段清单 / 可见工具读回来作为基线：
+  // 说明段只能由 system-prompt/assemble 重新采集，若起点是空数组，
+  // 启动时的首采（refreshInstalledTools）会把磁盘上已有的清单冲成空。
+  try {
+    const saved = JSON.parse(fs.readFileSync(catalogPath(), 'utf8'))
+    if (saved && saved.version === 1) {
+      if (Array.isArray(saved.sections)) {
+        catalogSections = saved.sections
+          .map((section) => ({
+            name: String(section?.name ?? '').trim(),
+            chars: Math.max(0, Math.trunc(Number(section?.chars) || 0)),
+            complete: section?.complete === true,
+          }))
+          .filter((section) => section.name)
+      }
+      if (Array.isArray(saved.tools)) {
+        catalogVisible = saved.tools
+          .filter((tool) => tool && tool.visible === true)
+          .map((tool) => String(tool.name ?? '').trim())
+          .filter(Boolean)
+      }
+    }
+  } catch { /* 首次运行或文件不可读：从空清单开始 */ }
+
   const readInstalledToolNames = () => {
     try {
       const service = ctx.tools

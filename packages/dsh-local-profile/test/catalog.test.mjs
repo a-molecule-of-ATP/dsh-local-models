@@ -120,6 +120,37 @@ test('面板覆盖：keepMeta: [] 表示撤回全部独立说明段（context:fi
   ctx.dispose()
 })
 
+test('catalog 重启保留：上次采集的说明段与可见工具在 apply 时恢复，不被启动首采冲空', async (t) => {
+  const dir = withIsolatedState(t, 'dsh-lp-catalog-reseed-')
+  const file = path.join(dir, 'catalog.json')
+  fs.writeFileSync(file, JSON.stringify({
+    version: 1,
+    updatedAt: '2026-12-23T14:11:00.000Z',
+    tools: [
+      { name: 'cua_run_code', installed: false, visible: true },
+      { name: 'read', installed: true, visible: true },
+    ],
+    sections: [
+      { name: 'tool:read', chars: 18, complete: false },
+      { name: 'context:file-reference', chars: 7, complete: false },
+    ],
+  }), 'utf8')
+  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
+  const ctx = makeCtx([made.agent])
+  ctx.tools = { getAll: () => [{ name: 'read' }, { name: 'grep' }] }
+  apply(ctx, { enabled: true, logPath: path.join(dir, 'profile.log') })
+  await sleep(220)
+  const next = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.deepEqual(next.sections.map((s) => s.name), ['tool:read', 'context:file-reference'])
+  assert.equal(next.sections[0].chars, 18)
+  assert.deepEqual(next.tools, [
+    { name: 'cua_run_code', installed: false, visible: true },
+    { name: 'grep', installed: true, visible: false },
+    { name: 'read', installed: true, visible: true },
+  ])
+  ctx.dispose()
+})
+
 test('catalog 采集：apply 先写工具清单，assemble 后补可见工具与说明段原始字数（置空前）', async (t) => {
   const dir = withIsolatedState(t, 'dsh-lp-catalog-')
   const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
