@@ -23,11 +23,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-/** 已有 GGUF 的位置（与 docs/CONTRACT-phase1.md 一致）。 */
+/** 已有 GGUF 的位置（与 docs/archive/CONTRACT-phase1.md 一致）。 */
 const MODEL_DIR = 'C:/Users/a_mol/WorkBuddy/2026-12-19-18-49-26/.poc/models'
 const ENGINE_PATH = 'D:/llama-poc/engine/llama-server.exe'
 
-/** 开发用配置：整文件写入，字段与 docs/CONTRACT-phase1.md §1 对齐。 */
+/** 开发用配置：整文件写入，字段与 docs/archive/CONTRACT-phase1.md §1 对齐。 */
 const DEV_CONFIG = {
   version: 1,
   enginePath: ENGINE_PATH,

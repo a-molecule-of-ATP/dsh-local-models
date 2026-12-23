@@ -3,8 +3,8 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-23）：Phase 1、Phase 2 的显存预算/完整模型设置、Phase 3 精简层与新版面板均已完成，测试 137/137 通过；引擎下载与 GGUF/Ollama 导入仍待后续。**
-> 实现契约见 [`docs/CONTRACT-phase1.md`](docs/CONTRACT-phase1.md)（Phase 1 历史契约），阶段报告见 [`docs/phase1-report.md`](docs/phase1-report.md)；
+> **当前状态（2026-12-23）：Phase 1、Phase 2 的显存预算/完整模型设置、Phase 3 精简层与新版面板均已完成，测试 140/140 通过；引擎下载与 GGUF/Ollama 导入仍待后续。**
+> 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)。
 
 ## 两个插件包
@@ -38,8 +38,7 @@ dsh-local-models/
 │  └─ release.mjs                  verify + 打包两个 tgz 到 dist/ 并校验内容（默认 dry-run）
 ├─ dist/                           发布产物（*.tgz + SHA256SUMS，已 gitignore）
 ├─ docs/
-│  ├─ CONTRACT-phase1.md           Phase 1 契约（历史，只读）
-│  ├─ phase1-report.md             Phase 1 报告
+│  ├─ archive/                     历史文档（Phase 1 契约与报告，只读）
 │  └─ ui-preview-horizontal.html   2026-12-23 面板定稿视觉基准（静态 HTML）
 ├─ shared/                         预留：Node/浏览器共用纯函数（Phase 1 未使用，暂为空）
 ├─ THIRD_PARTY_NOTICES.md          第三方声明（vendored schemastery / cosmokit）
@@ -195,7 +194,7 @@ npm run verify
 ### 4. 端到端验证
 
 重启 DSH 桌面端 → 插件页 → 「本地模型」→ 启动一个模型（如 `qwen3.5-4b`）→ 在对话里选择
-「本地模型（llama.cpp）」下的对应模型发消息。实际验证记录见 `docs/phase1-report.md`。
+「本地模型（llama.cpp）」下的对应模型发消息。实际验证记录见 `docs/archive/phase1-report.md`。
 
 ## vendored 依赖（需要提交）
 
