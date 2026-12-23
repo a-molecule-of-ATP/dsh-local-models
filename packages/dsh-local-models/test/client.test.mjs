@@ -313,7 +313,7 @@ function sampleCatalog() {
       { name: 'read', zh: '读取文件内容', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', installed: true, visible: true, locked: false },
       { name: 'read_image', zh: '读取图片（视觉模型）', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', installed: true, visible: true, locked: false },
       { name: 'write', zh: '新建或覆盖写入文件', sourceId: 'DSH 核心', sourceLabel: '原生内置（app.asar）', kind: 'native', installed: true, visible: false, locked: false },
-      { name: 'cua_run_code', zh: '', sourceId: '其他', sourceLabel: '未归类', kind: 'plugin', installed: false, visible: true, locked: true },
+      { name: 'cua_run_code', zh: '执行 Computer Use 桌面操作', sourceId: '其他', sourceLabel: '未归类', kind: 'plugin', installed: false, visible: true, locked: true },
       { name: 'dsh_browser_click', zh: '点击页面元素', sourceId: 'dsh-builtin-browser', sourceLabel: '第三方插件 · 浏览器自动化', kind: 'plugin', installed: true, visible: true, locked: false },
       { name: 'dsh_browser_open', zh: '打开或复用页面', sourceId: 'dsh-builtin-browser', sourceLabel: '第三方插件 · 浏览器自动化', kind: 'plugin', installed: true, visible: true, locked: false },
     ],
@@ -704,7 +704,7 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.match(textOf(toolLabel(tree, 'write')), /^write新建或覆盖写入文件$/)
   assert.equal(textOf(tree).includes('不可用'), false, '不应出现「当前不可用」标签')
   assert.match(toolLabel(tree, 'write').props.title, /新建或覆盖写入文件/)
-  assert.match(textOf(toolLabel(tree, 'cua_run_code')), /宿主自注册 · 不可移除/)
+  assert.match(textOf(toolLabel(tree, 'cua_run_code')), /执行 Computer Use 桌面操作宿主自注册 · 不可移除/, '锁定工具同样保留中文简述')
   const lockedInput = toolInput(tree, 'cua_run_code')
   assert.equal(lockedInput.props.disabled, true)
   assert.equal(lockedInput.props.checked, true)

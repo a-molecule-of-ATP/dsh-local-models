@@ -190,6 +190,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-tool code { font: 12px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; flex: none; }
 .dsh-lm-tool .dsh-lm-zh, .dsh-lm-sec-row .dsh-lm-zh { margin-left: auto; min-width: 0; font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .dsh-lm-tool .dsh-lm-tag { margin-left: auto; flex: none; font-size: 10.5px; line-height: 1.4; padding: 0 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+.dsh-lm-tool .dsh-lm-zh + .dsh-lm-tag { margin-left: 0; }
 .dsh-lm-tool input, .dsh-lm-sec-row input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
 .dsh-lm-tool:hover input:not(:checked):not(:disabled), .dsh-lm-sec-row:hover input:not(:checked):not(:disabled) { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
 .dsh-lm-tool input:checked, .dsh-lm-sec-row input:checked { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
@@ -1507,9 +1508,10 @@ const LOCAL_MODELS_MODULE = {
                   onChange: (event) => setToolChecked(item.name, !!(event && event.target && event.target.checked)),
                 }),
                 h('code', null, item.name),
+                item.zh ? h('span', { className: 'dsh-lm-zh' }, item.zh) : null,
                 locked
                   ? h('span', { className: 'dsh-lm-tag' }, '宿主自注册 · 不可移除')
-                  : h('span', { className: 'dsh-lm-zh' }, item.zh || ''),
+                  : null,
               )
             }))
           }
