@@ -1234,7 +1234,10 @@ export function isAutoToolSection(sectionName, toolNames = null) {
   const name = String(sectionName ?? '')
   if (!name.startsWith('tool:')) return false
   const suffix = name.slice(5)
-  if (toolNames instanceof Set) return toolNames.has(suffix)
+  // 同名工具在本次采集清单里，或后缀本身就是已知工具名 → 这是该工具的原生 guidance，
+  // 跟随「允许的工具」自动保留/撤回，不在「保留的说明段」里单独当开关。
+  // 后缀不是工具名的（如 tool:schedule / tool:jobs / tool:pwsh-runtime）是插件共享说明段，仍独立展示。
+  if (toolNames instanceof Set && toolNames.has(suffix)) return true
   return TOOL_INFO.has(suffix)
 }
 

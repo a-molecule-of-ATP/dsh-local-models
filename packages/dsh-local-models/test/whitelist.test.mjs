@@ -76,10 +76,17 @@ test('来源/中文标注：原生、插件、未归类与工具段自动跟随�
 
   assert.equal(isAutoToolSection('tool:read'), true)
   assert.equal(isAutoToolSection('tool:read', new Set(['read'])), true)
-  assert.equal(isAutoToolSection('tool:read', new Set(['grep'])), false)
+  // 已知工具名的 tool:<name> 段即使本次工具清单里没同名工具也跟随工具（不单独列出）
+  assert.equal(isAutoToolSection('tool:read', new Set(['grep'])), true)
+  assert.equal(isAutoToolSection('tool:write', new Set()), true)
+  assert.equal(isAutoToolSection('tool:subagent', new Set(['read'])), true)
+  assert.equal(isAutoToolSection('tool:web_search', new Set(['read'])), true)
+  // 后缀不是工具名的共享说明段仍是独立「保留的说明段」开关
   assert.equal(isAutoToolSection('tool:dsh-builtin-browser', new Set(['read'])), false)
   assert.equal(isAutoToolSection('tool:pwsh-runtime', new Set(['read'])), false)
   assert.equal(isAutoToolSection('tool:goal', new Set(['read'])), false)
+  assert.equal(isAutoToolSection('tool:schedule', new Set(['read'])), false)
+  assert.equal(isAutoToolSection('tool:jobs', new Set(['read'])), false)
   assert.equal(isAutoToolSection('context:file-reference', new Set(['read'])), false)
 })
 
