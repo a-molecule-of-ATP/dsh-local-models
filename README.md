@@ -122,10 +122,13 @@ DSH 0.3 自带两层热重载，`link:` 开发时不必每次重启或 F5：
   ```yaml
   - id: hmr
     config:
+      base: "file:///<仓库绝对路径>"
       root:
-        - "<仓库绝对路径>/packages"
+        - "packages"
   ```
 
+  实测（DSH 0.3.0-rc.4 / chokidar 5）：只写绝对路径 `root` 不会触发重载，必须用 `base`（仓库根的 file URL）+ 相对 `root`；
+  生效后改 `lib/*.js` 约 1 秒内会自动重载（`~/.dsh/local-llm/profile.log`、`~/.dsh/local-models/plugin.log` 出现新的 apply）。
   不配置时，改 Host 代码需重启 DSH（或在插件页做一次会触发 profile 重组的操作）。
 
 ### 发布与快照安装（tgz）
