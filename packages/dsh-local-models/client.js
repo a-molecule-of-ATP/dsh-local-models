@@ -200,6 +200,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-sec-label { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; cursor: pointer; }
 .dsh-lm-sec-preview { flex: none; font: inherit; font-size: 11px; line-height: 1.4; padding: 2px 8px; border-radius: 999px; cursor: pointer; color: var(--dsw-alias-label-secondary); background: transparent; border: 1px solid var(--dsw-alias-border-l2); }
 .dsh-lm-sec-preview:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-secondary); }
+.dsh-lm-sec-empty { flex: none; font-size: 10.5px; line-height: 1.4; padding: 2px 7px; border-radius: 999px; color: var(--dsw-alias-label-secondary); border: 1px dashed var(--dsw-alias-border-l2); white-space: nowrap; }
 .dsh-lm-sec-row:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
 .dsh-lm-sec-row code { font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 .dsh-lm-sec-chars { flex: none; font-size: 10.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
@@ -1490,7 +1491,6 @@ const LOCAL_MODELS_MODULE = {
             return h('div', { className: 'dsh-lm-tools-grid' }, items.map((item) => {
               const on = selectedSet.has(item.name)
               const locked = item.locked === true
-              const unavailable = !item.missing && item.installed === true && item.visible === false && !locked
               return h(
                 'label',
                 {
@@ -1509,9 +1509,7 @@ const LOCAL_MODELS_MODULE = {
                 h('code', null, item.name),
                 locked
                   ? h('span', { className: 'dsh-lm-tag' }, '宿主自注册 · 不可移除')
-                  : unavailable
-                    ? h('span', { className: 'dsh-lm-tag' }, '已安装 · 当前不可用')
-                    : h('span', { className: 'dsh-lm-zh' }, item.zh || ''),
+                  : h('span', { className: 'dsh-lm-zh' }, item.zh || ''),
               )
             }))
           }
@@ -1549,7 +1547,13 @@ const LOCAL_MODELS_MODULE = {
                     'data-preview': item.name,
                     onClick: () => setPreviewSection({ name: item.name, zh: item.zh || '', chars: item.chars || 0, text }),
                   }, '预览')
-                : null,
+                : item.missing
+                  ? null
+                  : h('span', {
+                      className: 'dsh-lm-sec-empty',
+                      'data-empty-section': item.name,
+                      title: '条件性 / 动态说明段：本次拼装时宿主未产出正文（例如未进入计划模式、未配置 MCP 服务器、对应工具未启用）',
+                    }, '本次为空'),
             )
           }))
         }

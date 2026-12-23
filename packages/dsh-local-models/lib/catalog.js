@@ -21,11 +21,13 @@ let cache = { key: '', value: emptyCatalog() }
 
 /**
  * 读取由 dsh-local-profile 写出的 catalog.json，并补充来源、中文释义与 locked 标记。
- * - installed：root 作用域注册过；visible：本步实际发给模型；两者都有但未 installed 视为
+ * - installed：root 作用域注册过；visible：最近一次本地模型拼装实际下发的工具（全局快照，
+ *   会随最近一次会话的档位变化，因此只用于推导 locked，不用于展示“不可用”）。
  *   visible === true && installed === false —— 宿主 agent scope 自注册（如 cua_run_code），
  *   tools.restrict 拿不掉，UI 标为不可移除。
  * - 说明段只保留用户可控的独立段：跳过 complete 段（宿主重建，无法撤回）与跟随工具的
- *   tool:<工具名> 段。
+ *   tool:<工具名> 段。text 为最近一次拼装置空前的原文；chars 为原文字数；两者均为 0/空表示
+ *   该条件性说明段本次未产出正文。
  */
 export function readCatalog() {
   const file = catalogPath()

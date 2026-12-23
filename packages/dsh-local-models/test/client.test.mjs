@@ -700,8 +700,9 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.equal(groupNode(tree, 'tool', 'DSH 核心').props.className.includes('is-collapsed'), false, '首组默认展开')
   assert.equal(groupNode(tree, 'tool', 'dsh-builtin-browser').props.className.includes('is-collapsed'), true, '其余组默认收起')
 
-  // 三个状态的小标签
-  assert.match(textOf(toolLabel(tree, 'write')), /^write已安装 · 当前不可用$/)
+  // 状态小标签：只保留 locked 标签，未选中的已安装工具不再显示「不可用」
+  assert.match(textOf(toolLabel(tree, 'write')), /^write新建或覆盖写入文件$/)
+  assert.equal(textOf(tree).includes('不可用'), false, '不应出现「当前不可用」标签')
   assert.match(toolLabel(tree, 'write').props.title, /新建或覆盖写入文件/)
   assert.match(textOf(toolLabel(tree, 'cua_run_code')), /宿主自注册 · 不可移除/)
   const lockedInput = toolInput(tree, 'cua_run_code')
@@ -1238,4 +1239,29 @@ test('说明段预览：点「预览」弹窗显示原文；关闭按钮可关�
   mask.props.onClick({ target: sameTarget, currentTarget: sameTarget })
   await flush()
   assert.equal(findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'section-preview').length, 0)
+})
+
+test('说明段空文本：显示「本次为空」且不显示预览按钮；有字数的仍显示预览', async () => {
+  const client = await bootClient({
+    beforeLoad: ({ controls }) => {
+      controls.db.catalog.sections.push({
+        name: 'plan:status',
+        zh: '计划状态',
+        sourceId: 'DSH 核心',
+        sourceLabel: 'DSH 官方（原生）',
+        kind: 'native',
+        chars: 0,
+        text: '',
+      })
+    },
+  })
+  const emptyRow = sectionLabel(client.tree(), 'plan:status')
+  assert.match(textOf(emptyRow), /计划状态/)
+  assert.match(textOf(emptyRow), /本次为空/)
+  assert.equal(findAll(emptyRow, (n) => n.type === 'button' && textOf(n) === '预览').length, 0)
+  const hint = findAll(emptyRow, (n) => n.props && n.props['data-empty-section'] === 'plan:status')[0]
+  assert.ok(hint, '空说明段应有 data-empty-section 标记')
+  assert.match(hint.props.title, /条件性/)
+  const withText = sectionLabel(client.tree(), 'context:file-reference')
+  assert.equal(findAll(withText, (n) => n.type === 'button' && textOf(n) === '预览').length, 1)
 })
