@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-scheme="A">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>本地模型 · UI 预览 v2（新功能入口 + 配色三方案）</title>
+<style>
+/* ============ 模拟 DSH 0.3 主题令牌（仅静态预览用；正式实现只允许 client.js 的 12 个令牌） ============ */
+:root {
+  --bg-base: #141518;
+  --bg-layer-1: #1b1c20;
+  --bg-layer-2: #23252a;
+  --card-fill: #1b1c20;
+  --label-primary: #e9eaec;
+  --label-secondary: #9b9ea6;
+  --label-foreground: #15161a;
+  --border-l1: rgba(255,255,255,.08);
+  --border-l2: rgba(255,255,255,.15);
+  --success: #3fb950;
+  --warn: #d29922;
+  --error: #f85149;
+  --blue: #5b8dff;
+  --violet: #b18cff;
+  --orange: #f0a35e;
+  --btn-fill: #e6e7ea;
+  --btn-hover: #f4f5f6;
+  --btn-fg: #15161a;
+  --shadow: 0 18px 48px rgba(0,0,0,.55);
+}
+html[data-theme="light"] {
+  --bg-base: #ffffff;
+  --bg-layer-1: #f6f7f8;
+  --bg-layer-2: #eef0f2;
+  --card-fill: #ffffff;
+  --label-primary: #1c1e22;
+  --label-secondary: #62666f;
+  --label-foreground: #ffffff;
+  --border-l1: rgba(0,0,0,.09);
+  --border-l2: rgba(0,0,0,.17);
+  --success: #1a7f37;
+  --warn: #9a6700;
+  --error: #cf222e;
+  --blue: #2563eb;
+  --violet: #7c4dff;
+  --orange: #c26a12;
+  --btn-fill: #23272d;
+  --btn-hover: #333840;
+  --btn-fg: #ffffff;
+  --shadow: 0 18px 40px rgba(20,24,30,.16);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #0d0e11; color: var(--label-primary); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+html[data-theme="light"] body { background: #e9ebee; }
+
+/* ============ 预览工具条 ============ */
+.pv-bar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 20px; background: rgba(13,14,17,.92); color: #e9eaec; border-bottom: 1px solid rgba(255,255,255,.08); backdrop-filter: blur(8px); }
+.pv-bar b { font-size: 13px; font-weight: 600; margin-right: 4px; }
+.pv-note { font-size: 11.5px; color: #8f939c; margin-left: auto; }
+.pv-seg { display: inline-flex; border: 1px solid rgba(255,255,255,.16); border-radius: 9px; overflow: hidden; }
+.pv-seg button { font: inherit; font-size: 12px; padding: 5px 10px; border: 0; background: transparent; color: #c9ccd3; cursor: pointer; }
+.pv-seg button.on { background: #e6e7ea; color: #15161a; font-weight: 600; }
+.pv-stage { padding: 22px 20px 60px; display: flex; justify-content: center; }
+.pv-frame { width: 100%; max-width: 1080px; background: var(--bg-base); border: 1px solid var(--border-l1); border-radius: 16px; padding: 20px 24px 40px; color: var(--label-primary); min-height: 640px; }
+.pv-panel { display: none; }
+.pv-panel.on { display: block; }
+
+/* ============ 复刻 client.js 的基础类（方案 A 样式） ============ */
+.lm-card { border: 1px solid var(--border-l1); border-radius: 12px; background: var(--card-fill); padding: 15px 17px; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.lm-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.lm-grow { flex: 1; min-width: 0; }
+.lm-ml { margin-left: auto; }
+.lm-muted { font-size: 12px; color: var(--label-secondary); }
+.lm-title { font-size: 15px; font-weight: 600; line-height: 1.3; }
+.lm-h1 { margin: 0; font-size: 20px; font-weight: 600; }
+.lm-sub { margin: 2px 0 0; font-size: 13px; color: var(--label-secondary); }
+.lm-id { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 1px 6px; border-radius: 6px; color: var(--label-secondary); background: color-mix(in srgb, var(--label-primary) 7%, transparent); }
+.lm-path { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--label-secondary); overflow-wrap: anywhere; word-break: break-all; }
+.lm-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 12px; white-space: nowrap; border: 1px solid var(--border-l2); background: var(--bg-layer-2); color: var(--label-secondary); }
+.lm-pill.success { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, transparent); background: color-mix(in srgb, var(--success) 10%, transparent); }
+.lm-pill.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.lm-pill.danger { color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, transparent); background: color-mix(in srgb, var(--error) 10%, transparent); }
+.lm-pill.info { color: var(--label-primary); border-color: var(--border-l2); background: color-mix(in srgb, var(--label-primary) 8%, transparent); }
+.lm-btn { font: inherit; font-size: 12.5px; cursor: pointer; padding: 6px 12px; border-radius: 9px; border: 1px solid var(--border-l2); background: var(--bg-layer-2); color: var(--label-primary); white-space: nowrap; }
+.lm-btn:hover { background: var(--bg-layer-1); }
+.lm-btn.sm { padding: 4px 9px; font-size: 11.5px; }
+.lm-btn.primary { background: var(--btn-fill); border-color: transparent; color: var(--btn-fg); font-weight: 600; }
+.lm-btn.primary:hover { background: var(--btn-hover); }
+.lm-btn.danger { color: var(--error); border-color: var(--error); background: transparent; }
+.lm-btn.ghost { background: transparent; }
+.lm-input { width: 100%; height: 34px; padding: 0 11px; font: inherit; font-size: 13px; color: var(--label-primary); background: var(--bg-layer-2); border: 1px solid var(--border-l2); border-radius: 9px; }
+.lm-input:focus { outline: none; border-color: var(--label-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--label-primary) 16%, transparent); }
+.lm-input.narrow { width: 128px; }
+.lm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.lm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 14px; }
+.lm-grid .wide { grid-column: 1 / -1; }
+
+/* 方案 B：蓝色强调（可切换）；方案 C：来源点色 */
+html[data-scheme="B"] { --accent: var(--blue); }
+html[data-scheme="A"], html[data-scheme="C"] { --accent: var(--label-primary); }
+html[data-scheme="B"] .lm-btn.primary { background: var(--blue); color: #fff; }
+html[data-scheme="B"] .lm-btn.primary:hover { filter: brightness(1.08); }
+html[data-scheme="B"] .lm-check input:checked { background: var(--blue); border-color: var(--blue); }
+html[data-scheme="B"] .lm-check input:checked::after { border-color: #fff; }
+html[data-scheme="B"] .lm-tool.is-on { background: color-mix(in srgb, var(--blue) 9%, transparent); box-shadow: inset 2px 0 0 var(--blue); }
+html[data-scheme="B"] .lm-progress > i { background: var(--blue); }
+html[data-scheme="C"] .lm-dot.native { background: var(--blue); }
+html[data-scheme="C"] .lm-dot.third { background: var(--violet); }
+html[data-scheme="C"] .lm-dot.locked { background: var(--orange); }
+html[data-scheme="A"] .lm-dot, html[data-scheme="B"] .lm-dot { background: color-mix(in srgb, var(--label-primary) 45%, transparent); }
+html[data-scheme="C"] .lm-tool.is-locked { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--orange) 70%, transparent); }
+
+/* 引擎卡 */
+.lm-engine-more { border-top: 1px dashed var(--border-l1); padding-top: 9px; display: flex; flex-direction: column; gap: 6px; }
+.lm-managed { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 9px; border-radius: 9px; background: color-mix(in srgb, var(--label-primary) 4%, transparent); }
+
+/* 模型条 */
+.lm-models-row { display: flex; gap: 9px; overflow-x: auto; padding: 2px 2px 10px; }
+.lm-tile { flex: 0 0 auto; min-width: 168px; max-width: 210px; text-align: left; font: inherit; color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 11px; border: 1px solid var(--border-l1); background: var(--card-fill); }
+.lm-tile:hover { background: color-mix(in srgb, var(--label-primary) 4%, var(--card-fill)); }
+.lm-tile.is-active { border-color: transparent; background: color-mix(in srgb, var(--label-primary) 9%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+html[data-scheme="B"] .lm-tile.is-active { background: color-mix(in srgb, var(--blue) 8%, transparent); box-shadow: inset 2px 0 0 var(--blue); }
+.lm-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lm-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lm-tile-meta { display: flex; flex-direction: column; gap: 3px; }
+.lm-tile-add { flex: 0 0 auto; min-width: 132px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px dashed var(--border-l2); border-radius: 11px; background: transparent; color: var(--label-primary); font: inherit; font-size: 13px; cursor: pointer; padding: 10px 12px; }
+.lm-tile-add:hover { background: color-mix(in srgb, var(--label-primary) 4%, transparent); border-style: solid; }
+.lm-tile-new .lm-name { color: var(--label-primary); }
+.lm-imported-tag { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border-l2); color: var(--label-secondary); }
+
+/* 白名单工具卡（方案 A：单色分层） */
+.lm-group-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: color-mix(in srgb, var(--label-primary) 4%, transparent); cursor: pointer; }
+.lm-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.lm-group-name { font-weight: 600; font-size: 13px; }
+.lm-kind { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border-l1); color: var(--label-secondary); background: transparent; }
+.lm-tools-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 6px; padding: 7px 2px 2px; }
+.lm-tool { display: flex; align-items: flex-start; gap: 9px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--border-l1); background: var(--card-fill); min-height: 34px; cursor: pointer; }
+.lm-tool:hover { background: color-mix(in srgb, var(--label-primary) 4%, var(--card-fill)); }
+.lm-tool.is-on { border-color: transparent; background: color-mix(in srgb, var(--label-primary) 11%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.lm-tool.is-locked { border-color: var(--border-l1); background: transparent; cursor: default; }
+.lm-tool.is-locked.is-on { background: color-mix(in srgb, var(--label-primary) 7%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.lm-tool-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lm-tool-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lm-tool-zh { font-size: 12px; color: var(--label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.lm-tool.is-locked .lm-tool-zh { color: var(--label-secondary); }
+.lm-check { display: inline-flex; align-items: center; flex: none; margin-top: 2px; }
+.lm-check input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; border-radius: 5px; border: 1.5px solid color-mix(in srgb, var(--label-primary) 34%, transparent); background: color-mix(in srgb, var(--label-primary) 7%, transparent); position: relative; cursor: pointer; }
+.lm-tool.is-on .lm-check input, .lm-check input:checked { background: var(--btn-fill); border-color: var(--btn-fill); }
+.lm-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--btn-fg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.lm-check input:indeterminate { background: var(--btn-fill); border-color: var(--btn-fill); }
+.lm-check input:indeterminate::after { content: ""; position: absolute; left: 3px; top: 5.5px; width: 7px; height: 2px; border-radius: 2px; background: var(--btn-fg); }
+.lm-tag-locked { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; color: var(--label-secondary); border: 1px dashed var(--border-l2); white-space: nowrap; }
+
+.lm-action-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 13px; border-radius: 12px; border: 1px solid var(--border-l1); background: var(--card-fill); position: sticky; bottom: 10px; }
+.lm-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 9px; border: 1px solid var(--border-l2); font-size: 13px; }
+.lm-banner.ok { color: var(--success); border-color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
+
+/* 弹窗 */
+.lm-mask { display: flex; align-items: flex-start; justify-content: center; padding: 8px 0 4px; }
+.lm-modal { width: 100%; max-width: 620px; background: var(--card-fill); border: 1px solid var(--border-l2); border-radius: 14px; box-shadow: var(--shadow); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.lm-modal.wide { max-width: 760px; }
+.lm-modal-head { display: flex; align-items: flex-start; gap: 10px; }
+.lm-modal-title { font-size: 15px; font-weight: 600; display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.lm-modal-meta { font-size: 12px; color: var(--label-secondary); margin-left: auto; white-space: nowrap; }
+
+/* 向导 */
+.lm-steps { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--label-secondary); }
+.lm-step { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border-l1); }
+.lm-step.on { color: var(--label-primary); border-color: var(--label-primary); font-weight: 600; }
+.lm-step.done { color: var(--label-primary); background: color-mix(in srgb, var(--label-primary) 8%, transparent); border-color: transparent; }
+.lm-step-sep { width: 12px; height: 1px; background: var(--border-l2); }
+.lm-tabbar { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--bg-layer-2); gap: 2px; align-self: flex-start; }
+.lm-tab { font: inherit; font-size: 12.5px; padding: 5px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--label-secondary); cursor: pointer; }
+.lm-tab.on { background: var(--card-fill); color: var(--label-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+.lm-source-list { display: flex; flex-direction: column; gap: 6px; }
+.lm-source { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border-l1); cursor: pointer; }
+.lm-source:hover { background: color-mix(in srgb, var(--label-primary) 4%, var(--card-fill)); }
+.lm-source.on { border-color: transparent; background: color-mix(in srgb, var(--label-primary) 9%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.lm-radio { width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--label-primary) 36%, transparent); flex: none; position: relative; }
+.lm-source.on .lm-radio, .lm-backend.on .lm-radio { border-color: var(--btn-fill); background: var(--btn-fill); }
+.lm-source.on .lm-radio::after, .lm-backend.on .lm-radio::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--btn-fg); }
+.lm-backend { display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border-l1); cursor: pointer; }
+.lm-backend.on { border-color: transparent; background: color-mix(in srgb, var(--label-primary) 8%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.lm-backend .lm-radio { margin-top: 2px; }
+.lm-backend-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.lm-backend-title { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* 进度条 */
+.lm-progress { height: 8px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--label-primary) 10%, transparent); }
+.lm-progress > i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.lm-kv { display: grid; grid-template-columns: 92px 1fr; gap: 5px 10px; font-size: 12.5px; }
+.lm-kv dt { color: var(--label-secondary); margin: 0; }
+.lm-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.lm-error-box { padding: 8px 11px; border-radius: 9px; font-size: 12.5px; color: var(--error); border: 1px solid color-mix(in srgb, var(--error) 55%, transparent); background: color-mix(in srgb, var(--error) 9%, transparent); }
+.lm-success-box { padding: 8px 11px; border-radius: 9px; font-size: 12.5px; color: var(--success); border: 1px solid color-mix(in srgb, var(--success) 55%, transparent); background: color-mix(in srgb, var(--success) 9%, transparent); }
+.lm-cap-grid { display: flex; gap: 6px; flex-wrap: wrap; }
+.lm-foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding-top: 4px; border-top: 1px solid var(--border-l1); }
+.lm-foot .lm-muted { margin-right: auto; }
+.pv-caption { font-size: 11.5px; color: #8f939c; margin: 14px 2px 6px; }
+.pv-two { display: grid; grid-template-columns: 1fr; gap: 18px; }
+@media (min-width: 980px) { .pv-two { grid-template-columns: 1fr 1fr; align-items: start; } }
+</style>
+</head>
+<body>
+<div class="pv-bar">
+  <b>UI 预览 v2</b>
+  <div class="pv-seg" id="segPanel">
+    <button data-panel="main" class="on">主面板</button>
+    <button data-panel="engine">引擎下载</button>
+    <button data-panel="import">导入向导</button>
+    <button data-panel="add">新增模型</button>
+  </div>
+  <div class="pv-seg" id="segScheme" title="配色候选">
+    <button data-scheme="A" class="on">A 单色分层</button>
+    <button data-scheme="B">B 蓝色强调</button>
+    <button data-scheme="C">C 来源点色</button>
+  </div>
+  <div class="pv-seg" id="segTheme">
+    <button data-theme="dark" class="on">深色</button>
+    <button data-theme="light">浅色</button>
+  </div>
+  <span class="pv-note">静态预览，不连后端 · 正式实现只用 12 个已核实令牌</span>
+</div>
+
+<div class="pv-stage"><div class="pv-frame">
+
+<!-- ==================== 主面板 ==================== -->
+<div class="pv-panel on" id="panel-main">
+  <div class="lm-row" style="align-items:flex-start; margin-bottom:12px">
+    <div class="lm-grow">
+      <h2 class="lm-h1">本地模型</h2>
+      <p class="lm-sub">llama.cpp 引擎与本地 GGUF 模型</p>
+    </div>
+    <button class="lm-btn">刷新</button>
+  </div>
+
+  <div class="lm-card">
+    <div class="lm-row">
+      <span class="lm-muted" style="min-width:52px">引擎路径</span>
+      <span class="lm-path lm-grow">D:\llama-poc\engine\llama-server.exe</span>
+      <span class="lm-pill success">正常</span>
+      <button class="lm-btn primary">下载引擎</button>
+    </div>
+    <div class="lm-muted">GPU：NVIDIA GeForce RTX 4070 SUPER · 总计 12282 MiB · 空闲 10820 MiB</div>
+    <div class="lm-engine-more">
+      <div class="lm-muted">托管引擎（本插件下载安装的 llama.cpp）</div>
+      <div class="lm-managed">
+        <span class="lm-dot"></span>
+        <span><b>CPU 应急</b></span>
+        <span class="lm-path lm-grow">C:\Users\a_mol\.dsh\local-models\runtime\b13526-cpu-x64</span>
+        <span class="lm-pill success">可用</span>
+        <span class="lm-muted">2026-12-24 12:10</span>
+      </div>
+      <div class="lm-muted">另有托管后端（如 Vulkan / CUDA 13.5）会继续列在这里；下载向导里可随时补装。</div>
+    </div>
+  </div>
+
+  <div class="lm-models-row">
+    <button class="lm-tile is-active">
+      <span class="lm-tile-head"><span class="lm-name">4B 视觉 OCR</span><span class="lm-pill">已停止</span></span>
+      <span class="lm-tile-meta"><span class="lm-row"><code class="lm-id">qwen3.5-4b</code></span><span class="lm-muted">32K · 预计 2470 MiB</span></span>
+    </button>
+    <button class="lm-tile">
+      <span class="lm-tile-head"><span class="lm-name">R1 长文推理</span><span class="lm-pill">已停止</span></span>
+      <span class="lm-tile-meta"><span class="lm-row"><code class="lm-id">deepseek-r1-8b</code></span><span class="lm-muted">24K · 预计 6030 MiB</span></span>
+    </button>
+    <button class="lm-tile">
+      <span class="lm-tile-head"><span class="lm-name">9B 通用</span><span class="lm-pill">已停止</span></span>
+      <span class="lm-tile-meta"><span class="lm-row"><code class="lm-id">qwen3.5-9b</code></span><span class="lm-muted">32K · 预计 6630 MiB</span></span>
+    </button>
+    <button class="lm-tile lm-tile-new">
+      <span class="lm-tile-head"><span class="lm-name">qwen3.5-4b-ollama</span><span class="lm-pill success">运行中</span></span>
+      <span class="lm-tile-meta"><span class="lm-row"><code class="lm-id">qwen3.5-4b-ollama</code><span class="lm-imported-tag">库导入</span></span><span class="lm-muted">32K · 预计 2470 MiB</span></span>
+    </button>
+    <button class="lm-tile-add">＋ 新增 / 导入</button>
+  </div>
+
+  <div class="lm-card">
+    <div class="lm-row">
+      <span class="lm-title">qwen3.5-4b-ollama</span>
+      <code class="lm-id">qwen3.5-4b-ollama</code>
+      <span class="lm-pill warn">启动中</span>
+      <span class="lm-ml lm-pill info">思考 toggle · 视觉 · toolCall</span>
+    </div>
+    <div class="lm-muted">GGUF：C:\Users\a_mol\.dsh\local-models\models\qwen3.5-4b-ollama\model.gguf · mmproj：mmproj.gguf</div>
+    <div class="lm-row">
+      <button class="lm-btn primary">启动</button>
+      <button class="lm-btn ghost">停止</button>
+      <button class="lm-muted lm-ml lm-btn ghost" style="border:0;background:transparent;font-size:12px;padding:4px 2px">高级设置 ▾</button>
+      <button class="lm-btn danger">删除模型</button>
+    </div>
+  </div>
+
+  <div class="lm-card">
+    <div class="lm-row">
+      <span class="lm-title">允许的工具</span>
+      <span class="lm-pill info">qwen3.5-4b-ollama · 用途 vision-ocr</span>
+      <span class="lm-pill success lm-ml">已选 2 项</span>
+    </div>
+    <div class="lm-muted">按来源分组；组头是整组开关（半选态表示部分已选）。点工具名右侧的简述可了解用途。</div>
+    <div class="lm-group-head">
+      <span class="lm-check"><input type="checkbox" checked></span>
+      <span class="lm-dot"></span>
+      <span class="lm-group-name">DSH 官方（原生）</span>
+      <span class="lm-kind">原生</span>
+      <span class="lm-muted lm-ml">2 / 5 已选</span>
+    </div>
+    <div class="lm-tools-grid">
+      <div class="lm-tool is-on">
+        <span class="lm-check"><input type="checkbox" checked></span>
+        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">read_image</code></span><span class="lm-tool-zh">读取图片并分析内容</span></span>
+      </div>
+      <div class="lm-tool is-on">
+        <span class="lm-check"><input type="checkbox" checked></span>
+        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">read</code></span><span class="lm-tool-zh">读取本机文件内容</span></span>
+      </div>
+      <div class="lm-tool is-locked is-on">
+        <span class="lm-check"><input type="checkbox" checked disabled></span>
+        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">cua_run_code</code><span class="lm-tag-locked">宿主自注册 · 不可移除</span></span><span class="lm-tool-zh">在桌面执行脚本代码</span></span>
+      </div>
+      <div class="lm-tool">
+        <span class="lm-check"><input type="checkbox"></span>
+        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">grep</code></span><span class="lm-tool-zh">在文件中按正检索内容</span></span>
+      </div>
+      <div class="lm-tool is-locked is-on">
+        <span class="lm-check"><input type="checkbox" checked disabled></span>
+        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">glob</code><span class="lm-tag-locked">宿主自注册 · 不可移除</span></span><span class="lm-tool-zh">按通配符查找文件</span></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="lm-card">
+    <div class="lm-row">
+      <span class="lm-title">保留的说明段</span>
+      <span class="lm-pill info">qwen3.5-4b-ollama · 用途 vision-ocr</span>
+      <span class="lm-pill success lm-ml">已选 1 项</span>
+    </div>
+    <div class="lm-group-head">
+      <span class="lm-check"><input type="checkbox" checked></span>
+      <span class="lm-dot"></span>
+      <span class="lm-group-name">上下文</span>
+      <span class="lm-kind">原生</span>
+      <span class="lm-muted lm-ml">1 / 2 已选</span>
+    </div>
+    <div class="lm-tools-grid">
+      <div class="lm-tool is-on">
+        <span class="lm-check"><input type="checkbox" checked></span>
+        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">context:file-reference</code><span class="lm-pill info" style="font-size:10.5px;padding:0 7px">预览</span></span><span class="lm-tool-zh">文件引用格式说明</span></span>
+      </div>
+      <div class="lm-tool">
+        <span class="lm-check"><input type="checkbox"></span>
+        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">context:coord-rules</code><span class="lm-muted" style="font-size:10.5px;border:1px dashed var(--border-l2);border-radius:999px;padding:0 7px">本次为空</span></span><span class="lm-tool-zh">仅计划模式启用（条件性说明段）</span></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="lm-action-bar">
+    <button class="lm-btn primary">保存白名单</button>
+    <button class="lm-btn">恢复默认</button>
+    <button class="lm-btn">刷新清单</button>
+    <span class="lm-muted">有未保存改动</span>
+    <span class="lm-muted lm-ml">采集于 13:20 · 工具 87 项 · 说明段 35 项</span>
+  </div>
+</div>
+
+<!-- ==================== 引擎下载 ==================== -->
+<div class="pv-panel" id="panel-engine">
+  <div class="pv-caption">① 下载前确认（点引擎卡「下载引擎」打开）</div>
+  <div class="lm-mask">
+    <div class="lm-modal wide">
+      <div class="lm-modal-head">
+        <div class="lm-modal-title">下载并安装引擎<span class="lm-muted" style="font-weight:400">llama.cpp b13526 · 托管到本插件运行时目录</span></div>
+        <span class="lm-modal-meta">磁盘需求 ≥ 2 GiB</span>
+        <button class="lm-btn sm">关闭</button>
+      </div>
+      <div class="lm-backend on">
+        <span class="lm-radio"></span>
+        <span class="lm-backend-main">
+          <span class="lm-backend-title">CUDA 13.5（推荐，NVIDIA 显卡） <span class="lm-pill success" style="font-size:10.5px;padding:0 7px">推荐</span></span>
+          <span class="lm-muted">需 NVIDIA 驱动支持 CUDA 13；下载约 636 MiB，解压约 817 MiB</span>
+          <span class="lm-muted">下载 636 MiB · 需空闲约 1.3 GiB · 2 个文件（主包 + cudart）</span>
+        </span>
+      </div>
+      <div class="lm-backend">
+        <span class="lm-radio"></span>
+        <span class="lm-backend-main">
+          <span class="lm-backend-title">Vulkan（通用兜底，A/N/Intel 显卡）</span>
+          <span class="lm-muted">下载约 30 MiB，解压约 45 MiB</span>
+          <span class="lm-muted">下载 30 MiB · 需空闲约 560 MiB</span>
+        </span>
+      </div>
+      <div class="lm-backend">
+        <span class="lm-radio"></span>
+        <span class="lm-backend-main">
+          <span class="lm-backend-title">CPU 应急（无独立显卡时）</span>
+          <span class="lm-muted">下载约 26 MiB，解压约 40 MiB</span>
+          <span class="lm-muted">下载 26 MiB · 需空闲约 552 MiB</span>
+        </span>
+      </div>
+      <div class="lm-muted">来源 GitHub（ggml-org/llama.cpp release b13526），校验 sha256 后解压；目标 <span class="lm-path">C:\Users\a_mol\.dsh\local-models\runtime\b13526-cuda13.5-x64</span>。<br>仅在当前「引擎路径」为空或失效时才自动填入，不会覆盖你现有的有效引擎。</div>
+      <div class="lm-foot">
+        <span class="lm-muted">未检测到可用的加速后端时，建议先选 Vulkan 兜底。</span>
+        <button class="lm-btn">取消</button>
+        <button class="lm-btn primary">确认下载（约 636 MiB）</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="pv-caption">② 下载中（状态来自 state.engine.job，2 秒轮询；此卡片也用于失败重试 / 完成提示）</div>
+  <div class="lm-mask">
+    <div class="lm-modal wide">
+      <div class="lm-modal-head">
+        <div class="lm-modal-title">正在下载引擎<span class="lm-muted" style="font-weight:400">CUDA 13.5 · b13526</span></div>
+        <span class="lm-modal-meta">下载中</span>
+        <button class="lm-btn sm">关闭</button>
+      </div>
+      <div class="lm-progress"><i style="width:42%"></i></div>
+      <div class="lm-row">
+        <span><b>42%</b></span>
+        <span class="lm-muted">当前文件 llama-b13526-bin-win-cuda-13.5-x64.zip · 101 / 229 MiB</span>
+        <span class="lm-muted lm-ml">约 3.8 MiB/s · 已续传</span>
+      </div>
+      <dl class="lm-kv">
+        <dt>阶段</dt><dd>下载中 → 校验 sha256 → 解压 → 校验必需文件（共约 636 MiB，已处理 267 MiB）</dd>
+        <dt>通道</dt><dd>api.github.com 资产端点（经系统代理）</dd>
+        <dt>目标目录</dt><dd class="lm-path">C:\Users\a_mol\.dsh\local-models\runtime\b13526-cuda13.5-x64</dd>
+      </dl>
+      <div class="lm-muted">下载期间可取消（已下载部分会保留，下次可续传）；关闭弹窗不会中断下载，引擎卡会显示「查看下载进度」。</div>
+      <div class="lm-foot">
+        <span class="lm-muted">取消后再次开始会从断点续传。</span>
+        <button class="lm-btn danger">取消下载</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="pv-caption">③ 失败（error.code 保留在状态里，文案直接来自后端；可重试或改后端）</div>
+  <div class="lm-mask">
+    <div class="lm-modal wide">
+      <div class="lm-modal-head">
+        <div class="lm-modal-title">引擎安装失败<span class="lm-muted" style="font-weight:400">Vulkan · b13526</span></div>
+        <span class="lm-modal-meta">error</span>
+      </div>
+      <div class="lm-error-box">下载校验失败：llama-b13526-bin-win-vulkan-x64.zip 的 sha256 与静态表不一致，已删除损坏文件。可点「重试」重新下载；若仍失败，也可手动把 zip 放到 <b>C:\Users\a_mol\.dsh\local-models\runtime\.downloads\</b> 后重试。</div>
+      <div class="lm-foot">
+        <span class="lm-muted">也可以换一个后端（如 CPU 应急）再试。</span>
+        <button class="lm-btn">关闭</button>
+        <button class="lm-btn primary">重试 Vulkan</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 导入向导 ==================== -->
+<div class="pv-panel" id="panel-import">
+  <div class="pv-caption">步骤 1 · 选来源（模型条「＋ 新增 / 导入」→「导入 GGUF / Ollama…」；默认「本机 GGUF 文件」页签）</div>
+  <div class="lm-mask">
+    <div class="lm-modal wide">
+      <div class="lm-modal-head">
+        <div class="lm-modal-title">导入模型<span class="lm-muted" style="font-weight:400">导入后加入本地模型条，可立即启动</span></div>
+        <button class="lm-btn sm">关闭</button>
+      </div>
+      <div class="lm-steps"><span class="lm-step on">1 选来源</span><span class="lm-step-sep"></span><span class="lm-step">2 检查并确认</span><span class="lm-step-sep"></span><span class="lm-step">3 导入结果</span></div>
+      <div class="lm-tabbar"><button class="lm-tab on">本机 GGUF 文件</button><button class="lm-tab">从 Ollama 导入</button></div>
+      <label class="lm-field"><span class="lm-muted">GGUF 文件路径（分片模型选第一片 -00001-of-0000N）</span><input class="lm-input" value="C:\Users\a_mol\.ollama\models\blobs\sha256-3c8f1d..."></label>
+      <label class="lm-field"><span class="lm-muted">mmproj 视觉投影文件（可选，视觉模型需要）</span><input class="lm-input" value=""></label>
+      <div class="lm-foot">
+        <span class="lm-muted">只读取文件头推导能力，不改源文件；导入前会先显示检查结果。</span>
+        <button class="lm-btn">取消</button>
+        <button class="lm-btn primary">检查文件</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="pv-caption">步骤 1（另一页签）· 从 Ollama 导入：只读扫描本机 manifests，不启动 Ollama、不调用它的 API</div>
+  <div class="lm-mask">
+    <div class="lm-modal wide">
+      <div class="lm-modal-head">
+        <div class="lm-modal-title">导入模型<span class="lm-muted" style="font-weight:400">来源：Ollama 本机模型库（~/.ollama/models）</span></div>
+        <button class="lm-btn sm">关闭</button>
+      </div>
+      <div class="lm-steps"><span class="lm-step on">1 选来源</span><span class="lm-step-sep"></span><span class="lm-step">2 检查并确认</span><span class="lm-step-sep"></span><span class="lm-step">3 导入结果</span></div>
+      <div class="lm-tabbar"><button class="lm-tab">本机 GGUF 文件</button><button class="lm-tab on">从 Ollama 导入</button></div>
+      <div class="lm-row"><span class="lm-muted lm-grow">扫描到 3 个模型</span><button class="lm-btn sm">重新扫描</button></div>
+      <div class="lm-source-list">
+        <div class="lm-source on"><span class="lm-radio"></span><span class="lm-grow"><b>qwen3.5</b> <code class="lm-id">:4b</code> <span class="lm-pill success" style="font-size:10.5px;padding:0 7px">含视觉投影</span><br><span class="lm-muted">2.6 GB · qwen3.5:4b · 2 个文件（模型 + mmproj）</span></span></div>
+        <div class="lm-source"><span class="lm-radio"></span><span class="lm-grow"><b>qwen3.5</b> <code class="lm-id">:9b</code> <span class="lm-pill success" style="font-size:10.5px;padding:0 7px">含视觉投影</span><br><span class="lm-muted">6.4 GB · qwen3.5:9b · 2 个文件</span></span></div>
+        <div class="lm-source"><span class="lm-radio"></span><span class="lm-grow"><b>deepseek-r1</b> <code class="lm-id">:8b</code><br><span class="lm-muted">4.9 GB · deepseek-r1:8b · 1 个文件</span></span></div>
+      </div>
+      <div class="lm-muted">▸ 1 个模型无法读取（清单损坏或 blob 缺失）</div>
+      <div class="lm-foot">
+        <span class="lm-muted">同盘用硬链接：不额外占空间，也不会改动 Ollama 的 blob。</span>
+        <button class="lm-btn">取消</button>
+        <button class="lm-btn primary">检查所选</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="pv-caption">步骤 2 · 检查并确认（从 models-inspect 的结果生成草稿；可改 id / 名称 / 用途档位 / 上下文 / 导入方式）</div>
+  <div class="lm-mask">
+    <div class="lm-modal wide">
+      <div class="lm-modal-head">
+        <div class="lm-modal-title">检查结果<span class="lm-muted" style="font-weight:400">qwen3.5:4b · GGUF v3 · 1 个文件</span></div>
+        <span class="lm-modal-meta">2.6 GiB</span>
+        <button class="lm-btn sm">关闭</button>
+      </div>
+      <div class="lm-steps"><span class="lm-step done">✓ 1 选来源</span><span class="lm-step-sep"></span><span class="lm-step on">2 检查并确认</span><span class="lm-step-sep"></span><span class="lm-step">3 导入结果</span></div>
+      <div class="lm-cap-grid">
+        <span class="lm-pill info">架构 qwen35</span>
+        <span class="lm-pill info">思考 toggle</span>
+        <span class="lm-pill success">视觉（mmproj: clip）</span>
+        <span class="lm-pill info">工具调用标记</span>
+        <span class="lm-pill">元数据上下文 262144</span>
+      </div>
+      <div class="lm-grid">
+        <label class="lm-field"><span class="lm-muted">模型 id（字母数字 . _ -，最长 64）</span><input class="lm-input" value="qwen3.5-4b-ollama"></label>
+        <label class="lm-field"><span class="lm-muted">显示名称</span><input class="lm-input" value="qwen3.5:4b"></label>
+        <label class="lm-field"><span class="lm-muted">用途档位（决定默认白名单与说明段）</span><input class="lm-input" value="vision-ocr（视觉 / OCR）"></label>
+        <label class="lm-field"><span class="lm-muted">上下文（2048–32768）</span><input class="lm-input" value="32768"></label>
+      </div>
+      <div class="lm-row"><span class="lm-muted">导入方式</span><span class="lm-pill info">自动（优先硬链接）</span><span class="lm-pill">复制</span><span class="lm-muted">硬链接即时完成且不占空间；跨盘或手动选复制时会流式拷贝。</span></div>
+      <div class="lm-foot">
+        <span class="lm-muted">目标：C:\Users\a_mol\.dsh\local-models\models\qwen3.5-4b-ollama\</span>
+        <button class="lm-btn">上一步</button>
+        <button class="lm-btn primary">开始导入</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="pv-caption">步骤 3 · 导入结果（成功自动选中新模型；跨盘复制期间按钮禁用并提示可能需要数分钟）</div>
+  <div class="lm-two">
+    <div class="lm-mask">
+      <div class="lm-modal">
+        <div class="lm-modal-head"><div class="lm-modal-title">导入成功<span class="lm-muted" style="font-weight:400">已加入模型条并选中</span></div></div>
+        <div class="lm-success-box">模型 <b>qwen3.5-4b-ollama</b> 已导入（硬链接，未复制文件）。<br><span class="lm-path">C:\Users\a_mol\.dsh\local-models\models\qwen3.5-4b-ollama</span></div>
+        <div class="lm-cap-grid"><span class="lm-pill success">视觉</span><span class="lm-pill info">思考 toggle</span><span class="lm-pill">32K 上下文</span><span class="lm-pill">用途 vision-ocr</span></div>
+        <div class="lm-foot"><button class="lm-btn primary">完成</button></div>
+      </div>
+    </div>
+    <div class="lm-mask">
+      <div class="lm-modal">
+        <div class="lm-modal-head"><div class="lm-modal-title">正在导入…<span class="lm-muted" style="font-weight:400">deepseek-r1:8b → deepseek-r1-8b</span></div></div>
+        <div class="lm-progress"><i style="width:64%"></i></div>
+        <div class="lm-muted">正在复制模型文件（跨盘）… 大文件可能需要数分钟，请勿关闭面板。</div>
+        <div class="lm-foot"><button class="lm-btn primary" style="opacity:.45">开始导入</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 新增模型 ==================== -->
+<div class="pv-panel" id="panel-add">
+  <div class="pv-caption">模型条「＋ 新增 / 导入」→「手动新增模型…」（导入已有文件请走导入向导）</div>
+  <div class="lm-mask">
+    <div class="lm-modal wide">
+      <div class="lm-modal-head">
+        <div class="lm-modal-title">手动新增模型<span class="lm-muted" style="font-weight:400">写入 config.json 的 models[]，不复制文件</span></div>
+        <button class="lm-btn sm">关闭</button>
+      </div>
+      <div class="lm-grid">
+        <label class="lm-field"><span class="lm-muted">模型 id *</span><input class="lm-input" value="my-model-7b"></label>
+        <label class="lm-field"><span class="lm-muted">显示名称</span><input class="lm-input" value="我的 7B 模型"></label>
+        <label class="lm-field wide"><span class="lm-muted">GGUF 文件路径 *</span><input class="lm-input" value="D:\models\my-model-7b-Q4_K_M.gguf"></label>
+        <label class="lm-field wide"><span class="lm-muted">mmproj 视觉投影（可选；开启视觉时必填）</span><input class="lm-input" value=""></label>
+        <label class="lm-field"><span class="lm-muted">上下文（2048–1048576）</span><input class="lm-input" value="32768"></label>
+        <label class="lm-field"><span class="lm-muted">最大输出 token（256–32768）</span><input class="lm-input" value="4096"></label>
+        <label class="lm-field"><span class="lm-muted">思考模式</span><input class="lm-input" value="toggle（可切换）"></label>
+        <label class="lm-field"><span class="lm-muted">用途档位（profileId）</span><input class="lm-input" value="text-code（文本 / 编程）"></label>
+      </div>
+      <div class="lm-row">
+        <label class="lm-check" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" checked disabled><span>视觉模型（需要 mmproj）</span></label>
+        <span class="lm-muted">其余高级项（ngl / KV 缓存 / 并行 / 额外参数）可在创建后到详情卡「高级设置」里改。</span>
+      </div>
+      <div class="lm-muted">模型 id 只能包含字母、数字、点、下划线和短横线，且以字母或数字开头（最长 64）。</div>
+      <div class="lm-foot">
+        <span class="lm-muted">不知道怎么填？用「导入 GGUF / Ollama…」，后端会自动检查文件并填好能力与上下文。</span>
+        <button class="lm-btn">取消</button>
+        <button class="lm-btn primary">保存并选中</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="pv-caption">删除自定义模型（现有「删除」按钮的确认弹窗补充库文件选项）</div>
+  <div class="lm-mask">
+    <div class="lm-modal">
+      <div class="lm-modal-head"><div class="lm-modal-title">删除模型 qwen3.5-4b-ollama？</div></div>
+      <div class="lm-muted">会先停止该模型（如果正在运行），再从 config.json 移除。</div>
+      <label class="lm-check" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox"><span>同时删除模型库内文件（~/.dsh/local-models/models/qwen3.5-4b-ollama/，不可恢复）</span></label>
+      <div class="lm-muted">不勾选则只删配置项，文件留在磁盘上，之后还能重新导入。</div>
+      <div class="lm-foot"><button class="lm-btn">取消</button><button class="lm-btn danger">删除</button></div>
+    </div>
+  </div>
+</div>
+
+</div></div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  function bindSeg(id, attr, cb) {
+    var seg = document.getElementById(id);
+    seg.addEventListener('click', function (event) {
+      var btn = event.target.closest('button');
+      if (!btn) return;
+      Array.prototype.forEach.call(seg.querySelectorAll('button'), function (item) {
+        item.classList.toggle('on', item === btn);
+      });
+      cb(btn.getAttribute(attr));
+    });
+  }
+  bindSeg('segPanel', 'data-panel', function (name) {
+    Array.prototype.forEach.call(document.querySelectorAll('.pv-panel'), function (item) {
+      item.classList.toggle('on', item.id === 'panel-' + name);
+    });
+  });
+  bindSeg('segScheme', 'data-scheme', function (value) { root.setAttribute('data-scheme', value); });
+  bindSeg('segTheme', 'data-theme', function (value) { root.setAttribute('data-theme', value); });
+})();
+</script>
+</body>
+</html>
