@@ -155,7 +155,8 @@ html[data-scheme="B"] .lm-tile.is-active, html[data-scheme="BC"] .lm-tile.is-act
 .lm-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--btn-fg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .lm-check input:indeterminate { background: var(--btn-fill); border-color: var(--btn-fill); }
 .lm-check input:indeterminate::after { content: ""; position: absolute; left: 3px; top: 5.5px; width: 7px; height: 2px; border-radius: 2px; background: var(--btn-fg); }
-.lm-tag-locked { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; color: var(--label-secondary); border: 1px dashed var(--border-l2); white-space: nowrap; }
+.lm-tag-locked { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; padding: 1px 7px; border-radius: 999px; color: var(--label-secondary); border: 1px dashed var(--border-l2); white-space: nowrap; }
+.lm-tag-locked svg { flex: none; }
 
 .lm-action-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 13px; border-radius: 12px; border: 1px solid var(--border-l1); background: var(--card-fill); position: sticky; bottom: 10px; }
 .lm-banner { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 9px; border: 1px solid var(--border-l2); font-size: 13px; }
@@ -390,7 +391,7 @@ html[data-scheme="B"] .lm-tile.is-active, html[data-scheme="BC"] .lm-tile.is-act
       </div>
       <div class="lm-tool is-locked is-on">
         <span class="lm-check"><input type="checkbox" checked disabled></span>
-        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">cua_run_code</code><span class="lm-tag-locked">宿主自注册 · 不可移除</span></span><span class="lm-tool-zh">在桌面执行脚本代码</span></span>
+        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">cua_run_code</code><span class="lm-tag-locked">宿主自注册 · 不可移除<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span></span><span class="lm-tool-zh">在桌面执行脚本代码</span></span>
       </div>
       <div class="lm-tool">
         <span class="lm-check"><input type="checkbox"></span>
@@ -398,7 +399,7 @@ html[data-scheme="B"] .lm-tile.is-active, html[data-scheme="BC"] .lm-tile.is-act
       </div>
       <div class="lm-tool is-locked is-on">
         <span class="lm-check"><input type="checkbox" checked disabled></span>
-        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">glob</code><span class="lm-tag-locked">宿主自注册 · 不可移除</span></span><span class="lm-tool-zh">按通配符查找文件</span></span>
+        <span class="lm-tool-body"><span class="lm-tool-line"><code class="lm-id">glob</code><span class="lm-tag-locked">宿主自注册 · 不可移除<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span></span><span class="lm-tool-zh">按通配符查找文件</span></span>
       </div>
     </div>
     <div class="lm-group-head">
