@@ -2691,17 +2691,17 @@ const LOCAL_MODELS_MODULE = {
                   { className: 'dsh-lm-tile-head' },
                   h('span', { className: 'dsh-lm-name' }, model.name),
                   pill(stateLabel, stateTone),
+                  fits === false
+                    ? pill('超限', 'danger')
+                    : fits === true
+                      ? pill('可容纳', 'info')
+                      : null,
                 ),
                 h(
                   'span',
                   { className: 'dsh-lm-tile-meta' },
                   model.id ? h('code', { className: 'dsh-lm-id' }, model.id) : null,
                   h('span', { className: 'dsh-lm-muted' }, formatContext(model.contextWindow) + ' · ' + budgetLabel),
-                  fits === false
-                    ? pill('超限', 'danger')
-                    : fits === true
-                      ? pill('可容纳', 'info')
-                      : null,
                 ),
               )
             }),
