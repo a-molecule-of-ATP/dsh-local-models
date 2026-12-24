@@ -4,6 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DEFAULT_PROFILES } from '../../dsh-local-profile/lib/index.js'
 import {
+  buildWhitelistModels,
   classifySection,
   classifyTool,
   DEFAULT_KEEP_META_SECTIONS,
@@ -106,4 +107,41 @@ test('名称正则：工具/说明段/预设名约束', () => {
   // 预设最多 30 条
   const many = Array.from({ length: 40 }, (_, index) => ({ id: `tp-${index}`, name: `p${index}`, tools: ['read'] }))
   assert.equal(normalizeToolPresets(many).length, 30)
+})
+
+
+test('buildWhitelistModels：内置默认不变；自定义模型按 profileId / vision 取默认集；空配置回退内置 3 项', () => {
+  const builtins = buildWhitelistModels([
+    { id: 'qwen3.5-4b', name: 'Qwen3.5 4B 视觉', vision: true },
+    { id: 'deepseek-r1-8b', name: 'DeepSeek R1', vision: false },
+  ])
+  assert.deepEqual(builtins.map((m) => m.id), ['qwen3.5-4b', 'deepseek-r1-8b'])
+  assert.equal(builtins[0].label, '4B 视觉 OCR')
+  assert.equal(builtins[1].profileId, 'long-reason')
+  assert.deepEqual(builtins[1].defaultAllow, ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'])
+
+  const custom = buildWhitelistModels([
+    { id: 'my-qwen-v', name: '我的视觉', vision: true, profileId: 'vision-ocr' },
+    { id: 'my-r1', name: '', vision: false, thinking: 'always', profileId: 'long-reason' },
+    { id: 'my-plain', vision: false },
+    { id: 'bad id', vision: true },
+    { id: 'my-plain', name: 'dup' },
+  ])
+  assert.deepEqual(custom.map((m) => m.id), ['my-qwen-v', 'my-r1', 'my-plain'])
+  assert.equal(custom[0].label, '我的视觉')
+  assert.equal(custom[0].defaultAllow[0], 'read_image')
+  assert.equal(custom[1].label, 'my-r1')
+  assert.equal(custom[1].defaultAllow.includes('web_fetch'), true)
+  assert.equal(custom[1].defaultKeepMeta[0], 'context:file-reference')
+  assert.equal(custom[2].profileId, 'text-code')
+  assert.equal(custom[2].defaultAllow.includes('skill'), true)
+
+  const empty = buildWhitelistModels([])
+  assert.deepEqual(empty.map((m) => m.id), ['qwen3.5-4b', 'deepseek-r1-8b', 'qwen3.5-9b'])
+  // 内置模型的用途字段与精简层 DEFAULT_PROFILES 的 id 对齐
+  for (const item of empty) {
+    const profile = DEFAULT_PROFILES.find((p) => p.id === item.profileId)
+    assert.ok(profile, item.id)
+    assert.deepEqual(profile.tools.allow, item.defaultAllow, item.id)
+  }
 })

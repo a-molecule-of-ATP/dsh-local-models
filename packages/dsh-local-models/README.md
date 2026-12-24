@@ -19,6 +19,7 @@ node scripts/seed-dev-state.mjs --apply
 - 配置：`${DSH_HOME:-~/.dsh}/local-models/config.json`
 - 清单：`${DSH_HOME:-~/.dsh}/local-models/catalog.json`（由 `dsh-local-profile` 写入，面板读取）
 - 日志：`${DSH_HOME:-~/.dsh}/local-models/logs/<id>.log`（启动前超 5 MiB 轮转）、`plugin.log`（超 2 MiB 轮转）
+- 模型库：`<stateDir>/models/<id>/`——单个模型为 `model.gguf`，分片保留原文件名（`*-00001-of-0000N.gguf` 等），可选 `mmproj.gguf`，并写 `model.json`（来源、能力、分片、是否复制）；同盘硬链接、跨盘回退复制（先检查剩余空间）
 - 托管引擎：`<stateDir>/runtime/<dirName>/`（如 `b13526-cuda13.5-x64`）；`.downloads/` 存 zip 与 `.part`（可续传），`.install.json` 为安装完成标记
 - 测试可用 `DSH_LOCAL_MODELS_STATE_DIR` 覆盖状态目录。
 
@@ -113,6 +114,7 @@ node scripts/seed-dev-state.mjs --apply
 - **布局**：页头 → 引擎状态卡（实时 GPU）→ 引擎与自动启动设置 → 横向模型条（点击切换）→ 选中模型详情（预算 / 上下文 / 高级设置 / 启停删）→ 全局设置 → 「允许的工具」「保留的说明段」→ 底部操作条。
 - **清单来源**：`state.whitelist.catalog` 读取自 `catalog.json` 并注解来源（`DSH 核心 · 原生内置` / 各插件）、中文释义；
   `locked: true` 表示宿主自注册、`restrict` 拿不掉（如 `cua_run_code`），面板禁用勾选并标注「宿主自注册 · 不可移除」；
+  说明：`whitelist.models` 按当前配置模型动态生成——三个内置 id 保持原默认值；自定义模型按 `profileId` 取 `vision-ocr` / `long-reason` / `text-code` 默认集（`validateModel` 缺省：`vision=true` → `vision-ocr`，否则 `text-code`，内置 R1 仍为 `long-reason`）；`toolProfiles` 按模型 id 保存。
   其余工具只以勾选表示是否启用（`visible` 是最近一次本地模型拼装的全局快照，可能来自另一个档位，不能当作「当前不可用」展示）。
 - **说明段预览**：每个说明段行末有 `预览` 按钮，弹窗展示最近一次 `system-prompt/assemble` 置空前采集的原文；
   条件性说明段（如未进入计划模式时的 `plan:status`、无 MCP 服务器时的 `mcp-resource-servers`、未启用对应工具时的 `tool:*`）本次拼装没有正文，显示「本次为空」而不出预览按钮。
@@ -135,6 +137,16 @@ node scripts/seed-dev-state.mjs --apply
   `state` 为 `checking / downloading / extracting / done / error / canceled`。安装成功仅当当前 `enginePath` 为空或文件不存在时自动写入托管 `llama-server.exe`（不覆盖用户已有有效引擎）；错误 code 如 `ENGINE_DISK_FULL / ENGINE_DOWNLOAD_FAILED / ENGINE_DOWNLOAD_CANCELED / ENGINE_ARCHIVE_HASH_MISMATCH / ENGINE_ARCHIVE_SIZE_MISMATCH / ENGINE_ARCHIVE_UNSAFE / ENGINE_INSTALL_INCOMPLETE`。
 - **面板入口待接**：UI 冻结期间未加按钮；接入设计见工作区 `UI未处理事项.md` §3（下载确认、进度、sha 校验、失败提示、引擎卡更新）。
 
+## 模型库与导入（P0-2 后端）
+
+- **入口**：`lib/model-library.js`（Node 内置模块，无新依赖）。`inspectGgufFile(path, {mmprojPath?})` 校验 magic/version/分片完整性（`-00005-of-0000N.gguf`，从任一片可归并）；`importLocalGguf` / `importOllamaModel` 写入模型库并返回可直接 `validateModel` 的模型卡草稿。
+- **能力推导**（`gguf.js` `deriveGgufCapabilities`）：读取 `general.architecture` / `context_length` / `tokenizer.chat_template` 等——R1 名称/架构 → `thinking: always`；模板/元数据出现 `enable_thinking` / `reasoning_content` / `thinking` → `toggle`；否则 `none`；`vision` 以提供有效 `mmproj` 为准；`clip.projector_type` 归档；`contextWindow = clamp(context_length, 2048, 32768)`，`maxTokens = min(4096, floor(ctx/4))`。
+- **Ollama 扫描**：只读 `~/.ollama/models/manifests/**`，按 `schemaVersion 2` 找 `…image.model`（必需）与 `…image.projector`（可选）层，blob 路径仅从清单重新解析且必须位于模型根目录内（不信任调用方传的 blob 路径）；不启动 Ollama、不调用其 API。`entry.id` 如 `qwen3.5-4b`，`ref = name:tag`。
+- **硬链接/复制**：`transferFile` 优先 `fs.link`（同盘零复制）；`EXDEV`（及 `EPERM`/`ENOTSUP`）回退流式复制并检查剩余空间；`transfer:'link'` 只链接、`transfer:'copy'` 只复制。`model.json` 记录 `source.kind`、`files`、`shard`、`capabilities`、`copied`。
+- **容错**：id 自动 slug 并在冲突时 `-2`、`-3`…（显式给已存在 id 直接拒绝）；临时目录 `.tmp-*` 失败/重名时清理；`removeLibraryModel` 仅删 `models/<id>` 且拒绝越界、符号链接与非目录。
+- **自定义模型**：`validateModel` 新增可选 `profileId`（`vision-ocr` / `long-reason` / `text-code`）；`dsh-local-profile` 对静态 `DEFAULT_PROFILES` 未命中的 `local-native` 模型按 `config.json` 的 `profileId`（无则 `vision` / `thinking` 启发式，最后 `text-code`）解析，并应用该自定义模型自己的 `toolProfiles`。`client.js` 选中未知模型不再回退到 4B 的 whitelist 条目。
+- **UI 状态**：面板导入向导/新增入口尚未接（UI 冻结）；当前可通过 bridge 或后续 UI 调用。跨盘大文件复制为异步流式复制，暂未暴露 job 进度（同盘硬链接是即时的）。
+
 ## 插件页 bridge
 
 全部为 POST JSON 请求，`auth: 'anonymous'` + 回环/Host/Origin 校验；非本机请求返回 403。
@@ -145,10 +157,13 @@ node scripts/seed-dev-state.mjs --apply
 | `/api/dsh-local-models/start` | `{id}` | 启动并等待就绪 |
 | `/api/dsh-local-models/stop` | `{id?}` | 停一个或全部 |
 | `/api/dsh-local-models/save-model` | `{model}` | 新增/覆盖模型卡 |
-| `/api/dsh-local-models/delete-model` | `{id}` | 停止并删除配置（不删 GGUF） |
+| `/api/dsh-local-models/delete-model` | `{id, removeFiles?}` | 停止并删除配置；仅当 `gguf` 位于库内 `models/<id>/` 且 `removeFiles: true` 时清理库目录，外部 GGUF 永不删除 |
 | `/api/dsh-local-models/save-settings` | `{enginePath?, idleMinutes?, autoStartOnRequest?, toolProfiles?, toolPresets?, sectionPresets?}` | 保存全局设置 / 白名单覆盖（按模型键合并，`null` 删除）/ 预设（整体替换） |
 | `/api/dsh-local-models/engine-install` | `{confirm: true, version?, backend?}` | 后台下载/校验/解压托管引擎；`confirm` 非 `true` 拒绝；同一时刻仅一个任务；进度读 `state.engine.job` |
 | `/api/dsh-local-models/engine-cancel` | `{}` | 取消进行中的引擎任务（保留 `.part` 与已下载 zip，可续传） |
+| `/api/dsh-local-models/models-scan-ollama` | `{}` | 只读扫描 `~/.ollama/models/manifests`，返回 `{ollama:{root, models[], errors[]}}`；坏清单/缺失 blob 记入 `errors` 不中断 |
+| `/api/dsh-local-models/models-inspect` | `{kind?:'gguf', path, mmprojPath?}` 或 `{kind:'ollama', id?}` | 校验 GGUF/Ollama 并推导能力，返回 `{inspection}`（architecture / contextLength / thinking / vision / 建议上下文） |
+| `/api/dsh-local-models/models-import` | `{kind:'gguf', path, mmprojPath?, id?, name?, profileId?, copy?}` 或 `{kind:'ollama', entry?\|manifestPath?, id?, name?, profileId?, copy?}` | 导入模型库并 `saveModel`；返回 `{state, model, imported:{id,dir,copied,kind,name}}`；同盘硬链接，跨盘或 `copy:true` 复制；分片/命名冲突/空间不足明确报错 |
 | `/api/dsh-local-models/log-tail` | `{id, bytes?}` | 读取日志尾部 |
 
 成功：`{ "ok": true, ... }`；业务错误：`{ "ok": false, "error": "..." }`。
@@ -158,6 +173,7 @@ node scripts/seed-dev-state.mjs --apply
 - **插件页没有「本地模型」标签**：确认 `dsh.profile.bundles` 含 `dsh-local-models`，profile 目录执行过 `pnpm install`，并重启 DSH。
 - **启动报找不到引擎**：在标签页全局设置或 `config.json` 填写 `llama-server.exe` 绝对路径。
 - **CUDA 未生效**：优先用托管下载（`engine-install`，CUDA 13.5 自动包含主包 + cudart 并校验 sha256）；手动引擎请确认同时放了 `ggml-cuda.dll` 与 `cublas64_13.dll / cublasLt64_13.dll / cudart64_13.dll`。面板下载入口尚未接（UI 冻结），当前可经 bridge 或后续 UI 触发。
+- **导入后模型 id 带 `-2`**：说明同 id 已在配置或模型库中存在；显式传 `id` 仍冲突会直接报错，不会覆盖已有模型或配置。
 - **模型启动了但请求失败**：查看标签页错误提示与 `logs/<id>.log`；确认端口为回环、模型文件存在、显存足够。
 - **带透明图片被省略**：插件内没有可解析的 `sharp`；当前会退化为文本占位，不会让整次对话失败。
 - **改了上下文但运行状态没变**：保存模型会先停止该模型，再写入新配置；下次启动按新 `-c` 生效，不会静默重启。
@@ -170,4 +186,4 @@ npm run verify
 node packages/dsh-local-models/test/verify.mjs
 ```
 
-覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期，以及引擎静态表/下载回退与续传/哈希校验/zip 安全校验/安装标记与清理/单任务 job 控制器（`engine.test.mjs` 13 项、`engine-manager.test.mjs` 5 项）。测试只使用临时目录与随机回环端口，不启动真实模型。
+覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期，以及引擎静态表/下载回退与续传/哈希校验/zip 安全校验/安装标记与清理/单任务 job 控制器（`engine.test.mjs` 13 项、`engine-manager.test.mjs` 5 项），以及模型库/GGUF/Ollama 导入、分片、硬链接/EXDEV 回退、空间检查、能力推导、库内删除与自定义模型白名单（`model-library.test.mjs` 9 项、`model-import.test.mjs` 2 项）。测试只使用临时目录与随机回环端口，不启动真实模型。

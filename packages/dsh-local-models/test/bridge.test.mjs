@@ -156,9 +156,21 @@ function makeStub(overrides = {}) {
       calls.push(['saveModel', model])
       return sampleState
     },
-    async deleteModel(id) {
-      calls.push(['deleteModel', id])
+    async deleteModel(id, options) {
+      calls.push(options === undefined ? ['deleteModel', id] : ['deleteModel', id, options])
       return sampleState
+    },
+    async scanOllamaModels() {
+      calls.push(['scanOllamaModels'])
+      return { root: 'C:/Users/me/.ollama/models', models: [], errors: [] }
+    },
+    async inspectModel(payload) {
+      calls.push(['inspectModel', payload])
+      return { kind: payload?.kind || 'gguf', capabilities: { vision: false } }
+    },
+    async importModel(payload) {
+      calls.push(['importModel', payload])
+      return { state: sampleState, model: { id: 'imported', name: 'Imported' }, imported: { id: 'imported', copied: false, kind: payload?.kind || 'gguf' } }
     },
     async saveSettings(patch) {
       calls.push(['saveSettings', patch])
@@ -189,6 +201,9 @@ test('createBridgeHandlers：路由集合与契约一致', () => {
     'engine-cancel',
     'engine-install',
     'log-tail',
+    'models-import',
+    'models-inspect',
+    'models-scan-ollama',
     'save-model',
     'save-settings',
     'start',
@@ -229,6 +244,16 @@ test('createBridgeHandlers：各路由成功返回契约规定的 data 形状', 
 
   assert.deepEqual(await handlers['delete-model']({ id: 'new-model' }), { state: sampleState })
   assert.deepEqual(calls.at(-1), ['deleteModel', 'new-model'])
+  assert.deepEqual(await handlers['delete-model']({ id: 'new-model', removeFiles: true }), { state: sampleState })
+  assert.deepEqual(calls.at(-1), ['deleteModel', 'new-model', { removeFiles: true }])
+
+  assert.deepEqual(await handlers['models-scan-ollama']({}), { ollama: { root: 'C:/Users/me/.ollama/models', models: [], errors: [] } })
+  assert.deepEqual(calls.at(-1), ['scanOllamaModels'])
+  assert.deepEqual(await handlers['models-inspect']({ kind: 'gguf', path: 'C:/m.gguf' }), { inspection: { kind: 'gguf', capabilities: { vision: false } } })
+  assert.deepEqual(calls.at(-1), ['inspectModel', { kind: 'gguf', path: 'C:/m.gguf' }])
+  const importPayload = { kind: 'gguf', path: 'C:/m.gguf', id: 'imported' }
+  assert.deepEqual(await handlers['models-import'](importPayload), { state: sampleState, model: { id: 'imported', name: 'Imported' }, imported: { id: 'imported', copied: false, kind: 'gguf' } })
+  assert.deepEqual(calls.at(-1), ['importModel', importPayload])
 
   const patch = { enginePath: 'D:/engine/llama-server.exe', idleMinutes: 5, autoStartOnRequest: false }
   assert.deepEqual(await handlers['save-settings'](patch), { state: sampleState })
@@ -271,6 +296,15 @@ test('createBridgeHandlers：manager 抛业务错误时 handler 以 Error 拒绝
     async deleteModel() {
       throw new Error('boom:deleteModel')
     },
+    async scanOllamaModels() {
+      throw new Error('boom:scanOllamaModels')
+    },
+    async inspectModel() {
+      throw new Error('boom:inspectModel')
+    },
+    async importModel() {
+      throw new Error('boom:importModel')
+    },
     async saveSettings() {
       throw new Error('boom:saveSettings')
     },
@@ -291,6 +325,9 @@ test('createBridgeHandlers：manager 抛业务错误时 handler 以 Error 拒绝
     ['stop', () => handlers.stop({ id: 'm1' }), /boom:stop/],
     ['save-model', () => handlers['save-model']({ model: { id: 'm1' } }), /boom:saveModel/],
     ['delete-model', () => handlers['delete-model']({ id: 'm1' }), /boom:deleteModel/],
+    ['models-scan-ollama', () => handlers['models-scan-ollama']({}), /boom:scanOllamaModels/],
+    ['models-inspect', () => handlers['models-inspect']({ kind: 'gguf', path: 'C:/m.gguf' }), /boom:inspectModel/],
+    ['models-import', () => handlers['models-import']({ kind: 'gguf', path: 'C:/m.gguf' }), /boom:importModel/],
     ['save-settings', () => handlers['save-settings']({ idleMinutes: 5 }), /boom:saveSettings/],
     ['engine-install', () => handlers['engine-install']({ confirm: true }), /boom:startEngineInstall/],
     ['engine-cancel', () => handlers['engine-cancel']({}), /boom:cancelEngineInstall/],
@@ -375,7 +412,7 @@ function rawRequest(port, { method = 'POST', path, headers = {}, body }) {
 test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正确', { skip: !createBridgeRoutes && '当前 lib/bridge.js 未导出 createBridgeRoutes' }, () => {
   const { manager } = makeStub()
   const routes = createBridgeRoutes(manager)
-  assert.equal(routes.length, 9)
+  assert.equal(routes.length, 12)
   for (const route of routes) {
     assert.equal(route.kind, 'exact')
     assert.equal(route.auth, 'anonymous')
@@ -387,6 +424,9 @@ test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正�
     'engine-cancel',
     'engine-install',
     'log-tail',
+    'models-import',
+    'models-inspect',
+    'models-scan-ollama',
     'save-model',
     'save-settings',
     'start',

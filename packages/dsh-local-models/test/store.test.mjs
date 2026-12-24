@@ -39,6 +39,7 @@ const validModel = {
   maxTokens: 4096,
   vision: true,
   thinking: 'toggle',
+  profileId: 'vision-ocr',
   ngl: 80,
   fit: false,
   flashAttention: 'on',
@@ -69,6 +70,7 @@ test('validateModel：最小模型补全默认值', () => {
   assert.equal(model.mmproj, null)
   assert.equal(model.vision, false)
   assert.equal(model.thinking, 'toggle')
+  assert.equal(model.profileId, 'text-code')
   assert.equal(model.ngl, 99)
   assert.equal(model.fit, false)
   assert.equal(model.flashAttention, 'on')
@@ -171,6 +173,7 @@ test('saveConfig/loadConfig：临时目录往返一致，写入 <stateDir>/confi
         maxTokens: 2048,
         vision: false,
         thinking: 'always',
+        profileId: 'text-code',
         ngl: 99,
         fit: false,
         flashAttention: 'on',
@@ -257,6 +260,16 @@ test('normalizeToolProfiles：接受任意合法工具名（不再限定 9 项�
       allow: ['skill', 'dsh_browser_click', 'mcp__github__search'],
       keepMeta: [],
     },
+    'unknown-model': { allow: ['read'] },
+  })
+  // 传入已配置 id 白名单时，未配置模型的覆盖丢弃；非法 id 始终丢弃
+  assert.deepEqual(normalizeToolProfiles({
+    'qwen3.5-4b': { allow: ['read'] },
+    'custom-model': { allow: ['grep'] },
+    'bad id': { allow: ['grep'] },
+  }, new Set(['qwen3.5-4b', 'custom-model'])), {
+    'qwen3.5-4b': { allow: ['read'] },
+    'custom-model': { allow: ['grep'] },
   })
   // 非数组 keepMeta 表示没有覆盖，不写入该字段
   assert.deepEqual(normalizeToolProfiles({ 'qwen3.5-9b': { allow: ['read'], keepMeta: 'nope' } }), {
@@ -306,4 +319,19 @@ test('saveConfig/loadConfig：toolProfiles 往返一致', () => {
   const toolProfiles = { 'deepseek-r1-8b': { allow: ['read', 'grep'] } }
   saveConfig({ ...loadConfig(), toolProfiles })
   assert.deepEqual(loadConfig().toolProfiles, toolProfiles)
+})
+
+
+test('validateModel：profileId 已知映射、自定义默认推导与非法值拒绝', () => {
+  assert.equal(validateModel({ id: 'deepseek-r1-8b', gguf: 'C:/m/r1.gguf' }).profileId, 'long-reason')
+  assert.equal(validateModel({ id: 'qwen3.5-4b', gguf: 'C:/m/4b.gguf', vision: true, mmproj: 'C:/m/p.gguf' }).profileId, 'vision-ocr')
+  assert.equal(validateModel({ id: 'qwen3.5-9b', gguf: 'C:/m/9b.gguf' }).profileId, 'text-code')
+  assert.equal(validateModel({ id: 'custom-a', gguf: 'C:/m/a.gguf' }).profileId, 'text-code')
+  assert.equal(validateModel({ id: 'custom-v', gguf: 'C:/m/v.gguf', vision: true, mmproj: 'C:/m/p.gguf' }).profileId, 'vision-ocr')
+  assert.equal(validateModel({ id: 'custom-x', gguf: 'C:/m/x.gguf', profileId: 'long-reason' }).profileId, 'long-reason')
+  assert.equal(validateModel({ id: 'custom-x', gguf: 'C:/m/x.gguf', profileId: '' }).profileId, 'text-code')
+  assert.equal(validateModel({ id: 'custom-x', gguf: 'C:/m/x.gguf', profileId: ' vision-ocr ' }).profileId, 'vision-ocr')
+  for (const profileId of ['bad', 'VISION-OCR', 1, true]) {
+    assert.throws(() => validateModel({ id: 'custom-x', gguf: 'C:/m/x.gguf', profileId }), /profileId 只能是/, String(profileId))
+  }
 })

@@ -5,7 +5,7 @@
 
 ## 当前状态
 
-**已实现，v3 + 2026-12-23 清单/空 keepMeta/轮询收敛。** 独立于 `dsh-local-models` 安装/卸载。启用后应停用 `dsh-local-trim`，避免两套工具策略互相覆盖；当前 DSH profile 已启用本插件。
+**已实现，v3 + 2026-12-23 清单/空 keepMeta/轮询收敛 + 2026-12-24 自定义模型回退。** 独立于 `dsh-local-models` 安装/卸载。启用后应停用 `dsh-local-trim`，避免两套工具策略互相覆盖；当前 DSH profile 已启用本插件。
 
 ## 三个模型的角色与工具集（默认）
 
@@ -54,6 +54,8 @@
 - `system-prompt/assemble`：严格白名单 + 动态校准——`allowedSections(profile)` 保留 `profile.keepMeta`（缺省 `context:file-reference`）与 `tool:<allow 工具>`；再按 `context.toolStep.declarations` 剔除未实际声明的 `tool:*` 段；其余段 `text: ''` 置空，`complete:true` 跳过；不注入任何正文。同一步记录说明段清单并去抖写 `catalog.json`。
 - 匹配按 `(provider, model)`，profile 存储顺序即优先级。
 - 导出的 `DEFAULT_PROFILES` 由运行包测试与 `lib/whitelist.js` 逐模型比对，防止两边默认值漂移。
+- **自定义模型**：静态 `DEFAULT_PROFILES` 未命中且 `provider === 'local-native'` 时，读同一份 `config.json` 的 `models[]`——先按 `profileId`（`vision-ocr` / `long-reason` / `text-code`）选模板，缺省按 `vision=true → vision-ocr`、`thinking=always → long-reason`、否则 `text-code` 兜底，并应用 `toolProfiles[自定义模型 id]` 覆盖（保存白名单可热生效）。未知模型不再被忽略，也不会误用内置 4B/R1/9B 的覆盖。
+
 
 ## 文件
 
@@ -83,4 +85,4 @@
 node packages/dsh-local-profile/test/verify.mjs
 ```
 
-覆盖：三模型默认工具集、白名单/动态收紧、`keepMeta: []`、catalog 写入与置空前原始字数、配置变化才触发轮询、面板覆盖热更新；另有运行包内的跨包默认值一致性测试。当前精简层 23 项（`profile.test.mjs` 18 + `catalog.test.mjs` 5）。
+覆盖：三模型默认工具集、白名单/动态收紧、`keepMeta: []`、catalog 写入与置空前原始字数、配置变化才触发轮询、面板覆盖热更新、自定义模型 profileId / 启发式回退；另有运行包内的跨包默认值一致性测试。当前精简层 25 项（`profile.test.mjs` 20 + `catalog.test.mjs` 5）。

@@ -1265,3 +1265,54 @@ test('说明段空文本：显示「本次为空」且不显示预览按钮；�
   const withText = sectionLabel(client.tree(), 'context:file-reference')
   assert.equal(findAll(withText, (n) => n.type === 'button' && textOf(n) === '预览').length, 1)
 })
+
+test('自定义模型：选中后白名单用真实 id 保存/恢复，不回退到 4B；无 whitelist 元数据时按覆盖草稿', async () => {
+  let first
+  first = await bootClient({
+    beforeLoad: ({ controls }) => {
+      controls.db.models.push(sampleModel('custom-9b', '自定义 9B', { profileId: 'text-code' }))
+      controls.db.toolProfiles['custom-9b'] = { allow: ['read', 'grep'], keepMeta: ['context:file-reference'] }
+    },
+  })
+  const tileOf = (client) => findAll(client.tree(), (node) => node.type === 'button' && node.props['data-model-id'] === 'custom-9b')[0]
+  tileOf(first).props.onClick()
+  await flush()
+  assert.equal(tileOf(first).props.className.includes('is-active'), true)
+  assert.equal(toolInput(first.tree(), 'read').props.checked, true, '自定义模型使用自己的覆盖 allow')
+  assert.equal(toolInput(first.tree(), 'write').props.checked, false)
+  assert.match(roleText(first.tree(), 'tool-model-chip'), /自定义 9B/)
+  callCheck(toolInput(first.tree(), 'write'), true)
+  await flush()
+  buttonByText(first.tree(), '保存白名单').props.onClick()
+  await flush()
+  const saveReq = first.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
+  assert.deepEqual(Object.keys(saveReq.body.toolProfiles), ['custom-9b'], '不得提交到 qwen3.5-4b')
+  assert.equal(first.controls.db.toolProfiles['qwen3.5-4b'], undefined)
+  assert.equal(first.controls.db.toolProfiles['custom-9b'].allow.includes('write'), true)
+  assert.match(roleText(first.tree(), 'whitelist-status'), /已保存 · 自定义 9B/)
+
+  buttonByText(first.tree(), '恢复默认').props.onClick()
+  await flush()
+  const resetReq = first.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
+  assert.deepEqual(resetReq.body, { toolProfiles: { 'custom-9b': null } })
+  assert.equal(first.controls.db.toolProfiles['custom-9b'], undefined)
+  assert.equal(toolInput(first.tree(), 'read').props.checked, false, '无内置默认元数据时不回退到 4B 默认工具')
+
+  const second = await bootClient({
+    beforeLoad: ({ controls }) => {
+      controls.db.models.push(sampleModel('custom-9b', '自定义 9B', { profileId: 'long-reason' }))
+      controls.db.whitelistModels.push({
+        id: 'custom-9b',
+        label: '自定义 9B',
+        profileId: 'long-reason',
+        defaultAllow: ['read'],
+        defaultKeepMeta: ['context:file-reference'],
+      })
+    },
+  })
+  tileOf(second).props.onClick()
+  await flush()
+  assert.equal(toolInput(second.tree(), 'read').props.checked, true)
+  assert.equal(toolInput(second.tree(), 'write').props.checked, false)
+  assert.match(roleText(second.tree(), 'tool-model-chip'), /自定义 9B/)
+})

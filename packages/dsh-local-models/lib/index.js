@@ -11,8 +11,16 @@ import { createSupervisor } from './supervisor.js'
 import { listEngineBackends } from './engine-plans.js'
 import { createEngineManager } from './engine-manager.js'
 import { runtimeRoot } from './engine-install.js'
-import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, stateDir, TOOL_PROFILE_MODELS, validateModel } from './store.js'
-import { WHITELIST_MODELS } from './whitelist.js'
+import {
+  importLocalGguf,
+  importOllamaModel,
+  inspectGgufFile,
+  isLibraryModelDir,
+  removeLibraryModel,
+  scanOllamaModels as scanOllamaLibrary,
+} from './model-library.js'
+import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, stateDir, validateModel } from './store.js'
+import { buildWhitelistModels, TOOL_PROFILE_MODELS } from './whitelist.js'
 
 export const name = 'dsh-local-models'
 export const inject = ['llm']
@@ -108,12 +116,7 @@ export function apply(ctx, config) {
         autoStartOnRequest: cfg.autoStartOnRequest,
         toolProfiles: cfg.toolProfiles ?? {},
         whitelist: {
-          models: WHITELIST_MODELS.map((item) => ({
-            id: item.id,
-            label: item.label,
-            defaultAllow: [...item.defaultAllow],
-            defaultKeepMeta: [...item.defaultKeepMeta],
-          })),
+          models: buildWhitelistModels(cfg.models),
           catalog: readCatalog(),
           toolPresets: cfg.toolPresets ?? [],
           sectionPresets: cfg.sectionPresets ?? [],
@@ -160,17 +163,107 @@ export function apply(ctx, config) {
       return this.getState()
     },
 
-    async deleteModel(id) {
+    async deleteModel(id, options = {}) {
       if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
       const cfg = getConfig()
+      const target = cfg.models.find((model) => model.id === id)
+      if (!target) throw new Error(`没有这个模型：${id}`)
       const rt = supervisor.snapshot(id)
       if (rt.state !== 'stopped' && rt.state !== 'error') await supervisor.stop(id)
-      const before = cfg.models.length
+      // 仅当 gguf 位于本插件模型库 models/<id>/ 且显式要求时清理文件；外部路径只删配置项。
+      if (options?.removeFiles === true && isLibraryModelDir(target.gguf, id)) {
+        const removed = removeLibraryModel(id)
+        if (removed) log(`removed library model: ${id}`)
+      }
       cfg.models = cfg.models.filter((model) => model.id !== id)
-      if (cfg.models.length === before) throw new Error(`没有这个模型：${id}`)
       saveConfig(cfg)
       notifyModelsUpdated()
       return this.getState()
+    },
+
+    async scanOllamaModels() {
+      return scanOllamaLibrary()
+    },
+
+    async inspectModel(payload = {}) {
+      const input = payload && typeof payload === 'object' ? payload : {}
+      const kind = input.kind === 'ollama' ? 'ollama' : 'gguf'
+      if (kind === 'ollama') {
+        const scan = scanOllamaLibrary()
+        const wantedId = String(input.id ?? '').trim()
+        const wantedManifest = String(input.entry?.manifestPath ?? input.manifestPath ?? '').trim()
+        const hit = scan.models.find((item) => (wantedId && item.id === wantedId) || (wantedManifest && item.manifestPath === path.resolve(wantedManifest)))
+        if (!hit) throw new Error(`未找到可用的 Ollama 模型：${wantedId || wantedManifest || '(未指定)'}`)
+        const inspection = inspectGgufFile(hit.blobs.model, { mmprojPath: hit.blobs.projector })
+        return {
+          ...inspection,
+          kind: 'ollama',
+          entry: hit,
+          name: hit.name,
+          tag: hit.tag,
+          ref: hit.ref,
+          id: hit.id,
+        }
+      }
+      const file = input.path ?? input.modelPath
+      if (typeof file !== 'string' || file.trim().length === 0) throw new Error('缺少 GGUF 文件路径')
+      const inspection = inspectGgufFile(file, { mmprojPath: input.mmprojPath ?? null })
+      return { ...inspection, kind: 'gguf', suggestedName: path.basename(inspection.files.model).replace(/-\d{5}-of-\d{5}\.gguf$/i, '').replace(/\.gguf$/i, '') }
+    },
+
+    async importModel(payload = {}) {
+      const input = payload && typeof payload === 'object' ? payload : {}
+      const kind = input.kind === 'ollama' ? 'ollama' : 'gguf'
+      const cfg = getConfig()
+      const takenIds = cfg.models.map((model) => model.id)
+      const copyRaw = input.copy !== undefined ? input.copy : input.transfer
+      const transfer = copyRaw === true || copyRaw === 'copy'
+        ? 'copy'
+        : copyRaw === 'link'
+          ? 'link'
+          : 'auto'
+      const common = {
+        id: typeof input.id === 'string' ? input.id.trim() : undefined,
+        name: typeof input.name === 'string' ? input.name.trim() : undefined,
+        profileId: input.profileId,
+        transfer,
+        takenIds,
+      }
+      let result
+      if (kind === 'ollama') {
+        let entry = input.entry && typeof input.entry === 'object' ? input.entry : null
+        if (!entry && typeof input.manifestPath === 'string' && input.manifestPath.trim()) entry = { manifestPath: input.manifestPath.trim() }
+        if (!entry) {
+          const wantedId = String(input.id ?? '').trim()
+          const hit = scanOllamaLibrary().models.find((item) => item.id === wantedId)
+          if (hit) entry = hit
+        }
+        if (!entry) throw new Error('缺少 Ollama 模型条目（先扫描并选择要导入的模型）')
+        result = await importOllamaModel(entry, common)
+      } else {
+        const modelPath = input.path ?? input.modelPath
+        if (typeof modelPath !== 'string' || modelPath.trim().length === 0) throw new Error('缺少 GGUF 文件路径')
+        result = await importLocalGguf({ modelPath, mmprojPath: input.mmprojPath ?? null }, common)
+      }
+      try {
+        await this.saveModel(result.model)
+      } catch (error) {
+        try { if (isLibraryModelDir(result.model.gguf, result.id)) removeLibraryModel(result.id) } catch { /* best-effort rollback */ }
+        throw error
+      }
+      const state = await this.getState()
+      log(`model imported: ${result.id} (${kind}, copied=${result.copied === true})`)
+      return {
+        state,
+        model: result.model,
+        imported: {
+          id: result.id,
+          dir: result.dir,
+          copied: result.copied === true,
+          kind,
+          name: result.model.name,
+        },
+      }
     },
 
     async startEngineInstall(payload = {}) {
@@ -201,8 +294,9 @@ export function apply(ctx, config) {
           cfg.toolProfiles = {}
         } else if (typeof patch.toolProfiles === 'object' && !Array.isArray(patch.toolProfiles)) {
           const merged = { ...(cfg.toolProfiles ?? {}) }
+          const configuredIds = new Set(cfg.models.map((model) => model.id))
           for (const [key, value] of Object.entries(patch.toolProfiles)) {
-            if (!TOOL_PROFILE_MODELS.includes(key)) throw new Error(`未知本地模型配置：${key}`)
+            if (!TOOL_PROFILE_MODELS.includes(key) && !configuredIds.has(key)) throw new Error(`未知本地模型配置：${key}`)
             if (value === null || value === undefined) {
               delete merged[key]
             } else if (typeof value !== 'object' || Array.isArray(value)) {

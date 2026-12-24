@@ -3,7 +3,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-24）：Phase 1、Phase 2 的显存预算/完整模型设置、Phase 3 精简层与新版面板均已完成；引擎托管下载/校验/安装后端（P0-1）已落地（面板入口待接），测试 159/159 通过；GGUF/Ollama 导入与「新增模型」（P0-2）仍待做。**
+> **当前状态（2026-12-24）：Phase 1、Phase 2 的显存预算/完整模型设置、Phase 3 精简层与新版面板均已完成；引擎托管下载/校验/安装后端（P0-1）与 GGUF/Ollama 模型库导入、自定义模型白名单（P0-2 后端）均已落地（面板入口待接，UI 冻结），测试 175/175 通过（运行包 150 + 精简层 25）。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)。
 
@@ -23,7 +23,8 @@ dsh-local-models/
 │  │  ├─ lib/                      host 端：index.js（装配）/ adapter.js（local-native）/ supervisor.js（进程）/
 │  │  │                            bridge.js（HTTP 路由）/ store.js（配置读写与校验）/ config.js（schemastery Config）/
 │  │  │                            gguf.js（GGUF 与显存预算）/ gpu.js（nvidia-smi）/ whitelist.js（白名单默认值/校验/词典）/
-│  │  │                            catalog.js（读取运行时清单并注解）/ logrotate.js（日志轮转）
+│  │  │                            catalog.js（读取运行时清单并注解）/ logrotate.js（日志轮转）/
+│  │  │                            model-library.js（GGUF/Ollama 导入与模型库）/ engine-*.js（引擎托管下载安装）
 │  │  ├─ client.js                 浏览器端「本地模型」标签页（只 require('react')；样式为 .dsh-lm-* 作用域 CSS）
 │  │  ├─ client.dev.html           旧静态预览壳（已改为迁移提示页，指向 docs/ui-preview-horizontal.html）
 │  │  ├─ locale/                   zh.json / en.json（插件清单标题与描述）
@@ -53,11 +54,11 @@ dsh-local-models/
   详情卡包含显存预算条与建议、上下文 `-c`、可展开的高级模型设置、启动/停止/删除。
   下半部分是**勾选式白名单**：「允许的工具」「保留的说明段」两张卡，清单来自运行时采集的 `catalog.json`，
   按来源分组（原生 / 各第三方插件）、组头三态复选框、折叠、搜索、只看已勾选、按用途预设与用户自定义预设（保存 / 改名 / 删除，存 `config.json`）。
-  **没有**导入向导、引擎下载和模型下载。
+  导入/新增模型的后端已提供（`models-scan-ollama` / `models-inspect` / `models-import`），**面板里还没有**导入向导、引擎下载按钮与模型下载入口（UI 冻结）。
 - **显存预算**：按“没有本地模型运行时的空闲显存”估算（切换模型会先停旧再起新）——把本插件运行中模型的估算占用加回实时空闲值；
   引擎卡仍显示实时空闲。`budget` 同时返回 `basisFreeMiB` / `liveFreeMiB`。
-- **引擎 / 模型库**：状态目录为 `DSH_LOCAL_MODELS_STATE_DIR`，否则 `${DSH_HOME:-~/.dsh}/local-models`；
-  配置文件 `<stateDir>/config.json` 保存 `enginePath`、`idleMinutes`、`autoStartOnRequest`、`models[]`、`toolProfiles`、`toolPresets`、`sectionPresets`。
+- **引擎 / 模型库**：状态目录为 `DSH_LOCAL_MODELS_STATE_DIR`，否则 `${DSH_HOME:-~/.dsh}/local-models`；导入的模型存 `<stateDir>/models/<id>/`（`model.gguf` 或分片原名、可选 `mmproj.gguf`、`model.json`），同盘默认硬链接、跨盘回退复制并检查剩余空间；支持本机 GGUF（含 `-00001-of-0000N` 分片）与扫描本机 Ollama（不启动 Ollama、不调用其 API）。
+  配置文件 `<stateDir>/config.json` 保存 `enginePath`、`idleMinutes`、`autoStartOnRequest`、`models[]`（含可选 `profileId`）、`toolProfiles`、`toolPresets`、`sectionPresets`。
   修改经插件写入（整文件原子替换），也可手改或用 `scripts/seed-dev-state.mjs` 生成。
 - **启动 / 停止**：每个模型用随机空闲端口在 `127.0.0.1` 拉起 `llama-server`，带 `-m`、`-c`（上下文）、
   `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -np 1 --jinja --no-webui --metrics`，有 `mmproj` 时加 `--mmproj`；

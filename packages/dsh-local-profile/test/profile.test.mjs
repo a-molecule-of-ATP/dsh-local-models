@@ -442,3 +442,89 @@ test('面板覆盖：从 config.json 读取 toolProfiles，覆盖 allow 与 keep
   assert.equal(made.calls.restrictedDisposed, 1)
   ctx.dispose()
 })
+
+test('自定义模型：按 config.json 的 profileId 解析用途，并应用其独立 toolProfiles 覆盖', async (t) => {
+  const prevDir = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-lp-custom-'))
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = dir
+  t.after(() => {
+    if (prevDir === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = prevDir
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    models: [
+      { id: 'custom-coder', name: '自定义 9B', vision: false, thinking: 'toggle', profileId: 'text-code' },
+      { id: 'qwen3.5-4b', name: '4B', vision: true, profileId: 'vision-ocr' },
+    ],
+    toolProfiles: {
+      'custom-coder': { allow: ['read', 'grep'], keepMeta: ['context:file-reference', 'example:style'] },
+    },
+  }), 'utf8')
+  const made = makeAgent('a1', 'local-native', 'custom-coder')
+  const ctx = makeCtx([made.agent])
+  apply(ctx, { enabled: true, logPath: path.join(dir, 'profile.log') })
+  ctx.handlers.get('agent/created').fn({ agent: made.agent })
+  assert.deepEqual(made.calls.restrict[0].allow, ['read', 'grep'])
+
+  const original = {
+    sections: [
+      { name: 'tool:read', text: 'read' },
+      { name: 'tool:grep', text: 'grep' },
+      { name: 'tool:web_fetch', text: 'web' },
+      { name: 'tool:skill', text: 'skill' },
+      { name: 'context:file-reference', text: '@' },
+      { name: 'example:style', text: 'style' },
+    ],
+    contexts: [],
+  }
+  const result = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('custom-coder') },
+    async () => original,
+  )
+  assert.deepEqual(result.sections.map((s) => s.text), ['read', 'grep', '', '', '@', 'style'])
+  ctx.dispose()
+})
+
+test('自定义模型：无 profileId 时按 vision / thinking 启发式回退，未知配置最终 text-code', async (t) => {
+  const prevDir = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-lp-heuristic-'))
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = dir
+  t.after(() => {
+    if (prevDir === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = prevDir
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    models: [
+      { id: 'my-vision', vision: true, thinking: 'toggle' },
+      { id: 'my-reason', vision: false, thinking: 'always' },
+      { id: 'my-plain', vision: false, thinking: 'none' },
+    ],
+  }), 'utf8')
+  const cases = [
+    ['my-vision', ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history']],
+    ['my-reason', ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource']],
+    ['my-plain', ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill']],
+  ]
+  for (const [model, allow] of cases) {
+    const made = makeAgent('a1', 'local-native', model)
+    const ctx = makeCtx([made.agent])
+    apply(ctx, { enabled: true, logPath: path.join(dir, `profile-${model}.log`) })
+    ctx.handlers.get('agent/created').fn({ agent: made.agent })
+    assert.deepEqual(made.calls.restrict[0].allow, allow, model)
+    const original = {
+      sections: [{ name: 'tool:read', text: 'read' }, { name: 'tool:web_fetch', text: 'web' }, { name: 'tool:skill', text: 'skill' }],
+      contexts: [],
+    }
+    const result = await ctx.handlers.get('system-prompt/assemble').fn(
+      original,
+      { agent: made.agent, modelSelection: localSelection(model) },
+      async () => original,
+    )
+    assert.equal(result.sections[0].text, 'read', model)
+    assert.equal(result.sections[1].text, model === 'my-vision' ? '' : 'web', model)
+    assert.equal(result.sections[2].text, model === 'my-plain' ? 'skill' : '', model)
+  }
+})

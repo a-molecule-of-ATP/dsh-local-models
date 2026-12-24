@@ -9,26 +9,105 @@ const MAX_KEEP_META = 300
 const MAX_PRESETS = 30
 const MAX_PRESET_NAME = 32
 
+export const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+export const PROFILE_IDS = ['vision-ocr', 'long-reason', 'text-code']
+
+/** 按用途的默认工具集；与 dsh-local-profile DEFAULT_PROFILES 对齐（跨包测试守护）。 */
+export const PROFILE_DEFAULTS = {
+  'vision-ocr': {
+    allow: ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'],
+    keepMeta: DEFAULT_KEEP_META_SECTIONS,
+  },
+  'long-reason': {
+    allow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'],
+    keepMeta: DEFAULT_KEEP_META_SECTIONS,
+  },
+  'text-code': {
+    allow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'],
+    keepMeta: DEFAULT_KEEP_META_SECTIONS,
+  },
+}
+
 export const WHITELIST_MODELS = [
   {
     id: 'qwen3.5-4b',
+    profileId: 'vision-ocr',
     label: '4B 视觉 OCR',
-    defaultAllow: ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'],
-    defaultKeepMeta: DEFAULT_KEEP_META_SECTIONS,
+    defaultAllow: [...PROFILE_DEFAULTS['vision-ocr'].allow],
+    defaultKeepMeta: [...PROFILE_DEFAULTS['vision-ocr'].keepMeta],
   },
   {
     id: 'deepseek-r1-8b',
+    profileId: 'long-reason',
     label: 'R1 长文推理',
-    defaultAllow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'],
-    defaultKeepMeta: DEFAULT_KEEP_META_SECTIONS,
+    defaultAllow: [...PROFILE_DEFAULTS['long-reason'].allow],
+    defaultKeepMeta: [...PROFILE_DEFAULTS['long-reason'].keepMeta],
   },
   {
     id: 'qwen3.5-9b',
+    profileId: 'text-code',
     label: '9B 中文与代码',
-    defaultAllow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'],
-    defaultKeepMeta: DEFAULT_KEEP_META_SECTIONS,
+    defaultAllow: [...PROFILE_DEFAULTS['text-code'].allow],
+    defaultKeepMeta: [...PROFILE_DEFAULTS['text-code'].keepMeta],
   },
 ]
+
+/** 内置模型保留既有用途；自定义模型按计划缺省：vision → vision-ocr，否则 text-code。 */
+export function defaultProfileIdFor(id, vision = false) {
+  const builtin = WHITELIST_MODELS.find((item) => item.id === id)
+  if (builtin) return builtin.profileId
+  return vision === true ? 'vision-ocr' : 'text-code'
+}
+
+export function normalizeProfileId(value) {
+  const text = String(value ?? '').trim()
+  return PROFILE_IDS.includes(text) ? text : ''
+}
+
+/**
+ * 面板白名单模型清单：按当前配置的模型动态生成。
+ * - 三个内置 id 仍使用原来的 label/defaultAllow/defaultKeepMeta；
+ * - 自定义模型按 profileId（缺省按 vision）取对应用途的默认 allow / keepMeta；
+ * - 配置为空时回退内置 3 项（兼容旧状态调用）。
+ */
+export function buildWhitelistModels(models = null) {
+  const configured = Array.isArray(models)
+    ? models.filter((item) => item && typeof item === 'object' && MODEL_ID_RE.test(String(item.id ?? '').trim()))
+    : []
+  const source = configured.length > 0
+    ? configured
+    : WHITELIST_MODELS.map((item) => ({ id: item.id, name: item.label, profileId: item.profileId, vision: item.id === 'qwen3.5-4b' }))
+  const seen = new Set()
+  const out = []
+  for (const model of source) {
+    const id = String(model.id ?? '').trim()
+    if (seen.has(id)) continue
+    seen.add(id)
+    const builtin = WHITELIST_MODELS.find((item) => item.id === id)
+    if (builtin) {
+      out.push({
+        id,
+        label: builtin.label,
+        profileId: builtin.profileId,
+        defaultAllow: [...builtin.defaultAllow],
+        defaultKeepMeta: [...builtin.defaultKeepMeta],
+      })
+      continue
+    }
+    const profileId = normalizeProfileId(model.profileId) || defaultProfileIdFor(id, model.vision === true)
+    const preset = PROFILE_DEFAULTS[profileId] || PROFILE_DEFAULTS['text-code']
+    const name = String(model.name ?? '').trim()
+    out.push({
+      id,
+      label: name.length > 0 ? name : id,
+      profileId,
+      defaultAllow: [...preset.allow],
+      defaultKeepMeta: [...preset.keepMeta],
+    })
+  }
+  return out
+}
 
 export const TOOL_PROFILE_MODELS = WHITELIST_MODELS.map((item) => item.id)
 export const TOOL_PROFILE_DEFAULTS = Object.fromEntries(
@@ -1163,10 +1242,15 @@ function normalizeList(input, pattern, limit) {
 }
 
 /** 模型工具白名单覆盖：allow 非空才保留；keepMeta 显式给出数组就保留（含 []）。 */
-export function normalizeToolProfiles(raw) {
+export function normalizeToolProfiles(raw, allowedIds = null) {
   const out = {}
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out
-  for (const key of TOOL_PROFILE_MODELS) {
+  const allowed = allowedIds === null || allowedIds === undefined
+    ? null
+    : (allowedIds instanceof Set ? allowedIds : new Set(Array.from(allowedIds, String)))
+  for (const key of Object.keys(raw)) {
+    if (!MODEL_ID_RE.test(key)) continue
+    if (allowed !== null && !allowed.has(key)) continue
     const entry = raw[key]
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
     const allow = normalizeList(entry.allow, TOOL_NAME_RE, MAX_TOOLS)
@@ -1241,8 +1325,8 @@ export function isAutoToolSection(sectionName, toolNames = null) {
   return TOOL_INFO.has(suffix)
 }
 
-export function whitelistDefaults() {
-  return Object.fromEntries(WHITELIST_MODELS.map((item) => [
+export function whitelistDefaults(models = null) {
+  return Object.fromEntries(buildWhitelistModels(models).map((item) => [
     item.id,
     { allow: [...item.defaultAllow], keepMeta: [...item.defaultKeepMeta] },
   ]))

@@ -350,6 +350,7 @@ const LOCAL_MODELS_MODULE = {
         key: id !== '' ? id : '__model_' + index,
         id,
         name: name !== '' ? name : id !== '' ? id : '未命名模型',
+        profileId: asString(source.profileId),
         gguf: asString(source.gguf),
         vision: source.vision === true,
         thinking: asString(source.thinking),
@@ -384,6 +385,7 @@ const LOCAL_MODELS_MODULE = {
             return {
               id,
               label: asString(item.label) || id,
+              profileId: asString(item.profileId),
               defaultAllow: Array.isArray(item.defaultAllow) ? item.defaultAllow.map(String).filter(Boolean) : [],
               defaultKeepMeta: Array.isArray(item.defaultKeepMeta) ? item.defaultKeepMeta.map(String).filter(Boolean) : [],
             }
@@ -966,8 +968,19 @@ const LOCAL_MODELS_MODULE = {
       const selectedModel = models.find((model) => model.id === activeSelectedId) || models[0] || null
 
       const whitelist = data === null ? EMPTY_WHITELIST : data.whitelist
+      // 选中模型必须是白名单的归属：自定义模型不在旧 whitelist.models 里时按真实 id 建占位，
+      // 绝不回退到 whitelist.models[0]（否则会误改 4B 的白名单）。
+      const knownWl = selectedModel ? whitelist.models.find((item) => item.id === selectedModel.id) : null
       const wlModel = selectedModel
-        ? (whitelist.models.find((item) => item.id === selectedModel.id) || whitelist.models[0] || null)
+        ? (knownWl || (selectedModel.id
+            ? {
+                id: selectedModel.id,
+                label: selectedModel.name || selectedModel.id,
+                profileId: selectedModel.profileId || '',
+                defaultAllow: [],
+                defaultKeepMeta: [],
+              }
+            : null))
         : (whitelist.models[0] || null)
       const wlModelId = wlModel ? wlModel.id : null
       const catalog = whitelist.catalog

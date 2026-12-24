@@ -77,24 +77,35 @@ export function buildCatalog({ installed = [], visible = [], sections = [], upda
   }
 }
 
-let panelCache = { key: '', toolProfiles: {} }
+let panelCache = { key: '', toolProfiles: {}, models: {} }
 
-function readPanelToolProfiles() {
+function readPanelState() {
   try {
     const file = panelConfigPath()
     const stat = fs.statSync(file)
     const key = `${file}:${stat.mtimeMs}:${stat.size}`
-    if (key === panelCache.key) return panelCache.toolProfiles
+    if (key === panelCache.key) return panelCache
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
     const toolProfiles = raw && typeof raw.toolProfiles === 'object' && raw.toolProfiles !== null && !Array.isArray(raw.toolProfiles)
       ? raw.toolProfiles
       : {}
-    panelCache = { key, toolProfiles }
-    return toolProfiles
+    const models = {}
+    if (raw && Array.isArray(raw.models)) {
+      for (const model of raw.models) {
+        const id = String(model?.id ?? '').trim()
+        if (id && !Object.prototype.hasOwnProperty.call(models, id)) models[id] = model
+      }
+    }
+    panelCache = { key, toolProfiles, models }
+    return panelCache
   } catch {
-    panelCache = { key: '', toolProfiles: {} }
-    return panelCache.toolProfiles
+    panelCache = { key: '', toolProfiles: {}, models: {} }
+    return panelCache
   }
+}
+
+function readPanelToolProfiles() {
+  return readPanelState().toolProfiles
 }
 
 export const DEFAULT_PROFILES = [
@@ -147,25 +158,33 @@ export function apply(ctx, config = {}) {
   const onUnmatched = config.onUnmatched === 'warn' ? 'warn' : 'pass'
   // 优先级：DEFAULT_PROFILES ← cordis.patch.yml 的 config.profiles ← 面板 toolProfiles 覆盖。
   // 面板改的是同一份 ~/.dsh/local-models/config.json，按 mtime 缓存，保存后下个轮询周期即生效。
-  const profiles = () => {
-    const base = (Array.isArray(config.profiles) && config.profiles.length > 0
-      ? config.profiles
-      : DEFAULT_PROFILES
-    ).map((item) => ({ ...item, tools: item?.tools ? { ...item.tools } : undefined }))
-    const overrides = readPanelToolProfiles()
-    for (const profile of base) {
-      const key = String(profile?.match?.model ?? '').replace(/\*$/, '')
-      const override = overrides[key]
-      if (!override || typeof override !== 'object' || !Array.isArray(override.allow)) continue
-      const allow = override.allow.map((name) => String(name ?? '').trim()).filter(Boolean)
-      if (allow.length === 0) continue
-      profile.tools = { ...(profile.tools ?? {}), allow }
-      if (Array.isArray(override.keepMeta)) {
-        // 显式数组（含空数组）都采用：[] = 用户撤回了全部独立说明段。
-        profile.keepMeta = override.keepMeta.map((name) => String(name ?? '').trim()).filter(Boolean)
-      }
+  const baseProfiles = () => (Array.isArray(config.profiles) && config.profiles.length > 0
+    ? config.profiles
+    : DEFAULT_PROFILES
+  ).map((item) => ({
+    ...item,
+    tools: item?.tools ? { ...item.tools, ...(Array.isArray(item.tools.allow) ? { allow: [...item.tools.allow] } : {}) } : undefined,
+    ...(Array.isArray(item?.keepMeta) ? { keepMeta: [...item.keepMeta] } : {}),
+  }))
+
+  const applyPanelOverride = (profile, override) => {
+    if (!override || typeof override !== 'object' || !Array.isArray(override.allow)) return profile
+    const allow = override.allow.map((name) => String(name ?? '').trim()).filter(Boolean)
+    if (allow.length === 0) return profile
+    const next = { ...profile, tools: { ...(profile.tools ?? {}), allow } }
+    if (Array.isArray(override.keepMeta)) {
+      // 显式数组（含空数组）都采用：[] = 用户撤回了全部独立说明段。
+      next.keepMeta = override.keepMeta.map((name) => String(name ?? '').trim()).filter(Boolean)
     }
-    return base
+    return next
+  }
+
+  const profiles = () => {
+    const overrides = readPanelToolProfiles()
+    return baseProfiles().map((profile) => {
+      const key = String(profile?.match?.model ?? '').replace(/\*$/, '')
+      return applyPanelOverride(profile, overrides[key])
+    })
   }
 
   const seenLogs = new Set()
@@ -277,11 +296,36 @@ export function apply(ctx, config = {}) {
     return false
   }
 
+  const FALLBACK_PROFILE_IDS = new Set(['vision-ocr', 'long-reason', 'text-code'])
+  const resolveDynamicProfile = (provider, model) => {
+    if (provider !== 'local-native') return undefined
+    const panel = readPanelState()
+    const cfgModel = panel.models[String(model)]
+    let profileId = typeof cfgModel?.profileId === 'string' ? cfgModel.profileId.trim() : ''
+    if (!FALLBACK_PROFILE_IDS.has(profileId)) {
+      if (cfgModel?.vision === true) profileId = 'vision-ocr'
+      else if (cfgModel?.thinking === 'always') profileId = 'long-reason'
+      else profileId = 'text-code'
+    }
+    const base = baseProfiles()
+    const template = base.find((item) => item?.id === profileId)
+      || DEFAULT_PROFILES.find((item) => item?.id === profileId)
+      || base.find((item) => item?.id === 'text-code')
+      || DEFAULT_PROFILES.find((item) => item?.id === 'text-code')
+    if (!template) return undefined
+    const synthetic = { ...template, match: { ...(template.match ?? {}), provider, model } }
+    return applyPanelOverride(synthetic, panel.toolProfiles[String(model)])
+  }
+
   const resolveProfile = (provider, model) => {
     if (!provider || !model) return undefined
     for (const profile of profiles()) {
       if (profile?.match?.provider === provider && matchModel(profile.match.model, model)) return profile
     }
+    // 自定义模型（不在 static match 中）：按 config.json 的 profileId / vision / thinking 回退，
+    // 并同样应用面板为该模型保存的 toolProfiles 覆盖（否则自定义模型白名单保存不生效）。
+    const dynamic = resolveDynamicProfile(provider, model)
+    if (dynamic) return dynamic
     if (onUnmatched === 'warn') log(`unmatched ${provider}/${model}`)
     return undefined
   }

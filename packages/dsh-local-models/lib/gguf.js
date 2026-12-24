@@ -176,6 +176,59 @@ export function readGgufMetadata(file) {
   }
 }
 
+/** 导入草稿的上下文窗口上下限（与 validateModel 的 2048–1048576 对齐；默认封顶 32768）。 */
+export const IMPORT_MIN_CONTEXT = 2048
+export const IMPORT_MAX_CONTEXT = 32768
+
+/**
+ * 从已解析的 GGUF 原始元数据推导能力：
+ * - chatTemplate：是否存在非空 tokenizer.chat_template
+ * - thinking：R1 名称/架构 → always；模板或元数据出现思考开关/推理内容线索 → toggle；否则 none
+ * - reasoningContent：模板声明 reasoning_content 或模型为 R1
+ * - toolCall：模板含 tool_call / tool_calls / function_call
+ */
+export function deriveGgufCapabilities(metadata) {
+  const raw = metadata?.raw && typeof metadata.raw === 'object' ? metadata.raw : {}
+  const architecture = String(metadata?.architecture ?? raw['general.architecture'] ?? '').trim()
+  const name = String(raw['general.name'] ?? '').trim()
+  const templateRaw = typeof raw['tokenizer.chat_template'] === 'string' ? raw['tokenizer.chat_template'] : ''
+  const chatTemplate = templateRaw.trim().length > 0
+  const hints = []
+  for (const [key, value] of Object.entries(raw)) {
+    hints.push(key)
+    if (typeof value === 'string') hints.push(value.slice(0, 65536))
+    else if (typeof value === 'boolean' || typeof value === 'number') hints.push(String(value))
+  }
+  const text = hints.join('\n').toLowerCase()
+  const templateLower = templateRaw.slice(0, 65536).toLowerCase()
+  const nameLower = name.toLowerCase()
+  const isR1 = /deepseek[-_ ]?r1/.test(text) || /(^|[^a-z0-9])r1([^a-z0-9]|$)/.test(nameLower)
+  const thinkHint = /enable_thinking|reasoning_content|reasoning_effort|thinking/.test(text)
+  const thinking = isR1 ? 'always' : (thinkHint ? 'toggle' : 'none')
+  const reasoningContent = isR1 || /reasoning_content/.test(templateLower)
+  const toolCall = /tool_call|tool_calls|function_call/.test(templateLower)
+  const contextLength = Number.isFinite(Number(metadata?.contextLength)) && Number(metadata.contextLength) > 0
+    ? Math.trunc(Number(metadata.contextLength))
+    : null
+  return {
+    architecture,
+    name: name || null,
+    chatTemplate,
+    thinking,
+    reasoning: thinking !== 'none',
+    reasoningContent,
+    toolCall,
+    contextLength,
+  }
+}
+
+/** 导入草稿上下文窗口：元数据有值则夹到 [2048, 32768]，缺失按 32768。 */
+export function suggestImportContextWindow(contextLength, { min = IMPORT_MIN_CONTEXT, max = IMPORT_MAX_CONTEXT } = {}) {
+  const value = Number(contextLength)
+  if (!Number.isFinite(value) || value <= 0) return max
+  return Math.max(min, Math.min(max, Math.trunc(value)))
+}
+
 export function ggufCacheStats() {
   return { entries: metadataCache.size }
 }

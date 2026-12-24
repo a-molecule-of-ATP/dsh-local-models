@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
+  defaultProfileIdFor,
+  normalizeProfileId,
   normalizeSectionPresets,
   normalizeToolPresets,
   normalizeToolProfiles,
@@ -11,6 +13,8 @@ import {
 } from './whitelist.js'
 
 export {
+  defaultProfileIdFor,
+  normalizeProfileId,
   normalizeSectionPresets,
   normalizeToolPresets,
   normalizeToolProfiles,
@@ -72,6 +76,15 @@ export function validateModel(input) {
   if (!THINKING_MODES.has(thinking)) throw new Error('thinking 只能是 toggle / always / none')
   const vision = input.vision === undefined ? mmproj !== null : Boolean(input.vision)
   if (vision && !mmproj) throw new Error('视觉模型需要配置 mmproj 投影文件')
+  // 用途档位：内置模型保留原用途；新导入模型缺省按视觉→vision-ocr、否则 text-code。
+  const profileRaw = input.profileId
+  let profileId
+  if (profileRaw === undefined || profileRaw === null || String(profileRaw).trim() === '') {
+    profileId = defaultProfileIdFor(id, vision)
+  } else {
+    profileId = normalizeProfileId(profileRaw)
+    if (!profileId) throw new Error('profileId 只能是 vision-ocr / long-reason / text-code')
+  }
   const ngl = toInt(input.ngl, 99)
   if (ngl < 0 || ngl > 999) throw new Error('ngl 需在 0–999 之间')
   const fit = input.fit === undefined ? false : Boolean(input.fit)
@@ -108,6 +121,7 @@ export function validateModel(input) {
     maxTokens,
     vision,
     thinking,
+    profileId,
     ngl,
     fit,
     flashAttention,

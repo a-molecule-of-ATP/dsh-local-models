@@ -97,7 +97,14 @@ export function createBridgeHandlers(manager) {
       return {}
     },
     'save-model': async (payload) => ({ state: await manager.saveModel(payload?.model) }),
-    'delete-model': async (payload) => ({ state: await manager.deleteModel(String(payload?.id ?? '').trim()) }),
+    'delete-model': async (payload) => {
+      const id = String(payload?.id ?? '').trim()
+      if (payload?.removeFiles === true) return { state: await manager.deleteModel(id, { removeFiles: true }) }
+      return { state: await manager.deleteModel(id) }
+    },
+    'models-scan-ollama': async () => ({ ollama: await manager.scanOllamaModels() }),
+    'models-inspect': async (payload) => ({ inspection: await manager.inspectModel(payload ?? {}) }),
+    'models-import': async (payload) => manager.importModel(payload ?? {}),
     'save-settings': async (payload) => ({ state: await manager.saveSettings(payload ?? {}) }),
     'engine-install': async (payload) => {
       if (payload?.confirm !== true) throw new Error('下载引擎前需要用户确认（confirm: true）')
