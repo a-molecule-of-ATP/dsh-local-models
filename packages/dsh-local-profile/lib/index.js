@@ -751,10 +751,14 @@ export function apply(ctx, config = {}) {
           catalogVisible = visibleNames
           const expected = new Set((profile?.tools?.allow ?? []).map(String))
           const installedSet = new Set(catalogInstalled)
+          // 宿主 agent scope 自注册（如 cua_run_code / glob / grep / read）的工具不在 root 全局注册表里，
+          // tools.restrict 拿不掉；即使它们被写进 allow 也要标 locked。不能用「不在 allow 里」判断，
+          // 否则会被白名单里的同名工具掩盖。
+          const globalNames = new Set(catalogGlobalDefs.map((tool) => tool.name))
           const locked = []
           for (const name of visibleNames) {
             if (expected.has(name)) installedSet.add(name)
-            else locked.push(name)
+            if (globalNames.size > 0 && !globalNames.has(name)) locked.push(name)
           }
           catalogInstalled = [...installedSet]
           catalogLocked = locked

@@ -46,6 +46,11 @@ test('annotateCatalog：来源/中文标注、locked 判定与排序；空输入
   assert.equal(byName.future_tool.sourceId, '其他')
   assert.equal(byName.future_tool.zh, '')
   assert.equal(byName.future_tool.locked, false)
+  // 旧 catalog 无 locked 字段：沿用 visible && !installed 兜底；显式 locked 优先
+  const legacy = annotateCatalog({ tools: [{ name: 'glob', installed: false, visible: true }] })
+  assert.equal(legacy.tools[0].locked, true)
+  const explicit = annotateCatalog({ tools: [{ name: 'glob', installed: false, visible: true, locked: false }] })
+  assert.equal(explicit.tools[0].locked, false)
 
   const sectionNames = out.sections.map((section) => section.name).sort()
   assert.deepEqual(sectionNames, [

@@ -654,3 +654,35 @@ test('工具清单在延迟刷新时补齐：apply 早于工具注册也能采�
   ctx.dispose()
 })
 
+test('catalog：本轮可见但不在 root 全局注册表的工具标 locked，即使它在白名单 allow 里', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-lp-locked-'))
+  const prevDir = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = dir
+  t.after(() => {
+    if (prevDir === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = prevDir
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
+  const ctx = makeCtx([made.agent])
+  ctx.tools = { getAll: () => [{ name: 'web_fetch' }, { name: 'write' }] }
+  apply(ctx, { enabled: true, logPath: path.join(dir, 'profile.log') })
+  const original = { sections: [{ name: 'tool:read', text: 'read guidance' }], contexts: [] }
+  const toolStep = {
+    declarations: [{ name: 'read' }, { name: 'grep' }, { name: 'web_fetch' }, { name: 'cua_run_code' }],
+  }
+  await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('qwen3.5-4b'), toolStep },
+    async () => original,
+  )
+  await sleep(300)
+  const catalog = JSON.parse(fs.readFileSync(path.join(dir, 'catalog.json'), 'utf8'))
+  const by = Object.fromEntries(catalog.tools.map((tool) => [tool.name, tool]))
+  assert.equal(by.read.locked, true) // 4B 白名单里有 read，但宿主自注册仍锁定
+  assert.equal(by.grep.locked, true)
+  assert.equal(by.cua_run_code.locked, true)
+  assert.equal(by.web_fetch.locked, undefined) // root 全局注册、可被 restrict 移除，不锁
+  ctx.dispose()
+})
+
