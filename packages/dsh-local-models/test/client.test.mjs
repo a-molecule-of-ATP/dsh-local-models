@@ -403,7 +403,18 @@ function makeSandbox() {
   let confirmCalls = []
   let confirmResult = true
   const db = {
-    engine: { path: 'D:/llama-poc/engine/llama-server.exe', exists: true, runningModelId: null },
+    engine: {
+      path: 'D:/llama-poc/engine/llama-server.exe',
+      exists: true,
+      runningModelId: null,
+      runtimeRoot: 'C:/Users/a_mol/.dsh/local-models/runtime',
+      managed: [],
+      job: null,
+      backends: [
+        { id: 'cuda13.5', label: 'CUDA 13.5（推荐，NVIDIA 显卡）', dirName: 'b13526-cuda13.5-x64', recommended: true, note: '需 NVIDIA 驱动支持 CUDA 13', downloadBytes: 636 * 1024 * 1024, requiredFreeBytes: 1300 * 1024 * 1024 },
+        { id: 'cpu', label: 'CPU 应急（无独立显卡时）', dirName: 'b13526-cpu-x64', recommended: false, note: '无显卡也能跑', downloadBytes: 26 * 1024 * 1024, requiredFreeBytes: 552 * 1024 * 1024 },
+      ],
+    },
     gpu: { name: 'Fake GPU', totalMiB: 8188, freeMiB: 7412 },
     idleMinutes: 10,
     autoStartOnRequest: true,
@@ -517,6 +528,96 @@ function makeSandbox() {
       if (route === 'delete-model') {
         db.models = db.models.filter((m) => m.id !== body.id)
         return respond({ ok: true, state: clone(serializeState(db)) })
+      }
+      if (route === 'engine-install') {
+        if (body.confirm !== true) return respond({ ok: false, error: '下载引擎前需要用户确认（confirm: true）' })
+        db.engine.job = {
+          id: 1,
+          state: 'downloading',
+          version: 'b13526',
+          backend: body.backend || 'cuda13.5',
+          label: 'CUDA 13.5（推荐，NVIDIA 显卡）',
+          asset: 'llama-b13526-bin-win-cuda-13.5-x64.zip',
+          received: 50 * 1024 * 1024,
+          total: 100 * 1024 * 1024,
+          completedBytes: 100 * 1024 * 1024,
+          totalBytes: 400 * 1024 * 1024,
+          percent: 25,
+          resumed: false,
+          direct: false,
+          via: 'api',
+          dir: 'C:/Users/a_mol/.dsh/local-models/runtime/b13526-cuda13.5-x64',
+          exePath: '',
+          enginePath: '',
+          alreadyValid: false,
+          error: null,
+          startedAt: '2026-12-24T10:00:00.000Z',
+          finishedAt: null,
+        }
+        return respond({ ok: true, state: clone(serializeState(db)) })
+      }
+      if (route === 'engine-cancel') {
+        if (db.engine.job) db.engine.job = { ...db.engine.job, state: 'canceled' }
+        return respond({ ok: true, state: clone(serializeState(db)) })
+      }
+      if (route === 'models-scan-ollama') {
+        return respond({
+          ok: true,
+          ollama: {
+            root: 'C:/Users/a_mol/.ollama/models',
+            models: [
+              { id: 'qwen3.5-4b', name: 'qwen3.5', tag: '4b', ref: 'qwen3.5:4b', sizeBytes: 2600000000, hasProjector: true, manifestPath: 'C:/Users/a_mol/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/4b', blobs: { model: 'C:/blob', projector: 'C:/blob2' }, modifiedAt: '2026-12-20T00:00:00.000Z' },
+              { id: 'deepseek-r1-8b', name: 'deepseek-r1', tag: '8b', ref: 'deepseek-r1:8b', sizeBytes: 4900000000, hasProjector: false, manifestPath: 'C:/manifest', blobs: { model: 'C:/blob3', projector: null }, modifiedAt: '2026-12-20T00:00:00.000Z' },
+            ],
+            errors: [{ path: 'C:/bad', error: '清单损坏' }],
+          },
+        })
+      }
+      if (route === 'models-inspect') {
+        const isOllama = body.kind === 'ollama'
+        if (!isOllama && (!body.path || !String(body.path).length)) return respond({ ok: false, error: '缺少 GGUF 文件路径' })
+        const suggested = isOllama
+          ? { contextWindow: 32768, maxTokens: 4096, vision: true, thinking: 'toggle' }
+          : { contextWindow: 16384, maxTokens: 4096, vision: false, thinking: 'toggle' }
+        const inspection = {
+          path: isOllama ? 'C:/ollama/blob' : body.path,
+          kind: isOllama ? 'ollama' : 'gguf',
+          bytes: isOllama ? 2600000000 : 123456789,
+          files: { model: isOllama ? 'C:/ollama/blob' : body.path, modelFiles: [body.path], mmproj: body.mmprojPath || null },
+          shard: { sharded: false, count: 1, index: 1 },
+          metadata: { architecture: isOllama ? 'qwen35' : 'llama', name: 'demo', contextLength: 131072, blockCount: 32, embeddingLength: 4096, fileBytes: 123456789 },
+          capabilities: { chatTemplate: true, thinking: 'toggle', reasoning: true, reasoningContent: false, toolCall: true, vision: isOllama, projectorType: isOllama ? 'clip' : null },
+          mmproj: null,
+          suggested,
+        }
+        if (isOllama) {
+          inspection.id = body.id || 'qwen3.5-4b'
+          inspection.name = 'qwen3.5'
+          inspection.tag = '4b'
+          inspection.ref = 'qwen3.5:4b'
+          inspection.entry = { id: inspection.id, name: 'qwen3.5', tag: '4b', ref: 'qwen3.5:4b', sizeBytes: 2600000000, hasProjector: true, manifestPath: 'C:/Users/a_mol/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/4b', blobs: { model: 'C:/blob', projector: 'C:/blob2' }, modifiedAt: '2026-12-20T00:00:00.000Z' }
+        } else {
+          inspection.suggestedName = 'demo-7b'
+        }
+        return respond({ ok: true, inspection })
+      }
+      if (route === 'models-import') {
+        const id = String(body.id || 'imported-model')
+        const dir = 'C:/Users/a_mol/.dsh/local-models/models/' + id
+        const model = sampleModel(id, body.name || id, {
+          gguf: dir + '/model.gguf',
+          profileId: body.profileId || 'text-code',
+          contextWindow: body.kind === 'ollama' ? 32768 : 16384,
+        })
+        delete model.runtime
+        delete model.budget
+        db.models = db.models.filter((m) => m.id !== id).concat([{ ...model, runtime: stoppedRuntime(), budget: null }])
+        return respond({
+          ok: true,
+          state: clone(serializeState(db)),
+          model,
+          imported: { id, dir, copied: false, kind: body.kind || 'gguf', name: model.name },
+        })
       }
       if (route === 'save-settings') {
         if (typeof body.idleMinutes === 'number') db.idleMinutes = body.idleMinutes
@@ -887,22 +988,31 @@ test('保存上下文：提交去掉 runtime 的 model + 新 contextWindow；非
   assert.equal(client.controls.db.models[0].contextWindow, 16384)
 })
 
-test('删除：window.confirm 取消不发请求；确认后 POST /delete-model', async () => {
+test('删除：确认弹窗取消不发请求；确认后 POST /delete-model，不再用原生 window.confirm', async () => {
   const client = await bootClient()
   const detail = () => cardById(client.tree(), 'local-models-detail')
+  const dialog = () => findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'delete-dialog')[0]
+  const openDelete = async (name) => {
+    await openMoreMenu(detail(), name)
+    buttonIn(detail(), '删除模型').props.onClick()
+    await flush()
+  }
 
-  client.controls.setConfirm(false)
-  await openMoreMenu(detail(), 'Qwen3.5 4B 视觉')
-  buttonIn(detail(), '删除模型').props.onClick()
+  // 外部路径模型：无“同时删除库内文件”选项，只删配置
+  await openDelete('Qwen3.5 4B 视觉')
+  assert.ok(dialog(), '应弹出删除确认弹窗')
+  assert.equal(client.controls.confirmCalls.length, 0, '不再使用原生 window.confirm')
+  assert.equal(findAll(dialog(), (n) => n.props && n.props.id === 'delete-model-files').length, 0)
+  assert.match(textOf(dialog()), /不在插件模型库内/)
+
+  buttonIn(dialog(), '取消').props.onClick()
   await flush()
-  assert.equal(client.controls.confirmCalls.length, 1)
-  assert.match(client.controls.confirmCalls[0], /Qwen3\.5 4B 视觉/)
+  assert.equal(dialog(), undefined, '取消后弹窗关闭')
   assert.equal(client.controls.requests.filter((req) => req.route === 'delete-model').length, 0)
   assert.equal(client.controls.db.models.length, 3)
 
-  client.controls.setConfirm(true)
-  await openMoreMenu(detail(), 'Qwen3.5 4B 视觉')
-  buttonIn(detail(), '删除模型').props.onClick()
+  await openDelete('Qwen3.5 4B 视觉')
+  buttonIn(dialog(), '删除').props.onClick()
   await flush()
   const deletes = client.controls.requests.filter((req) => req.route === 'delete-model')
   assert.equal(deletes.length, 1)
@@ -910,8 +1020,35 @@ test('删除：window.confirm 取消不发请求；确认后 POST /delete-model'
   assert.equal(client.controls.db.models.length, 2)
   assert.equal(findAll(client.tree(), (node) => node.type === 'button' && node.props['data-model-id']).length, 2)
   assert.match(client.text(), /已删除：Qwen3\.5 4B 视觉/)
-  // 选中自动落到第一个剩余模型
   assert.match(textOf(cardById(client.tree(), 'local-models-detail')), /DeepSeek R1 8B 推理/)
+})
+
+test('删除库内模型：出现“同时删除库内文件”，勾选后发送 removeFiles:true', async () => {
+  let client
+  client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.models.push(sampleModel('lib-7b', '库内 7B', { gguf: 'C:/Users/a_mol/.dsh/local-models/models/lib-7b/model.gguf' }))
+    },
+  })
+  const tree = () => client.tree()
+  const detail = () => cardById(tree(), 'local-models-detail')
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'delete-dialog')[0]
+  const tile = findAll(tree(), (node) => node.type === 'button' && node.props['data-model-id'] === 'lib-7b')[0]
+  tile.props.onClick()
+  await flush()
+
+  await openMoreMenu(detail(), '库内 7B')
+  buttonIn(detail(), '删除模型').props.onClick()
+  await flush()
+  const filesCheck = findAll(dialog(), (n) => n.props && n.props.id === 'delete-model-files')[0]
+  assert.ok(filesCheck, '库内模型应显示“同时删除库内文件”复选框')
+  assert.equal(filesCheck.props.checked, false, '默认不删除文件')
+  callCheck(filesCheck, true)
+  await flush()
+  buttonIn(dialog(), '删除').props.onClick()
+  await flush()
+  const del = client.controls.requests.filter((req) => req.route === 'delete-model').at(-1)
+  assert.deepEqual(del.body, { id: 'lib-7b', removeFiles: true })
 })
 
 test('全局设置：空闲卸载保存与非法输入拦截', async () => {
@@ -1390,4 +1527,187 @@ test('自定义模型：选中后白名单用真实 id 保存/恢复，不回退
   assert.equal(toolInput(second.tree(), 'read').props.checked, true)
   assert.equal(toolInput(second.tree(), 'write').props.checked, false)
   assert.match(roleText(second.tree(), 'tool-model-chip'), /自定义 9B/)
+})
+
+test('引擎下载：托管引擎区、下载按钮弹出向导、确认带 confirm:true、进度/取消/完成/失败重试', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'engine-download')[0]
+  const card = () => findAll(tree(), (n) => n.props && n.props.className === 'dsh-lm-card' && textOf(n).includes('引擎路径'))[0]
+
+  // 引擎卡：托管引擎区 + 下载按钮
+  const engineCardText = textOf(card())
+  assert.match(engineCardText, /托管引擎/)
+  assert.match(engineCardText, /还没有托管引擎/)
+
+  buttonByText(tree(), '下载引擎').props.onClick()
+  await flush()
+  let dlg = dialog()
+  assert.ok(dlg, '点击「下载引擎」应打开向导')
+  const radios = findAll(dlg, (n) => n.type === 'input' && n.props.type === 'radio')
+  assert.equal(radios.length, 2)
+  assert.equal(radios[0].props.checked, true, '默认选中推荐后端 CUDA 13.5')
+  assert.match(textOf(dlg), /下载 636 MiB/)
+  assert.match(textOf(dlg), /需空闲 ≥/)
+  // 未确认前不发 engine-install
+  assert.equal(client.controls.requests.filter((req) => req.route === 'engine-install').length, 0)
+
+  // 确认下载：带 confirm:true
+  const confirmBtn = findAll(dlg, (n) => n.type === 'button' && textOf(n).startsWith('确认下载'))[0]
+  assert.ok(confirmBtn, '应有确认下载按钮')
+  confirmBtn.props.onClick()
+  await flush()
+  const startReq = client.controls.requests.filter((req) => req.route === 'engine-install')
+  assert.equal(startReq.length, 1)
+  assert.deepEqual(startReq[0].body, { backend: 'cuda13.5', confirm: true })
+
+  // 轮询到 downloading：显示进度、当前文件、取消按钮
+  dlg = dialog()
+  assert.ok(dlg)
+  assert.match(textOf(dlg), /25%/)
+  assert.match(textOf(dlg), /当前文件 llama-b13526-bin-win-cuda-13\.5-x64\.zip/)
+  const cancelBtn = buttonIn(dlg, '取消下载')
+  cancelBtn.props.onClick()
+  await flush()
+  assert.equal(client.controls.requests.filter((req) => req.route === 'engine-cancel').length, 1)
+
+  // 取消后回到后端选择态，可重新确认
+  dlg = dialog()
+  assert.match(textOf(dlg), /上次下载已取消/)
+  const again = findAll(dlg, (n) => n.type === 'button' && textOf(n).startsWith('确认下载'))[0]
+  again.props.onClick()
+  await flush()
+
+  // 模拟下载失败：显示错误与重试按钮
+  client.controls.db.engine.job = {
+    ...client.controls.db.engine.job,
+    state: 'error',
+    error: { code: 'ENGINE_ARCHIVE_HASH_MISMATCH', message: '下载校验失败：sha256 不一致' },
+  }
+  client.controls.intervals[0].fn()
+  await flush()
+  dlg = dialog()
+  assert.match(textOf(dlg), /ENGINE_ARCHIVE_HASH_MISMATCH/)
+  assert.match(textOf(dlg), /sha256 不一致/)
+  const retryBtn = findAll(dlg, (n) => n.type === 'button' && textOf(n).startsWith('重试'))[0]
+  assert.ok(retryBtn, '失败态应有重试按钮')
+  const before = client.controls.requests.filter((req) => req.route === 'engine-install').length
+  retryBtn.props.onClick()
+  await flush()
+  assert.equal(client.controls.requests.filter((req) => req.route === 'engine-install').length, before + 1)
+
+  // 模拟完成：显示引擎就绪与已设为引擎路径
+  client.controls.db.engine.job = {
+    ...client.controls.db.engine.job,
+    state: 'done',
+    percent: 100,
+    completedBytes: 400 * 1024 * 1024,
+    exePath: 'C:/Users/a_mol/.dsh/local-models/runtime/b13526-cuda13.5-x64/llama-server.exe',
+    enginePath: 'C:/Users/a_mol/.dsh/local-models/runtime/b13526-cuda13.5-x64/llama-server.exe',
+    error: null,
+  }
+  client.controls.db.engine.managed = [{ version: 'b13526', backend: 'cuda13.5', label: 'CUDA 13.5（推荐，NVIDIA 显卡）', dirName: 'b13526-cuda13.5-x64', dir: 'C:/Users/a_mol/.dsh/local-models/runtime/b13526-cuda13.5-x64', exePath: 'C:/x/llama-server.exe', valid: true, installedAt: '2026-12-24T10:05:00.000Z' }]
+  client.controls.intervals[0].fn()
+  await flush()
+  dlg = dialog()
+  assert.match(textOf(dlg), /引擎已就绪/)
+  assert.match(textOf(dlg), /已设为引擎路径/)
+  buttonIn(dlg, '完成').props.onClick()
+  await flush()
+  assert.equal(dialog(), undefined)
+  assert.match(textOf(card()), /CUDA 13\.5（推荐，NVIDIA 显卡）/)
+  assert.match(textOf(card()), /可用/)
+  assert.equal(buttonByText(tree(), '下载引擎').props.disabled, false)
+})
+
+test('导入向导：GGUF 检查 → 修改上下文 → 导入并自动选中；Ollama 扫描/选择/检查/导入', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard')[0]
+
+  // 模型条末尾入口
+  const addTile = findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0]
+  assert.ok(addTile, '模型条末尾应有「＋ 新增 / 导入」')
+  assert.match(textOf(addTile), /新增 \/ 导入/)
+  addTile.props.onClick()
+  await flush()
+  let dlg = dialog()
+  assert.ok(dlg, '应打开导入向导')
+  assert.match(textOf(dlg), /本机 GGUF 文件/)
+  assert.match(textOf(dlg), /从 Ollama 导入/)
+
+  // 1) GGUF：填路径 → 检查
+  callChange(inputById(tree(), 'import-gguf-path'), 'D:/models/demo-7b.gguf')
+  await flush()
+  buttonIn(dialog(), '检查文件').props.onClick()
+  await flush()
+  const inspectReq = client.controls.requests.filter((req) => req.route === 'models-inspect').at(-1)
+  assert.deepEqual(inspectReq.body, { kind: 'gguf', path: 'D:/models/demo-7b.gguf' })
+  assert.equal(inputById(tree(), 'import-id').props.value, 'demo-7b')
+  assert.equal(inputById(tree(), 'import-name').props.value, 'demo-7b')
+  assert.equal(inputById(tree(), 'import-ctx').props.value, '16384')
+  assert.match(textOf(dialog()), /架构 llama/)
+  assert.match(textOf(dialog()), /纯文本/)
+
+  // 修改上下文 → 导入 → 追加 save-model 修正上下文
+  callChange(inputById(tree(), 'import-ctx'), '8192')
+  await flush()
+  buttonIn(dialog(), '开始导入').props.onClick()
+  await flush()
+  const importReq = client.controls.requests.filter((req) => req.route === 'models-import').at(-1)
+  assert.equal(importReq.body.kind, 'gguf')
+  assert.equal(importReq.body.path, 'D:/models/demo-7b.gguf')
+  assert.equal(importReq.body.id, 'demo-7b')
+  assert.equal(importReq.body.profileId, 'text-code')
+  const adjustReq = client.controls.requests.filter((req) => req.route === 'save-model').at(-1)
+  assert.ok(adjustReq, '修改过上下文应追加一次 save-model')
+  assert.equal(adjustReq.body.model.id, 'demo-7b')
+  assert.equal(adjustReq.body.model.contextWindow, 8192)
+  assert.match(textOf(dialog()), /已导入/)
+  assert.match(textOf(dialog()), /硬链接/)
+  buttonIn(dialog(), '完成').props.onClick()
+  await flush()
+  assert.equal(dialog(), undefined)
+  assert.match(client.text(), /已导入模型：demo-7b/)
+  const newTile = findAll(tree(), (n) => n.type === 'button' && n.props['data-model-id'] === 'demo-7b')[0]
+  assert.ok(newTile, '导入后模型条应出现新模型')
+  assert.equal(newTile.props.className.includes('is-active'), true, '导入后应自动选中新模型')
+
+  // 2) Ollama：再次打开 → 切换 tab 自动扫描 → 选择 → 检查 → 导入
+  findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0].props.onClick()
+  await flush()
+  buttonIn(dialog(), '从 Ollama 导入').props.onClick()
+  await flush()
+  const scanReq = client.controls.requests.filter((req) => req.route === 'models-scan-ollama')
+  assert.equal(scanReq.length, 1)
+  dlg = dialog()
+  assert.match(textOf(dlg), /扫描到 2 个模型/)
+  const sourceBtns = findAll(dlg, (n) => n.props && n.props['data-ollama-id'])
+  assert.equal(sourceBtns.length, 2)
+  assert.equal(buttonIn(dlg, '检查所选').props.disabled, true, '未选择时不可检查')
+  sourceBtns[0].props.onClick()
+  await flush()
+  dlg = dialog()
+  buttonIn(dlg, '检查所选').props.onClick()
+  await flush()
+  const ollamaInspect = client.controls.requests.filter((req) => req.route === 'models-inspect').at(-1)
+  assert.deepEqual(ollamaInspect.body, { kind: 'ollama', id: 'qwen3.5-4b' })
+  assert.equal(inputById(tree(), 'import-id').props.value, 'qwen3.5-4b')
+  assert.match(textOf(dialog()), /视觉（clip）/)
+  buttonIn(dialog(), '开始导入').props.onClick()
+  await flush()
+  const ollamaImport = client.controls.requests.filter((req) => req.route === 'models-import').at(-1)
+  assert.equal(ollamaImport.body.kind, 'ollama')
+  assert.equal(ollamaImport.body.entry.id, 'qwen3.5-4b')
+  assert.equal(ollamaImport.body.profileId, 'vision-ocr')
+  buttonIn(dialog(), '完成').props.onClick()
+  await flush()
+  assert.equal(findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard').length, 0)
+})
+
+test('高级设置：包含 profileId 下拉字段并随保存提交（静态契约）', () => {
+  // ModelAdvancedEditor 是函数子组件，mini React 不递归渲染其子树，这里用源码契约断言。
+  assert.match(clientSource, /fieldSelect\('用途档位 profileId', prefix \+ 'profileId', selectInput\('profileId', PROFILE_OPTIONS\)\)/)
+  assert.match(clientSource, /profileId: asString\(raw\.profileId\) \|\| \(raw\.vision === true \? 'vision-ocr' : 'text-code'\)/)
+  assert.match(clientSource, /const patch = \{[\s\S]*?profileId: form\.profileId,[\s\S]*?\n        \}/)
 })

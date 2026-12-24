@@ -36,8 +36,23 @@ const LOCAL_MODELS_MODULE = {
     // fetch 没有默认超时：/state 给 15s，/start 要等引擎就绪（宿主最多等 120s）给 150s，其余 60s。
     const TIMEOUT_STATE_MS = 15000
     const TIMEOUT_START_MS = 150000
+    const TIMEOUT_IMPORT_MS = 600000
     const TIMEOUT_DEFAULT_MS = 60000
     const PRESET_NAME_MAX = 32
+    const PROFILE_OPTIONS = [
+      ['vision-ocr', '视觉 / OCR'],
+      ['long-reason', '长文推理'],
+      ['text-code', '文本 / 编程'],
+    ]
+    const JOB_LABELS = {
+      checking: '检查中',
+      downloading: '下载中',
+      extracting: '校验并解压中',
+      done: '安装完成',
+      error: '安装失败',
+      canceled: '已取消',
+    }
+    const ACTIVE_JOB_STATES = ['checking', 'downloading', 'extracting']
 
     const RUNTIME_LABELS = {
       stopped: '已停止',
@@ -143,13 +158,12 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-error-text { font-size: 12px; color: var(--dsw-alias-state-error-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .dsh-lm-empty-hint { font-size: 12px; color: var(--dsw-alias-label-secondary); padding: 6px 10px; border-radius: 8px; border: 1px dashed var(--dsw-alias-border-l2); }
 .dsh-lm-warn-text { font-size: 12px; color: var(--dsw-alias-state-warn-primary); }
-.dsh-lm-models-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.dsh-lm-model-tile { display: flex; flex-direction: column; gap: 6px; align-items: stretch; padding: 10px 12px; text-align: left; font: inherit; color: inherit; border: 1px solid var(--dsw-alias-border-l1); border-radius: 11px; background: var(--dsw-alias-card-fill); cursor: pointer; transition: border-color 140ms, background 140ms, box-shadow 140ms; }
+.dsh-lm-models-row { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 8px; }
+.dsh-lm-model-tile { flex: 0 0 auto; min-width: 168px; max-width: 220px; display: flex; flex-direction: column; gap: 6px; align-items: stretch; padding: 10px 12px; text-align: left; font: inherit; color: inherit; border: 1px solid var(--dsw-alias-border-l1); border-radius: 11px; background: var(--dsw-alias-card-fill); cursor: pointer; transition: border-color 140ms, background 140ms, box-shadow 140ms; }
 .dsh-lm-model-tile:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-card-fill)); }
 .dsh-lm-model-tile.is-active { border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-link) 9%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-link); }
 .dsh-lm-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dsh-lm-tile-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-@media (max-width: 760px) { .dsh-lm-models-row { grid-template-columns: 1fr; } }
 .dsh-lm-menu-wrap { position: relative; }
 .dsh-lm-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 45; min-width: 228px; max-height: 340px; overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 1px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
 .dsh-lm-menu-label { padding: 4px 9px 2px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
@@ -230,6 +244,36 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-modal-meta { flex: none; font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .dsh-lm-modal-body { margin: 0; padding: 14px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-primary); }
 .dsh-lm-modal-empty { padding: 22px 16px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+
+.dsh-lm-tile-add { flex: 0 0 auto; min-width: 132px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 11px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; cursor: pointer; padding: 10px 12px; white-space: nowrap; }
+.dsh-lm-tile-add:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent); border-style: solid; }
+.dsh-lm-tile-add[disabled] { opacity: .45; cursor: not-allowed; }
+.dsh-lm-modal-content { padding: 12px 16px 14px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.dsh-lm-modal-body-col { display: flex; flex-direction: column; gap: 10px; }
+.dsh-lm-modal-sm { width: min(520px, 100%); }
+.dsh-lm-form { display: flex; flex-direction: column; gap: 10px; }
+.dsh-lm-steps { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-lm-step { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); }
+.dsh-lm-step.is-on { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-link); font-weight: 600; }
+.dsh-lm-step.is-done { color: var(--dsw-alias-label-primary); background: color-mix(in srgb, var(--dsw-alias-link) 10%, transparent); border-color: transparent; }
+.dsh-lm-tabbar { display: inline-flex; align-self: flex-start; padding: 3px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2); gap: 2px; }
+.dsh-lm-tab { font: inherit; font-size: 12.5px; padding: 5px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.dsh-lm-tab.is-on { background: var(--dsw-alias-card-fill); color: var(--dsw-alias-label-primary); font-weight: 600; }
+.dsh-lm-source-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.dsh-lm-source { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); padding: 8px 10px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-card-fill); cursor: pointer; }
+.dsh-lm-source:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-card-fill)); }
+.dsh-lm-source.is-on { border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-link) 9%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-link); }
+.dsh-lm-backend-list { display: flex; flex-direction: column; gap: 6px; }
+.dsh-lm-backend { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-card-fill); cursor: pointer; }
+.dsh-lm-backend:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-card-fill)); }
+.dsh-lm-backend.is-on { border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-link) 8%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-link); }
+.dsh-lm-backend input { margin: 3px 0 0 0; flex: none; accent-color: var(--dsw-alias-link); }
+.dsh-lm-backend-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.dsh-lm-backend-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
+.dsh-lm-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.dsh-lm-cap-grid { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dsh-lm-engine-more { border-top: 1px dashed var(--dsw-alias-border-l1); padding-top: 9px; display: flex; flex-direction: column; gap: 6px; }
+.dsh-lm-managed { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 9px; border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent); }
 `
 
     function describeError(error) {
@@ -241,6 +285,7 @@ const LOCAL_MODELS_MODULE = {
     function timeoutFor(route) {
       if (route === 'state') return TIMEOUT_STATE_MS
       if (route === 'start') return TIMEOUT_START_MS
+      if (route === 'models-import') return TIMEOUT_IMPORT_MS
       return TIMEOUT_DEFAULT_MS
     }
 
@@ -343,6 +388,55 @@ const LOCAL_MODELS_MODULE = {
       const date = new Date()
       const pad = (num) => String(num).padStart(2, '0')
       return pad(date.getHours()) + ':' + pad(date.getMinutes())
+    }
+
+    function formatBytes(value) {
+      const n = Number(value)
+      if (!Number.isFinite(n) || n <= 0) return '0 B'
+      if (n >= 1024 * 1024 * 1024) return (n / 1024 / 1024 / 1024).toFixed(1).replace(/\.0$/, '') + ' GiB'
+      if (n >= 1024 * 1024) return Math.round(n / 1024 / 1024) + ' MiB'
+      if (n >= 1024) return Math.round(n / 1024) + ' KiB'
+      return Math.round(n) + ' B'
+    }
+
+    function formatDateTime(iso) {
+      if (typeof iso !== 'string' || iso.length === 0) return ''
+      const date = new Date(iso)
+      if (Number.isNaN(date.getTime())) return ''
+      const pad = (num) => String(num).padStart(2, '0')
+      return pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes())
+    }
+
+    function normalizeJob(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+      const state = asString(raw.state)
+      if (!state) return null
+      const error = raw.error && typeof raw.error === 'object'
+        ? { code: asString(raw.error.code) || null, message: asString(raw.error.message) }
+        : null
+      return {
+        id: finiteNumber(raw.id),
+        state,
+        version: asString(raw.version),
+        backend: asString(raw.backend),
+        label: asString(raw.label),
+        asset: raw.asset === null || raw.asset === undefined ? '' : asString(raw.asset),
+        received: finiteNumber(raw.received),
+        total: finiteNumber(raw.total),
+        completedBytes: finiteNumber(raw.completedBytes),
+        totalBytes: finiteNumber(raw.totalBytes),
+        percent: finiteNumber(raw.percent) === null ? 0 : Math.max(0, Math.min(100, finiteNumber(raw.percent))),
+        resumed: raw.resumed === true,
+        direct: raw.direct === true,
+        via: asString(raw.via),
+        dir: asString(raw.dir),
+        exePath: asString(raw.exePath),
+        enginePath: asString(raw.enginePath),
+        alreadyValid: raw.alreadyValid === true,
+        error,
+        startedAt: asString(raw.startedAt),
+        finishedAt: asString(raw.finishedAt),
+      }
     }
 
     function makePresetId(prefix) {
@@ -472,11 +566,38 @@ const LOCAL_MODELS_MODULE = {
           if (model !== null) models.push(model)
         }
       }
+      const managed = Array.isArray(engineRaw.managed)
+        ? engineRaw.managed.filter((item) => item && typeof item === 'object' && !Array.isArray(item)).map((item) => ({
+            version: asString(item.version),
+            backend: asString(item.backend),
+            label: asString(item.label),
+            dirName: asString(item.dirName),
+            dir: asString(item.dir),
+            exePath: asString(item.exePath),
+            valid: item.valid === true,
+            installedAt: asString(item.installedAt),
+          }))
+        : []
+      const backends = Array.isArray(engineRaw.backends)
+        ? engineRaw.backends.filter((item) => item && typeof item === 'object' && !Array.isArray(item) && asString(item.id)).map((item) => ({
+            id: asString(item.id),
+            label: asString(item.label) || asString(item.id),
+            dirName: asString(item.dirName),
+            recommended: item.recommended === true,
+            note: asString(item.note),
+            downloadBytes: finiteNumber(item.downloadBytes),
+            requiredFreeBytes: finiteNumber(item.requiredFreeBytes),
+          }))
+        : []
       return {
         engine: {
           path: asString(engineRaw.path),
           exists: engineRaw.exists === true,
           runningModelId: typeof engineRaw.runningModelId === 'string' && engineRaw.runningModelId ? engineRaw.runningModelId : null,
+          runtimeRoot: asString(engineRaw.runtimeRoot),
+          managed,
+          job: normalizeJob(engineRaw.job),
+          backends,
         },
         idleMinutes: finiteNumber(source.idleMinutes),
         autoStartOnRequest:
@@ -697,6 +818,7 @@ const LOCAL_MODELS_MODULE = {
         maxTokens: raw.maxTokens === undefined || raw.maxTokens === null ? '' : String(raw.maxTokens),
         vision: raw.vision === true,
         thinking: raw.thinking || 'toggle',
+        profileId: asString(raw.profileId) || (raw.vision === true ? 'vision-ocr' : 'text-code'),
         ngl: raw.ngl === undefined || raw.ngl === null ? '99' : String(raw.ngl),
         fit: raw.fit === true,
         flashAttention: raw.flashAttention || 'on',
@@ -767,6 +889,7 @@ const LOCAL_MODELS_MODULE = {
           maxTokens: Number(form.maxTokens),
           vision: form.vision,
           thinking: form.thinking,
+          profileId: form.profileId,
           ngl: Number(form.ngl),
           fit: form.fit,
           flashAttention: form.flashAttention,
@@ -793,6 +916,7 @@ const LOCAL_MODELS_MODULE = {
           field('GPU 层数 -ngl', prefix + 'ngl', numberInput('ngl', '', 0, 1, form.fit)),
           field('并行槽数 -np', prefix + 'parallel', numberInput('parallel', '', 1)),
           fieldSelect('思考模式', prefix + 'thinking', selectInput('thinking', [['toggle', '可切换（Qwen）'], ['always', '始终思考（R1）'], ['none', '不思考']])),
+          fieldSelect('用途档位 profileId', prefix + 'profileId', selectInput('profileId', PROFILE_OPTIONS)),
           fieldSelect('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', 'on'], ['off', 'off'], ['auto', 'auto']])),
           fieldSelect('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']])),
           h('div', { className: 'dsh-lm-row dsh-lm-adv-checks' },
@@ -847,6 +971,13 @@ const LOCAL_MODELS_MODULE = {
       const [autoStartDraft, setAutoStartDraft] = React.useState(true)
       const [engineSettingsOpen, setEngineSettingsOpen] = React.useState(true)
       const [openMenu, setOpenMenu] = React.useState(null)
+      const [downloadOpen, setDownloadOpen] = React.useState(false)
+      const [downloadBackend, setDownloadBackend] = React.useState('')
+      const [jobSpeed, setJobSpeed] = React.useState(null)
+      const [importOpen, setImportOpen] = React.useState(false)
+      const [wizard, setWizard] = React.useState(null)
+      const [deleteTarget, setDeleteTarget] = React.useState(null)
+      const [deleteFiles, setDeleteFiles] = React.useState(false)
 
       const busyRef = React.useRef(null)
       const seqRef = React.useRef(0)
@@ -854,6 +985,7 @@ const LOCAL_MODELS_MODULE = {
       const idleDirtyRef = React.useRef(false)
       const engineDirtyRef = React.useRef(false)
       const autoStartDirtyRef = React.useRef(false)
+      const speedRef = React.useRef(null)
       useDropOutsideClick(openMenu, setOpenMenu)
 
       const loadState = React.useCallback(async (options) => {
@@ -950,8 +1082,26 @@ const LOCAL_MODELS_MODULE = {
         }
       }, [data])
 
+      React.useEffect(() => {
+        const job = data !== null && data.engine ? data.engine.job : null
+        if (!job || job.state !== 'downloading' || job.completedBytes === null || job.id === null) {
+          speedRef.current = null
+          setJobSpeed((prev) => (prev === null ? prev : null))
+          return
+        }
+        const now = Date.now()
+        const prev = speedRef.current
+        if (prev && prev.id === job.id && now > prev.at && job.completedBytes >= prev.bytes) {
+          const bytesPerSec = ((job.completedBytes - prev.bytes) * 1000) / (now - prev.at)
+          if (bytesPerSec > 0) setJobSpeed(formatBytes(bytesPerSec) + '/s')
+        }
+        speedRef.current = { id: job.id, bytes: job.completedBytes, at: now }
+      }, [data])
+
       const models = data === null ? [] : data.models
       const engine = data === null ? null : data.engine
+      const engineJob = engine ? engine.job : null
+      const engineJobActive = !!(engineJob && ACTIVE_JOB_STATES.indexOf(engineJob.state) >= 0)
       const modelIds = models.map((model) => model.id).filter(Boolean)
       const fallbackSelectedId = data !== null && data.engine.runningModelId && modelIds.includes(data.engine.runningModelId)
         ? data.engine.runningModelId
@@ -1130,21 +1280,34 @@ const LOCAL_MODELS_MODULE = {
         })
       }
 
+      const isLibraryModel = (model) => {
+        const id = model && model.id ? String(model.id) : ''
+        const gguf = model && model.gguf ? String(model.gguf).replace(/\\/g, '/') : ''
+        if (!id || !gguf) return false
+        return gguf.toLowerCase().indexOf('/local-models/models/' + id.toLowerCase() + '/') >= 0
+      }
+
       const onDelete = (model) => {
         if (busyRef.current !== null) return
-        const caption = model.name + (model.id ? '（' + model.id + '）' : '')
-        if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-          const confirmed = window.confirm(
-            '确定删除模型「' +
-              caption +
-              '」吗？\n只会移除配置；若正在运行会先停止，磁盘上的 GGUF 文件不会被删除。',
-          )
-          if (!confirmed) return
+        setDeleteFiles(false)
+        setDeleteTarget(model)
+      }
+
+      const confirmDelete = () => {
+        const model = deleteTarget
+        if (!model) return
+        if (!model.id) {
+          setMessage({ tone: 'error', text: '模型缺少 id，无法删除' })
+          setDeleteTarget(null)
+          return
         }
+        const id = model.id
+        const removeFiles = deleteFiles === true && isLibraryModel(model)
         runTask('delete:' + model.key, async () => {
-          if (!model.id) throw new Error('模型缺少 id，无法删除')
-          await call('delete-model', { id: model.id })
+          await call('delete-model', removeFiles ? { id, removeFiles: true } : { id })
           if (mountedRef.current) {
+            setDeleteTarget(null)
+            setDeleteFiles(false)
             setDrafts((prev) => {
               if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
               const next = { ...prev }
@@ -1154,6 +1317,208 @@ const LOCAL_MODELS_MODULE = {
           }
           return { message: '已删除：' + model.name }
         })
+      }
+
+      // ---- 引擎托管下载 ----
+      const openDownload = () => {
+        const backends = data && data.engine ? data.engine.backends : []
+        const preferred = backends.find((item) => item.recommended) || backends[0]
+        setDownloadBackend(preferred ? preferred.id : '')
+        setDownloadOpen(true)
+      }
+
+      const startEngineInstall = (backendId, version) => {
+        if (!backendId) {
+          setMessage({ tone: 'error', text: '没有可用的引擎后端' })
+          return
+        }
+        runTask('engine-install', async () => {
+          const payload = { backend: backendId, confirm: true }
+          if (version) payload.version = version
+          await call('engine-install', payload)
+          return { message: '已开始下载引擎：' + backendId }
+        })
+      }
+
+      const cancelEngineInstall = () => {
+        runTask('engine-cancel', async () => {
+          await call('engine-cancel', {})
+          return { message: '已取消引擎下载' }
+        })
+      }
+
+      // ---- 模型导入向导 ----
+      const patchWizard = (patch) => {
+        setWizard((prev) => {
+          if (!prev) return prev
+          const next = typeof patch === 'function' ? patch(prev) : patch
+          return { ...prev, ...next }
+        })
+      }
+
+      const openImport = () => {
+        setOpenMenu(null)
+        setWizard({
+          step: 1,
+          tab: 'gguf',
+          ggufPath: '',
+          mmprojPath: '',
+          ollama: null,
+          scanBusy: false,
+          scanError: null,
+          selectedEntry: null,
+          inspectBusy: false,
+          inspection: null,
+          form: null,
+          importBusy: false,
+          error: null,
+          result: null,
+        })
+        setImportOpen(true)
+      }
+
+      const closeImport = () => {
+        if (wizard && (wizard.importBusy || wizard.inspectBusy)) return
+        setImportOpen(false)
+        setWizard(null)
+        setOpenMenu(null)
+      }
+
+      const scanOllama = async () => {
+        patchWizard({ scanBusy: true, scanError: null })
+        try {
+          const payload = await call('models-scan-ollama', {})
+          if (!mountedRef.current) return
+          const ollama = payload.ollama && typeof payload.ollama === 'object'
+            ? {
+                root: asString(payload.ollama.root),
+                models: Array.isArray(payload.ollama.models) ? payload.ollama.models : [],
+                errors: Array.isArray(payload.ollama.errors) ? payload.ollama.errors : [],
+              }
+            : { root: '', models: [], errors: [] }
+          patchWizard({ scanBusy: false, ollama })
+        } catch (error) {
+          if (!mountedRef.current) return
+          patchWizard({ scanBusy: false, scanError: describeError(error) })
+        }
+      }
+
+      const acceptInspection = (inspection) => {
+        const insp = inspection && typeof inspection === 'object' ? inspection : {}
+        const suggested = insp.suggested && typeof insp.suggested === 'object' ? insp.suggested : {}
+        const capabilities = insp.capabilities && typeof insp.capabilities === 'object' ? insp.capabilities : {}
+        const isOllama = insp.kind === 'ollama'
+        const defaultId = isOllama ? asString(insp.id) : (asString(insp.suggestedName) || '')
+        const defaultName = isOllama ? (asString(insp.ref) || asString(insp.name)) : (asString(insp.suggestedName) || defaultId)
+        const profileId = capabilities.vision ? 'vision-ocr' : (capabilities.thinking === 'always' ? 'long-reason' : 'text-code')
+        const ctx = suggested.contextWindow ? String(suggested.contextWindow) : '32768'
+        patchWizard({
+          step: 2,
+          inspection: insp,
+          inspectBusy: false,
+          error: null,
+          form: { id: defaultId, name: defaultName, profileId, contextWindow: ctx, suggestedContext: ctx, suggestedMaxTokens: suggested.maxTokens || '' },
+        })
+      }
+
+      const inspectGguf = async () => {
+        const path = String(wizard && wizard.ggufPath ? wizard.ggufPath : '').trim()
+        if (!path) {
+          patchWizard({ error: '缺少 GGUF 文件路径' })
+          return
+        }
+        const mmprojPath = String(wizard && wizard.mmprojPath ? wizard.mmprojPath : '').trim()
+        patchWizard({ inspectBusy: true, error: null })
+        try {
+          const payload = await call('models-inspect', mmprojPath ? { kind: 'gguf', path, mmprojPath } : { kind: 'gguf', path })
+          if (!mountedRef.current) return
+          acceptInspection(payload.inspection)
+        } catch (error) {
+          if (!mountedRef.current) return
+          patchWizard({ inspectBusy: false, error: describeError(error) })
+        }
+      }
+
+      const inspectOllama = async () => {
+        const entry = wizard ? wizard.selectedEntry : null
+        if (!entry || !entry.id) {
+          patchWizard({ error: '请先选择一个 Ollama 模型' })
+          return
+        }
+        patchWizard({ inspectBusy: true, error: null })
+        try {
+          const payload = await call('models-inspect', { kind: 'ollama', id: entry.id })
+          if (!mountedRef.current) return
+          acceptInspection(payload.inspection)
+        } catch (error) {
+          if (!mountedRef.current) return
+          patchWizard({ inspectBusy: false, error: describeError(error) })
+        }
+      }
+
+      const runImport = async () => {
+        if (!wizard || !wizard.inspection || !wizard.form) return
+        const insp = wizard.inspection
+        const form = wizard.form
+        const id = String(form.id || '').trim()
+        if (!id) {
+          patchWizard({ error: '模型 id 不能为空' })
+          return
+        }
+        const ctxText = String(form.contextWindow === undefined || form.contextWindow === null ? '' : form.contextWindow).trim()
+        const ctxValue = Number(ctxText)
+        if (ctxText === '' || !Number.isInteger(ctxValue) || ctxValue < 2048 || ctxValue > 32768) {
+          patchWizard({ error: '上下文需为 2048–32768 的整数' })
+          return
+        }
+        const name = String(form.name || '').trim()
+        const profileId = form.profileId || undefined
+        const payload = insp.kind === 'ollama'
+          ? {
+              kind: 'ollama',
+              entry: wizard.selectedEntry,
+              id,
+              name: name || undefined,
+              profileId,
+            }
+          : {
+              kind: 'gguf',
+              path: insp.path || String(wizard.ggufPath || '').trim(),
+              mmprojPath: insp.files && insp.files.mmproj ? insp.files.mmproj : undefined,
+              id,
+              name: name || undefined,
+              profileId,
+            }
+        patchWizard({ importBusy: true, error: null })
+        try {
+          const payloadRes = await call('models-import', payload)
+          if (!mountedRef.current) return
+          let state = payloadRes.state
+          let model = payloadRes.model
+          if (model && Number(model.contextWindow) !== ctxValue) {
+            const adjusted = { ...model, contextWindow: ctxValue }
+            const saved = await call('save-model', { model: adjusted })
+            if (saved && saved.state) state = saved.state
+            model = adjusted
+          }
+          if (state && typeof state === 'object') setData(normalizeState(state))
+          const imported = payloadRes.imported && typeof payloadRes.imported === 'object'
+            ? payloadRes.imported
+            : { id, dir: '', copied: false, kind: insp.kind, name: name || id }
+          if (imported.id) setSelectedModelId(imported.id)
+          patchWizard({ importBusy: false, step: 3, result: imported, model })
+        } catch (error) {
+          if (!mountedRef.current) return
+          patchWizard({ importBusy: false, error: describeError(error) })
+        }
+      }
+
+      const finishImport = () => {
+        const result = wizard ? wizard.result : null
+        setImportOpen(false)
+        setWizard(null)
+        setOpenMenu(null)
+        if (result) setMessage({ tone: 'success', text: '已导入模型：' + (result.name || result.id) })
       }
 
       const onSaveSettings = () => {
@@ -1892,6 +2257,10 @@ const LOCAL_MODELS_MODULE = {
                 },
               }),
               engine.exists ? pill('正常', 'success') : pill('未找到', 'danger'),
+              uiButton(engineJobActive ? '查看下载进度' : '下载引擎', openDownload, {
+                small: true,
+                title: '下载并安装 llama.cpp 引擎（需确认后才会开始）',
+              }),
             ),
             h(
               'div',
@@ -1902,6 +2271,22 @@ const LOCAL_MODELS_MODULE = {
                   (data.gpu.freeMiB !== null ? ' · 空闲 ' + data.gpu.freeMiB + ' MiB' : '') +
                   (engine.runningModelId ? ' · 当前接管：' + engine.runningModelId : '')
                 : 'GPU：未探测到 NVIDIA 显存信息' + (engine.runningModelId ? ' · 当前接管：' + engine.runningModelId : ''),
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-engine-more' },
+              h('div', { className: 'dsh-lm-muted' }, '托管引擎'),
+              engine.managed.length > 0
+                ? engine.managed.map((item) => h(
+                    'div',
+                    { key: item.dirName || item.backend, className: 'dsh-lm-managed' },
+                    h('span', { className: 'dsh-lm-dot ' + (item.valid ? 'native' : 'third'), 'aria-hidden': 'true' }),
+                    h('span', { className: 'dsh-lm-label' }, item.label || item.backend),
+                    h('span', { className: 'dsh-lm-path dsh-lm-grow' }, item.dir || ''),
+                    pill(item.valid ? '可用' : '不完整', item.valid ? 'success' : 'warning'),
+                    item.installedAt ? h('span', { className: 'dsh-lm-muted' }, formatDateTime(item.installedAt)) : null,
+                  ))
+                : h('div', { className: 'dsh-lm-muted' }, '还没有托管引擎；当前使用上方「引擎路径」的 llama.cpp'),
             ),
             h(
               'div',
@@ -2002,8 +2387,13 @@ const LOCAL_MODELS_MODULE = {
             h(
               'div',
               { className: 'dsh-lm-muted' },
-              '还没有模型：稍后可从模型条「＋ 新增 / 导入」添加 GGUF 或 Ollama 模型，或点「刷新」重新读取配置。',
+              '还没有模型：点下方「导入 / 新增模型」添加 GGUF 或 Ollama 模型，或点「刷新」重新读取配置。',
             ),
+            uiButton('导入 / 新增模型', openImport, {
+              variant: 'primary',
+              disabled: busyAny,
+              title: '打开导入向导：本机 GGUF 文件或从 Ollama 导入',
+            }),
             uiButton(busy === 'reload' ? '刷新中…' : '刷新', onRefresh, {
               disabled: busyAny,
               title: '重新读取本地模型状态',
@@ -2050,6 +2440,17 @@ const LOCAL_MODELS_MODULE = {
                 ),
               )
             }),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-lm-tile-add',
+                onClick: openImport,
+                disabled: busyAny,
+                title: '导入 GGUF / Ollama 模型到插件模型库',
+              },
+              '＋ 新增 / 导入',
+            ),
           )
         : null
 
@@ -2126,6 +2527,547 @@ const LOCAL_MODELS_MODULE = {
             ),
           )
 
+      const downloadModal = !downloadOpen || engine === null
+        ? null
+        : h(
+            'div',
+            {
+              className: 'dsh-lm-modal-mask',
+              onClick: (event) => {
+                if (event.target === event.currentTarget) setDownloadOpen(false)
+              },
+            },
+            h(
+              'div',
+              {
+                className: 'dsh-lm-modal',
+                role: 'dialog',
+                'aria-modal': 'true',
+                'aria-label': '下载引擎',
+                'data-role': 'engine-download',
+              },
+              h(
+                'div',
+                { className: 'dsh-lm-modal-head' },
+                h(
+                  'div',
+                  { className: 'dsh-lm-modal-title' },
+                  '下载并安装引擎',
+                  h('span', { className: 'dsh-lm-muted' }, engineJob ? 'llama.cpp ' + (engineJob.version || '') + (engineJob.label ? ' · ' + engineJob.label : '') : 'llama.cpp 引擎'),
+                ),
+                engineJob ? h('span', { className: 'dsh-lm-modal-meta' }, JOB_LABELS[engineJob.state] || engineJob.state) : null,
+                h('button', { type: 'button', className: 'dsh-lm-btn sm', onClick: () => setDownloadOpen(false) }, '关闭'),
+              ),
+              h(
+                'div',
+                { className: 'dsh-lm-modal-content' },
+                engineJob && engineJob.state === 'done'
+                  ? (() => {
+                      const chosen = engine.backends.find((item) => item.id === engineJob.backend)
+                      return h(
+                        'div',
+                        { className: 'dsh-lm-modal-body-col' },
+                        h('div', { className: 'dsh-lm-banner dsh-lm-banner-success', 'data-role': 'engine-done' },
+                          '引擎已就绪：' + (engineJob.exePath || engineJob.dir || '') +
+                            (engineJob.enginePath ? '（已设为引擎路径）' : '（未覆盖现有引擎路径）') +
+                            (engineJob.alreadyValid ? ' · 复用已有有效安装' : ''),
+                        ),
+                        h('div', { className: 'dsh-lm-muted' }, '后端：' + (chosen ? chosen.label : engineJob.backend) + ' · 目录：' + (engineJob.dir || '')),
+                        h('div', { className: 'dsh-lm-foot' },
+                          h('span', { className: 'dsh-lm-grow' }),
+                          uiButton('完成', () => setDownloadOpen(false), { variant: 'primary' }),
+                        ),
+                      )
+                    })()
+                  : engineJob && (engineJobActive || engineJob.state === 'error')
+                    ? (() => {
+                        const percent = engineJob.percent === null ? 0 : engineJob.percent
+                        const job = engineJob
+                        return h(
+                          'div',
+                          { className: 'dsh-lm-modal-body-col' },
+                          h(
+                            'div',
+                            { className: 'dsh-lm-row' },
+                            h('span', { className: 'dsh-lm-label' }, String(percent) + '%'),
+                            job.asset
+                              ? h('span', { className: 'dsh-lm-muted dsh-lm-grow' }, '当前文件 ' + job.asset + ' · ' + formatBytes(job.received) + ' / ' + formatBytes(job.total))
+                              : h('span', { className: 'dsh-lm-muted dsh-lm-grow' }, JOB_LABELS[job.state] || job.state),
+                            job.state === 'downloading' && jobSpeed ? h('span', { className: 'dsh-lm-muted' }, '约 ' + jobSpeed) : null,
+                          ),
+                          h(
+                            'div',
+                            { className: 'dsh-lm-track' },
+                            h('div', { className: 'dsh-lm-fill', style: { width: percent + '%' } }),
+                          ),
+                          h(
+                            'div',
+                            { className: 'dsh-lm-muted' },
+                            '阶段：' + (JOB_LABELS[job.state] || job.state) +
+                              ' · 已完成 ' + formatBytes(job.completedBytes) + ' / ' + formatBytes(job.totalBytes) +
+                              (job.resumed ? ' · 已续传' : '') +
+                              (job.direct ? ' · 直连' : ''),
+                          ),
+                          h('div', { className: 'dsh-lm-muted' }, '目标目录：' + (job.dir || ((engine.runtimeRoot || '') + (job.backend ? '\\\\' + job.backend : '')))),
+                          job.state === 'error' && job.error
+                            ? h(
+                                'div',
+                                { className: 'dsh-lm-banner dsh-lm-banner-error', role: 'alert', 'data-role': 'engine-error' },
+                                (job.error.code ? '[' + job.error.code + '] ' : '') + job.error.message,
+                              )
+                            : null,
+                          job.state === 'error'
+                            ? h('div', { className: 'dsh-lm-muted' }, '可点「重试」重新下载（已下载部分会尝试续传）；若仍失败，也可把对应 zip 放到 ' + ((engine.runtimeRoot || '') + '/.downloads/') + ' 后重试，或改用其他后端。')
+                            : h('div', { className: 'dsh-lm-muted' }, '下载期间可取消（已下载部分保留，下次可续传）；关闭弹窗不会中断下载，引擎卡会显示「查看下载进度」。'),
+                          h(
+                            'div',
+                            { className: 'dsh-lm-foot' },
+                            h('span', { className: 'dsh-lm-grow' }),
+                            engineJobActive
+                              ? uiButton('取消下载', cancelEngineInstall, { variant: 'danger', disabled: busyAny })
+                              : uiButton('重试 ' + (job.label || job.backend), () => startEngineInstall(job.backend, job.version), { variant: 'primary', disabled: busyAny }),
+                          ),
+                        )
+                      })()
+                    : (() => {
+                        const backends = engine.backends
+                        const selected = backends.find((item) => item.id === downloadBackend) || backends[0] || null
+                        return h(
+                          'div',
+                          { className: 'dsh-lm-modal-body-col' },
+                          engineJob && engineJob.state === 'canceled'
+                            ? h('div', { className: 'dsh-lm-muted' }, '上次下载已取消；可重新选择后端再开始（已下载部分会续传）。')
+                            : null,
+                          backends.length === 0
+                            ? h('div', { className: 'dsh-lm-muted' }, '当前没有可用的引擎下载计划。')
+                            : h(
+                                'div',
+                                { className: 'dsh-lm-backend-list' },
+                                backends.map((backend) => h(
+                                  'label',
+                                  {
+                                    key: backend.id,
+                                    className: 'dsh-lm-backend' + (downloadBackend === backend.id ? ' is-on' : ''),
+                                    'data-backend': backend.id,
+                                  },
+                                  h('input', {
+                                    type: 'radio',
+                                    name: 'engine-backend',
+                                    checked: downloadBackend === backend.id,
+                                    disabled: busyAny,
+                                    onChange: () => setDownloadBackend(backend.id),
+                                  }),
+                                  h(
+                                    'span',
+                                    { className: 'dsh-lm-backend-body' },
+                                    h(
+                                      'span',
+                                      { className: 'dsh-lm-backend-title' },
+                                      backend.label,
+                                      backend.recommended ? pill('推荐', 'success') : null,
+                                    ),
+                                    backend.note ? h('span', { className: 'dsh-lm-muted' }, backend.note) : null,
+                                    h(
+                                      'span',
+                                      { className: 'dsh-lm-muted' },
+                                      '下载 ' + formatBytes(backend.downloadBytes) +
+                                        (backend.requiredFreeBytes !== null ? ' · 需空闲 ≥ ' + formatBytes(backend.requiredFreeBytes) : ''),
+                                    ),
+                                  ),
+                                )),
+                              ),
+                          h(
+                            'div',
+                            { className: 'dsh-lm-muted' },
+                            '从 GitHub（ggml-org/llama.cpp）下载并校验 sha256 后解压到 ' +
+                              (engine.runtimeRoot || '插件运行时目录') +
+                              '；仅在当前「引擎路径」为空或失效时才自动填入，不会覆盖你现有的有效引擎。',
+                          ),
+                          h(
+                            'div',
+                            { className: 'dsh-lm-foot' },
+                            h('span', { className: 'dsh-lm-grow' }),
+                            uiButton('取消', () => setDownloadOpen(false), { disabled: busyAny }),
+                            uiButton(
+                              busy === 'engine-install' ? '提交中…' : '确认下载' + (selected && selected.downloadBytes ? '（约 ' + formatBytes(selected.downloadBytes) + '）' : ''),
+                              () => startEngineInstall(selected ? selected.id : '', ''),
+                              { variant: 'primary', disabled: busyAny || !selected },
+                            ),
+                          ),
+                        )
+                      })(),
+              ),
+            ),
+          )
+
+      const importModal = (() => {
+        if (!importOpen || wizard === null) return null
+        const w = wizard
+        const busyWizard = w.importBusy === true || w.inspectBusy === true
+        const closeWizard = closeImport
+        const steps = h(
+          'div',
+          { className: 'dsh-lm-steps' },
+          ['1 选来源', '2 检查并确认', '3 导入结果'].map((label, index) => h(
+            'span',
+            {
+              key: label,
+              className: 'dsh-lm-step' + (w.step === index + 1 ? ' is-on' : '') + (w.step > index + 1 ? ' is-done' : ''),
+            },
+            label,
+          )),
+        )
+        let bodyNode = null
+        if (w.step === 1) {
+          const isOllama = w.tab === 'ollama'
+          const tabs = h(
+            'div',
+            { className: 'dsh-lm-tabbar' },
+            h('button', {
+              type: 'button',
+              className: 'dsh-lm-tab' + (!isOllama ? ' is-on' : ''),
+              onClick: () => patchWizard({ tab: 'gguf', error: null }),
+            }, '本机 GGUF 文件'),
+            h('button', {
+              type: 'button',
+              className: 'dsh-lm-tab' + (isOllama ? ' is-on' : ''),
+              onClick: () => {
+                patchWizard({ tab: 'ollama', error: null })
+                if (!w.ollama && !w.scanBusy) scanOllama()
+              },
+            }, '从 Ollama 导入'),
+          )
+          const ggufPane = h(
+            'div',
+            { className: 'dsh-lm-form' },
+            h(
+              'label',
+              { className: 'dsh-lm-field' },
+              h('span', { className: 'dsh-lm-muted' }, 'GGUF 文件路径（分片模型选第一片 -00001-of-0000N）'),
+              h('input', {
+                id: 'import-gguf-path',
+                type: 'text',
+                className: 'dsh-lm-input',
+                value: w.ggufPath,
+                placeholder: '例如 D://models//my-model-Q4_K_M.gguf',
+                onChange: (event) => patchWizard({ ggufPath: event && event.target ? event.target.value : '', error: null }),
+              }),
+            ),
+            h(
+              'label',
+              { className: 'dsh-lm-field' },
+              h('span', { className: 'dsh-lm-muted' }, 'mmproj 视觉投影文件（可选，视觉模型需要）'),
+              h('input', {
+                id: 'import-mmproj-path',
+                type: 'text',
+                className: 'dsh-lm-input',
+                value: w.mmprojPath,
+                placeholder: '留空表示纯文本模型',
+                onChange: (event) => patchWizard({ mmprojPath: event && event.target ? event.target.value : '', error: null }),
+              }),
+            ),
+            h('div', { className: 'dsh-lm-muted' }, '只读取文件头推导能力，不改源文件；导入时同盘硬链接（不占额外空间），跨盘自动复制。'),
+            w.error ? h('div', { className: 'dsh-lm-banner dsh-lm-banner-error', role: 'alert' }, w.error) : null,
+            h(
+              'div',
+              { className: 'dsh-lm-foot' },
+              h('span', { className: 'dsh-lm-grow' }),
+              uiButton('取消', closeWizard, { disabled: busyWizard }),
+              uiButton(w.inspectBusy ? '检查中…' : '检查文件', inspectGguf, {
+                variant: 'primary',
+                disabled: busyWizard || String(w.ggufPath || '').trim().length === 0,
+              }),
+            ),
+          )
+          const ollama = w.ollama
+          const ollamaPane = h(
+            'div',
+            { className: 'dsh-lm-form' },
+            h(
+              'div',
+              { className: 'dsh-lm-row' },
+              h(
+                'span',
+                { className: 'dsh-lm-muted dsh-lm-grow' },
+                w.scanBusy
+                  ? '正在扫描本机 Ollama 模型库…'
+                  : ollama
+                    ? '扫描到 ' + ollama.models.length + ' 个模型（只读扫描，不启动 Ollama、不调用其 API）'
+                    : '点击「重新扫描」读取本机 Ollama 模型库',
+              ),
+              uiButton(w.scanBusy ? '扫描中…' : '重新扫描', scanOllama, { small: true, disabled: w.scanBusy }),
+            ),
+            w.scanError ? h('div', { className: 'dsh-lm-banner dsh-lm-banner-error', role: 'alert' }, w.scanError) : null,
+            ollama && ollama.models.length > 0
+              ? h(
+                  'div',
+                  { className: 'dsh-lm-source-list' },
+                  ollama.models.map((entry) => h(
+                    'button',
+                    {
+                      key: entry.id,
+                      type: 'button',
+                      className: 'dsh-lm-source' + (w.selectedEntry && w.selectedEntry.id === entry.id ? ' is-on' : ''),
+                      'data-ollama-id': entry.id,
+                      onClick: () => patchWizard({ selectedEntry: entry, error: null }),
+                    },
+                    h('span', { className: 'dsh-lm-grow' },
+                      h('span', { className: 'dsh-lm-name' }, entry.ref || ((entry.name || '') + ':' + (entry.tag || ''))),
+                      h('span', { className: 'dsh-lm-muted' }, ' · ' + formatBytes(entry.sizeBytes) + ' · ' + entry.id),
+                    ),
+                    entry.hasProjector ? pill('含视觉投影', 'success') : null,
+                  )),
+                )
+              : ollama
+                ? h('div', { className: 'dsh-lm-muted' }, '没有找到 Ollama 模型（~/.ollama/models/manifests）')
+                : null,
+            ollama && ollama.errors && ollama.errors.length > 0
+              ? h('div', { className: 'dsh-lm-muted' }, '有 ' + ollama.errors.length + ' 个模型无法读取（清单损坏或 blob 缺失）')
+              : null,
+            w.error ? h('div', { className: 'dsh-lm-banner dsh-lm-banner-error', role: 'alert' }, w.error) : null,
+            h(
+              'div',
+              { className: 'dsh-lm-foot' },
+              h('span', { className: 'dsh-lm-grow' }),
+              uiButton('取消', closeWizard, { disabled: busyWizard }),
+              uiButton(w.inspectBusy ? '检查中…' : '检查所选', inspectOllama, {
+                variant: 'primary',
+                disabled: busyWizard || !w.selectedEntry,
+              }),
+            ),
+          )
+          bodyNode = h('div', { className: 'dsh-lm-modal-body-col' }, tabs, isOllama ? ollamaPane : ggufPane)
+        } else if (w.step === 2 && w.inspection && w.form) {
+          const insp = w.inspection
+          const caps = insp.capabilities && typeof insp.capabilities === 'object' ? insp.capabilities : {}
+          const meta = insp.metadata && typeof insp.metadata === 'object' ? insp.metadata : {}
+          const form = w.form
+          const updateForm = (patch) => patchWizard({ form: { ...form, ...patch }, error: null })
+          bodyNode = h(
+            'div',
+            { className: 'dsh-lm-modal-body-col' },
+            h(
+              'div',
+              { className: 'dsh-lm-row' },
+              h('span', { className: 'dsh-lm-label' }, '检查结果'),
+              h(
+                'span',
+                { className: 'dsh-lm-muted' },
+                (insp.kind === 'ollama' ? (w.selectedEntry ? w.selectedEntry.ref : 'Ollama 模型') : '本机 GGUF') +
+                  ' · ' + formatBytes(insp.bytes) +
+                  (insp.shard && insp.shard.sharded ? ' · 分片 ' + insp.shard.count + ' 个' : ''),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-cap-grid' },
+              meta.architecture ? pill('架构 ' + meta.architecture, 'info') : null,
+              caps.thinking ? pill('思考 ' + caps.thinking, 'info') : null,
+              caps.vision
+                ? pill('视觉' + (caps.projectorType ? '（' + caps.projectorType + '）' : ''), 'success')
+                : pill('纯文本', 'neutral'),
+              caps.toolCall ? pill('工具调用标记', 'info') : null,
+              meta.contextLength ? pill('元数据上下文 ' + meta.contextLength, 'neutral') : null,
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-grid' },
+              h(
+                'label',
+                { className: 'dsh-lm-field' },
+                h('span', { className: 'dsh-lm-muted' }, '模型 id（字母数字 . _ -，最长 64）'),
+                h('input', {
+                  id: 'import-id',
+                  type: 'text',
+                  className: 'dsh-lm-input',
+                  value: form.id,
+                  onChange: (event) => updateForm({ id: event && event.target ? event.target.value : '' }),
+                }),
+              ),
+              h(
+                'label',
+                { className: 'dsh-lm-field' },
+                h('span', { className: 'dsh-lm-muted' }, '显示名称'),
+                h('input', {
+                  id: 'import-name',
+                  type: 'text',
+                  className: 'dsh-lm-input',
+                  value: form.name,
+                  onChange: (event) => updateForm({ name: event && event.target ? event.target.value : '' }),
+                }),
+              ),
+              h(
+                'div',
+                { className: 'dsh-lm-field' },
+                h('span', { className: 'dsh-lm-muted' }, '用途档位（决定默认白名单与说明段）'),
+                dropDown({
+                  id: 'import-profile',
+                  value: form.profileId,
+                  options: PROFILE_OPTIONS,
+                  disabled: busyWizard,
+                  openId: openMenu,
+                  setOpenId: setOpenMenu,
+                  onChange: (value) => updateForm({ profileId: value }),
+                }),
+              ),
+              h(
+                'label',
+                { className: 'dsh-lm-field' },
+                h('span', { className: 'dsh-lm-muted' }, '上下文（2048–32768）'),
+                h('input', {
+                  id: 'import-ctx',
+                  type: 'number',
+                  className: 'dsh-lm-input',
+                  value: form.contextWindow,
+                  onChange: (event) => updateForm({ contextWindow: event && event.target ? event.target.value : '' }),
+                }),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-muted' },
+              '入库方式：自动（同盘硬链接不占额外空间；跨盘自动流式复制，大文件可能需要数分钟）。导入后文件由模型库管理，删除模型时可选择同时删除库内文件。',
+            ),
+            w.error ? h('div', { className: 'dsh-lm-banner dsh-lm-banner-error', role: 'alert' }, w.error) : null,
+            h(
+              'div',
+              { className: 'dsh-lm-foot' },
+              h('span', { className: 'dsh-lm-grow' }),
+              uiButton('上一步', () => patchWizard({ step: 1, error: null }), { disabled: busyWizard }),
+              uiButton(w.importBusy ? '导入中…' : '开始导入', runImport, { variant: 'primary', disabled: busyWizard }),
+            ),
+          )
+        } else if (w.step === 3 && w.result) {
+          const r = w.result
+          bodyNode = h(
+            'div',
+            { className: 'dsh-lm-modal-body-col' },
+            h(
+              'div',
+              { className: 'dsh-lm-banner dsh-lm-banner-success', 'data-role': 'import-result' },
+              '模型 ' + r.id + ' 已导入（' + (r.copied ? '已复制文件' : '硬链接，未复制文件') + '），已加入模型条并选中。',
+            ),
+            r.dir ? h('div', { className: 'dsh-lm-path' }, r.dir) : null,
+            h('div', { className: 'dsh-lm-muted' }, '能力与上下文已按检查结果写入；之后可在详情卡「高级设置」调整，白名单会按新模型单独保存。'),
+            h(
+              'div',
+              { className: 'dsh-lm-foot' },
+              h('span', { className: 'dsh-lm-grow' }),
+              uiButton('完成', finishImport, { variant: 'primary' }),
+            ),
+          )
+        }
+        return h(
+          'div',
+          {
+            className: 'dsh-lm-modal-mask',
+            onClick: (event) => {
+              if (event.target === event.currentTarget) {
+                if (!busyWizard) {
+                  setImportOpen(false)
+                  setWizard(null)
+                }
+              }
+            },
+          },
+          h(
+            'div',
+            {
+              className: 'dsh-lm-modal',
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': '导入模型',
+              'data-role': 'import-wizard',
+            },
+            h(
+              'div',
+              { className: 'dsh-lm-modal-head' },
+              h(
+                'div',
+                { className: 'dsh-lm-modal-title' },
+                '导入模型',
+                h('span', { className: 'dsh-lm-muted' }, '导入后加入模型条并入库托管'),
+              ),
+              h('button', {
+                type: 'button',
+                className: 'dsh-lm-btn sm',
+                disabled: busyWizard,
+                onClick: () => {
+                  setImportOpen(false)
+                  setWizard(null)
+                },
+              }, '关闭'),
+            ),
+            h('div', { className: 'dsh-lm-modal-content' }, steps, bodyNode),
+          ),
+        )
+      })()
+
+      const deleteModal = deleteTarget === null
+        ? null
+        : (() => {
+            const model = deleteTarget
+            const inLibrary = isLibraryModel(model)
+            const deleting = typeof busy === 'string' && busy.indexOf('delete:') === 0
+            return h(
+              'div',
+              {
+                className: 'dsh-lm-modal-mask',
+                onClick: (event) => {
+                  if (event.target === event.currentTarget && !busyAny) setDeleteTarget(null)
+                },
+              },
+              h(
+                'div',
+                {
+                  className: 'dsh-lm-modal dsh-lm-modal-sm',
+                  role: 'dialog',
+                  'aria-modal': 'true',
+                  'aria-label': '删除模型',
+                  'data-role': 'delete-dialog',
+                },
+                h(
+                  'div',
+                  { className: 'dsh-lm-modal-head' },
+                  h('div', { className: 'dsh-lm-modal-title' }, '删除模型 ' + model.name + '？'),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-lm-btn sm',
+                    disabled: busyAny,
+                    onClick: () => setDeleteTarget(null),
+                  }, '关闭'),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-lm-modal-content' },
+                  h('div', { className: 'dsh-lm-muted' }, '会先停止该模型（如果正在运行），再从 config.json 移除。'),
+                  inLibrary
+                    ? h(
+                        'label',
+                        { className: 'dsh-lm-check' },
+                        h('input', {
+                          id: 'delete-model-files',
+                          type: 'checkbox',
+                          checked: deleteFiles,
+                          disabled: busyAny,
+                          onChange: (event) => setDeleteFiles(!!(event && event.target && event.target.checked)),
+                        }),
+                        h('span', null, '同时删除模型库内文件（不可恢复）'),
+                      )
+                    : h('div', { className: 'dsh-lm-muted' }, '此模型不在插件模型库内，删除只移除配置项，磁盘上的原文件不会被删除。'),
+                  inLibrary ? h('div', { className: 'dsh-lm-muted' }, '不勾选则只删配置项，模型文件保留在模型库中。') : null,
+                  h(
+                    'div',
+                    { className: 'dsh-lm-foot' },
+                    h('span', { className: 'dsh-lm-grow' }),
+                    uiButton('取消', () => setDeleteTarget(null), { disabled: busyAny }),
+                    uiButton(deleting ? '删除中…' : '删除', confirmDelete, { variant: 'danger', disabled: busyAny }),
+                  ),
+                ),
+              ),
+            )
+          })()
+
       return h(
         'div',
         { className: 'dsh-lm-page' },
@@ -2140,6 +3082,9 @@ const LOCAL_MODELS_MODULE = {
         ...whitelistCards,
         actionBar,
         previewModal,
+        downloadModal,
+        importModal,
+        deleteModal,
       )
     }
 
