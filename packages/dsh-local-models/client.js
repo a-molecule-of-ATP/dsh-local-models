@@ -83,7 +83,7 @@ const LOCAL_MODELS_MODULE = {
       { name: '全部保留', mode: 'all' },
       { name: '全部撤回', mode: 'none' },
     ]
-    const MISSING_GROUP_ID = '未在当前清单中的已选项'
+    const MISSING_GROUP_ID = '已失效（当前环境没有）'
 
     // DSH 0.3.0-rc.4 实际定义的主题令牌（已对照 app.asar 核对）；不要引入未定义变量。
     // 仅有的非令牌颜色是勾号/横杠的白色与下拉阴影的 rgba 黑，集中在本样式表内。
@@ -678,6 +678,10 @@ const LOCAL_MODELS_MODULE = {
       return h('button', props, label)
     }
 
+    function stopMenuClick(event) {
+      if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+    }
+
     /** 自定义下拉：菜单是宿主 DOM，颜色走 --dsw-alias-*，不用原生 <select> 弹层。 */
     function dropDown({ id, value, options, disabled, openId, setOpenId, onChange }) {
       const open = openId === id
@@ -734,8 +738,14 @@ const LOCAL_MODELS_MODULE = {
         if (openId === null || openId === undefined) return undefined
         const doc = typeof document !== 'undefined' ? document : null
         if (!doc || typeof doc.addEventListener !== 'function') return undefined
-        const close = () => setOpenId(null)
-        const onKey = (event) => { if (event && event.key === 'Escape') close() }
+        const close = (event) => {
+          const target = event && event.target
+          if (target && typeof target.closest === 'function') {
+            if (target.closest('.dsh-lm-menu-wrap') || target.closest('.dsh-lm-drop-wrap')) return
+          }
+          setOpenId(null)
+        }
+        const onKey = (event) => { if (event && event.key === 'Escape') setOpenId(null) }
         doc.addEventListener('click', close)
         doc.addEventListener('keydown', onKey)
         return () => {
@@ -1745,7 +1755,7 @@ const LOCAL_MODELS_MODULE = {
             }),
             h(
               'div',
-              { className: 'dsh-lm-menu-wrap' },
+              { className: 'dsh-lm-menu-wrap', onClick: stopMenuClick },
               h(
                 'button',
                 {
@@ -1843,8 +1853,14 @@ const LOCAL_MODELS_MODULE = {
         const missingItems = selectedNames
           .filter((name) => !catalogNames.has(name))
           .map((name) => (isTool
-            ? { name, zh: '', sourceId: MISSING_GROUP_ID, sourceLabel: '已选', kind: 'plugin', installed: false, visible: false, locked: false, missing: true }
-            : { name, zh: '', sourceId: MISSING_GROUP_ID, sourceLabel: '已选', kind: 'plugin', chars: 0, text: '', missing: true }))
+            ? { name, zh: '当前环境没有此工具（已失效）', sourceId: MISSING_GROUP_ID, sourceLabel: '已选', kind: 'plugin', installed: false, visible: false, locked: false, missing: true }
+            : { name, zh: '当前环境没有此说明段（已失效）', sourceId: MISSING_GROUP_ID, sourceLabel: '已选', kind: 'plugin', chars: 0, text: '', missing: true }))
+        const removeMissing = () => {
+          if (missingItems.length === 0) return
+          const dead = new Set(missingItems.map((item) => item.name))
+          if (isTool) mutateWl((cur) => ({ ...cur, allow: cur.allow.filter((name) => !dead.has(name)) }))
+          else mutateWl((cur) => ({ ...cur, keepMeta: cur.keepMeta.filter((name) => !dead.has(name)) }))
+        }
         const allItems = [...catalogItems, ...missingItems]
         const groups = groupItems(allItems)
         const usedGroups = groups.filter((group) => group.items.length > 0)
@@ -2024,6 +2040,9 @@ const LOCAL_MODELS_MODULE = {
                   onChange: (event) => applyGroupCheck(group, !!(event && event.target && event.target.checked)),
                 }),
               ),
+              group.sourceId === MISSING_GROUP_ID && selectedInGroup > 0
+                ? uiButton('移除失效项', removeMissing, { small: true, title: '把这些当前环境不存在的工具从白名单中移除（保存白名单后写入配置）' })
+                : null,
               h('span', { className: 'dsh-lm-group-count' }, selectedInGroup + ' / ' + group.items.length),
             ),
             h('div', { className: 'dsh-lm-group-body' }, renderItems(matched)),
@@ -2033,8 +2052,8 @@ const LOCAL_MODELS_MODULE = {
         const cardId = isTool ? 'local-models-tools-card' : 'local-models-sections-card'
         const title = isTool ? '允许的工具' : '保留的说明段'
         const hintText = isTool
-          ? '按模型限制可见工具；组头复选框可整组全选 / 清空；勾选后自动保留对应的 tool:<name> 说明段'
-          : '插件独立注册到系统提示词的说明段；取消勾选 = 置空文本撤回；点「预览」看采集到的原文；工具对应的 tool:<name> 段跟随工具勾选自动保留'
+          ? '按模型限制可见工具；组头复选框可整组全选 / 清空；工具自带的说明段（单个或共享的 tool:* 段）会随勾选自动保留 / 撤回，不在说明段卡片里单独列出'
+          : '插件独立注册到系统提示词的说明段；取消勾选 = 置空文本撤回；点「预览」看采集到的原文；工具说明段（tool:*）已和工具绑定，不在本卡列出'
         const userPresets = isTool ? whitelist.toolPresets : whitelist.sectionPresets
         const builtins = isTool ? TOOL_PRESETS : SECTION_PRESETS
         let hintNode = null
@@ -2076,7 +2095,7 @@ const LOCAL_MODELS_MODULE = {
         const menuOpen = openMenu === menuKey
         const presetMenu = h(
           'div',
-          { className: 'dsh-lm-menu-wrap' },
+          { className: 'dsh-lm-menu-wrap', onClick: stopMenuClick },
           uiButton('预设 ▾', () => setOpenMenu(menuOpen ? null : menuKey), {
             small: true,
             title: '预设组合：应用、另存、重命名或删除；恢复默认也在这里',

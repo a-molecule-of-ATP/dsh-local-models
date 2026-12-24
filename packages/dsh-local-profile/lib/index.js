@@ -46,10 +46,116 @@ const MAX_SECTION_TEXT = 20000
  * 生成 catalog.json 的原始结构（未做来源/中文标注，标注由 dsh-local-models 读取时完成）。
  * 由运行时工具清单 + 本步可见工具 + 系统提示词段落组成，供面板展示勾选清单。
  */
-export function buildCatalog({ installed = [], visible = [], sections = [], updatedAt = new Date().toISOString() } = {}) {
+function isWordChar(ch) {
+  return ch !== '' && /[A-Za-z0-9_]/.test(ch)
+}
+
+function textHasToolName(text, name) {
+  let from = 0
+  while (from <= text.length) {
+    const idx = text.indexOf(name, from)
+    if (idx < 0) return false
+    const before = idx === 0 ? '' : text[idx - 1]
+    const after = idx + name.length >= text.length ? '' : text[idx + name.length]
+    if (!isWordChar(before) && !isWordChar(after)) return true
+    from = idx + 1
+  }
+  return false
+}
+
+/**
+ * 工具 → 工具说明段绑定表（section → 归属工具集合）。
+ * - 每个工具自带的 guidance.section（或默认 tool:<工具名>）直接绑定；
+ * - DSH 有些旧工具/插件用独立的 systemPrompt.section 注册共享说明段（tool:goal / tool:jobs /
+ *   tool:pty / tool:schedule / tool:workflow / tool:dsh-builtin-browser 等），不经过
+ *   ToolDefinition.guidance，这里按「段名 token ↔ 工具名 token」「正文里提到的工具名 / 工具名首段」
+ *   动态反推归属，不维护写死的工具名清单。
+ * 无法归属到任何已安装工具的 tool:* 段返回空集合，会被视为孤儿段（不单独保留）。
+ */
+export function mapToolSections(toolDefs = [], sections = []) {
+  const names = []
+  const explicitByTool = new Map()
+  for (const def of Array.isArray(toolDefs) ? toolDefs : []) {
+    const name = typeof def === 'string' ? def : String(def?.name ?? '').trim()
+    if (!name) continue
+    if (!names.includes(name)) names.push(name)
+    if (def && typeof def === 'object') {
+      const guidance = def.guidance
+      const sec = typeof guidance?.section === 'string' && guidance.section
+        ? guidance.section
+        : (typeof def.guidanceSection === 'string' ? def.guidanceSection : '')
+      if (sec) explicitByTool.set(name, sec)
+    }
+  }
+  const sectionNames = new Set()
+  const sectionText = new Map()
+  for (const sec of Array.isArray(sections) ? sections : []) {
+    const n = String(sec?.name ?? '').trim()
+    if (!n) continue
+    sectionNames.add(n)
+    sectionText.set(n, typeof sec?.text === 'string' ? sec.text : '')
+  }
+  const map = new Map()
+  const add = (sec, tool) => {
+    if (!sec || !tool) return
+    let set = map.get(sec)
+    if (!set) { set = new Set(); map.set(sec, set) }
+    set.add(tool)
+  }
+  const toolInfo = new Map()
+  for (const tool of names) {
+    const lower = tool.toLowerCase()
+    const parts = lower.split(/[^a-z0-9]+/).filter(Boolean)
+    toolInfo.set(tool, { lower, parts })
+    const exact = 'tool:' + tool
+    if (sectionNames.has(exact)) add(exact, tool)
+    const explicit = explicitByTool.get(tool)
+    if (explicit && sectionNames.has(explicit)) add(explicit, tool)
+  }
+  for (const sec of sectionNames) {
+    if (!sec.startsWith('tool:')) continue
+    const suffix = sec.slice(5).toLowerCase()
+    if (!suffix) continue
+    const tokens = new Set()
+    for (const raw of suffix.split(/[^a-z0-9]+/).filter(Boolean)) {
+      if (raw.length >= 3) tokens.add(raw)
+      if (raw.length > 3 && raw.endsWith('s')) tokens.add(raw.slice(0, -1))
+    }
+    for (const tool of names) {
+      if (map.get(sec)?.has(tool)) continue
+      const { lower, parts } = toolInfo.get(tool)
+      if (lower === suffix) { add(sec, tool); continue }
+      let hit = false
+      for (const token of tokens) {
+        if (parts.includes(token) || (lower.startsWith(token) && token.length >= 3)
+          || lower.endsWith('_' + token) || lower.endsWith('-' + token)) {
+          hit = true
+          break
+        }
+      }
+      if (hit) add(sec, tool)
+    }
+    const text = sectionText.get(sec) || ''
+    if (!text) continue
+    const words = new Set(text.toLowerCase().split(/[^a-z0-9_]+/).filter((w) => w.length >= 5))
+    for (const tool of names) {
+      if (map.get(sec)?.has(tool)) continue
+      // 已有自己独立 tool:<name> 说明段的工具（read/write/edit 等）不会被共享段误绑。
+      if (sectionNames.has('tool:' + tool)) continue
+      if (textHasToolName(text, tool)) { add(sec, tool); continue }
+      // 正文里出现工具名首段关键词（如 tool:pty → terminal_*）。
+      const first = toolInfo.get(tool)?.parts?.[0] || ''
+      if (first.length >= 5 && words.has(first)) add(sec, tool)
+    }
+  }
+  return map
+}
+
+export function buildCatalog({ installed = [], visible = [], locked = [], sections = [], updatedAt = new Date().toISOString() } = {}) {
   const installedSet = new Set(installed.map((name) => String(name ?? '').trim()).filter(Boolean))
   const visibleSet = new Set(visible.map((name) => String(name ?? '').trim()).filter(Boolean))
-  const toolNames = [...new Set([...installedSet, ...visibleSet])].sort()
+  const lockedSet = new Set(locked.map((name) => String(name ?? '').trim()).filter(Boolean))
+  const toolNames = [...new Set([...installedSet, ...visibleSet, ...lockedSet])].sort()
   const seenSections = new Set()
   const sectionList = []
   for (const section of Array.isArray(sections) ? sections : []) {
@@ -72,6 +178,7 @@ export function buildCatalog({ installed = [], visible = [], sections = [], upda
       name,
       installed: installedSet.has(name),
       visible: visibleSet.has(name),
+      ...(lockedSet.has(name) ? { locked: true } : {}),
     })),
     sections: sectionList,
   }
@@ -113,22 +220,21 @@ export const DEFAULT_PROFILES = [
     id: 'vision-ocr',
     match: { provider: 'local-native', model: 'qwen3.5-4b' },
     // 用途：图片 OCR、截图识别、带图消息读取、图片元数据定位。只读，不写文件、不发送消息。
-    tools: { allow: ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'] },
+    tools: { allow: ['read_image', 'read', 'grep', 'glob'] },
     skillCatalog: { mode: 'hide' },
   },
   {
     id: 'long-reason',
     match: { provider: 'local-native', model: 'deepseek-r1-8b*' },
     // 用途：长文/长日志压缩、健康指标结构化、群聊摘要。只出压缩要点，不下结论。
-    tools: { allow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'] },
+    tools: { allow: ['read', 'grep', 'glob', 'web_fetch'] },
     skillCatalog: { mode: 'hide' },
   },
   {
     id: 'text-code',
     match: { provider: 'local-native', model: 'qwen3.5-9b' },
     // 用途：插件报错归类、代码片段定位、中文解释、素材整理、页面文本提取。
-    // skill 仅用于专用只读提取模板（可选）；skill 目录不注入，模型仅在用户显式调用时可用。
-    tools: { allow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'] },
+    tools: { allow: ['read', 'grep', 'glob', 'web_fetch'] },
     skillCatalog: { mode: 'hide' },
   },
 ]
@@ -204,6 +310,7 @@ export function apply(ctx, config = {}) {
   // ---- 运行时清单采集：写 catalog.json 供面板勾选（工具 + 说明段） ----
   let catalogInstalled = []
   let catalogVisible = []
+  let catalogLocked = []
   let catalogSections = []
   let catalogTimer = null
   let lastCatalogSignature = ''
@@ -230,19 +337,46 @@ export function apply(ctx, config = {}) {
           .filter((tool) => tool && tool.visible === true)
           .map((tool) => String(tool.name ?? '').trim())
           .filter(Boolean)
+        catalogLocked = saved.tools
+          .filter((tool) => tool && tool.locked === true)
+          .map((tool) => String(tool.name ?? '').trim())
+          .filter(Boolean)
       }
     }
   } catch { /* 首次运行或文件不可读：从空清单开始 */ }
 
-  const readInstalledToolNames = () => {
+  let catalogInstalledDefs = []
+  let catalogScopedDefs = []
+  let catalogGlobalDefs = []
+  const mergeToolDefs = (first, second) => {
+    const byName = new Map()
+    for (const def of [...(first ?? []), ...(second ?? [])]) {
+      if (!def || !def.name) continue
+      const prev = byName.get(def.name)
+      if (!prev || (!prev.guidanceSection && def.guidanceSection)) byName.set(def.name, def)
+    }
+    return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  }
+  // scope 缺省读全局视图；传入 agent 可读到 agent/预设作用域注册的工具（read/grep/glob、
+  // goal/jobs/schedule 等）。agent 作用域在我们安装 tools.restrict 后只看得到白名单子集，
+  // 所以带 scope 的采集必须发生在 restrict 之前。
+  const readInstalledToolDefs = (scope) => {
     try {
       const service = ctx.tools
       if (!service || typeof service.getAll !== 'function') return []
-      const list = service.getAll()
+      const list = scope === undefined ? service.getAll() : service.getAll(scope)
       if (!Array.isArray(list)) return []
-      return list
-        .map((tool) => (typeof tool === 'string' ? tool : String(tool?.name ?? '')))
-        .filter(Boolean)
+      const out = []
+      for (const tool of list) {
+        const name = typeof tool === 'string' ? tool : String(tool?.name ?? '')
+        if (!name) continue
+        const guidance = tool && typeof tool === 'object' ? tool.guidance : undefined
+        const guidanceSection = typeof guidance?.section === 'string' && guidance.section
+          ? guidance.section
+          : ''
+        out.push({ name, guidanceSection })
+      }
+      return out
     } catch {
       return []
     }
@@ -254,12 +388,14 @@ export function apply(ctx, config = {}) {
       const signature = JSON.stringify([
         catalogInstalled,
         catalogVisible,
+        catalogLocked,
         catalogSections,
       ])
       if (signature === lastCatalogSignature) return
       const payload = buildCatalog({
         installed: catalogInstalled,
         visible: catalogVisible,
+        locked: catalogLocked,
         sections: catalogSections,
       })
       const file = catalogPath()
@@ -283,8 +419,22 @@ export function apply(ctx, config = {}) {
     if (typeof catalogTimer.unref === 'function') catalogTimer.unref()
   }
 
-  const refreshInstalledTools = () => {
-    catalogInstalled = readInstalledToolNames()
+  const setGlobalDefs = (defs) => {
+    if (!Array.isArray(defs) || defs.length === 0) return
+    catalogGlobalDefs = defs
+    // 作用域采集只补全局视图里没有的预设专属工具；全局刷新后去掉重复项，工具下线时也能自然刷新。
+    const globalNames = new Set(defs.map((tool) => tool.name))
+    catalogScopedDefs = catalogScopedDefs.filter((tool) => !globalNames.has(tool.name))
+  }
+  const refreshInstalledTools = (scope) => {
+    if (scope !== undefined) {
+      const scoped = readInstalledToolDefs(scope)
+      if (scoped.length > 0) catalogScopedDefs = mergeToolDefs(catalogScopedDefs, scoped)
+    } else {
+      setGlobalDefs(readInstalledToolDefs())
+    }
+    catalogInstalledDefs = mergeToolDefs(catalogScopedDefs, catalogGlobalDefs)
+    catalogInstalled = catalogInstalledDefs.map((tool) => tool.name)
     scheduleCatalogWrite()
   }
 
@@ -448,6 +598,7 @@ export function apply(ctx, config = {}) {
   const planAll = () => { for (const agent of listAgents()) plan(agent) }
 
   ctx.on('agent/created', ({ agent }) => {
+    try { refreshInstalledTools(agent) } catch { /* catalog is best-effort */ }
     try { plan(agent) } catch (error) { log(`agent/created: ${error}`) }
     return undefined
   })
@@ -499,28 +650,59 @@ export function apply(ctx, config = {}) {
   // 只保留白名单工具对应的原生 guidance 段 + 少量元信息，其余段置空撤回
   // （DSH assembleSystemAdmission 规定：省略已提交段不会撤回，置空才会）。
   // 带 complete:true 的段由宿主重建，无法撤回，跳过。
-  const allowedSections = (profile) => {
+  const allowedSections = (profile, sections, toolSections) => {
     const meta = Array.isArray(profile?.keepMeta) ? profile.keepMeta : DEFAULT_KEEP_META_SECTIONS
-    const keep = new Set(meta)
-    for (const tool of profile?.tools?.allow ?? []) keep.add(`tool:${tool}`)
+    const keep = new Set()
+    for (const name of meta) {
+      // 工具说明段只跟工具绑定，不允许作为独立说明段保留（兼容旧配置里的 tool:* 选择）。
+      if (typeof name === 'string' && !name.startsWith('tool:')) keep.add(name)
+    }
+    const allowed = new Set((profile?.tools?.allow ?? []).map(String))
+    const sectionNames = new Set()
+    for (const section of Array.isArray(sections) ? sections : []) {
+      const n = String(section?.name ?? '').trim()
+      if (n) sectionNames.add(n)
+    }
+    for (const tool of allowed) {
+      const exact = `tool:${tool}`
+      if (sectionNames.has(exact)) keep.add(exact)
+    }
+    for (const [section, owners] of toolSections || []) {
+      if (!section.startsWith('tool:')) continue
+      for (const owner of owners) {
+        if (allowed.has(owner)) { keep.add(section); break }
+      }
+    }
     return keep
+  }
+
+  const sectionOwners = (section, toolSections) => {
+    const mapped = toolSections?.get(section)
+    if (mapped && mapped.size > 0) return mapped
+    if (section.startsWith('tool:')) return new Set([section.slice(5)])
+    return new Set()
   }
 
   // 动态层：以本步 context.toolStep.declarations 校准静态白名单。
   // toolStep 由 ToolStep.capture(tools, agent) = tools.getAll(agent) 捕获，已应用
   // shadowing 与 restrict，与 request/header.tools 同源。只收紧不放宽：
-  // - 白名单里实际未声明的工具，其 tool:<name> 段也撤回（如 im_read/read_mcp_resource
-  //   被 installRestrict 剔除后，避免残留独立注册的同名说明段）；
+  // - 白名单里实际未声明的工具，其工具说明段（含 tool:pty/tool:jobs 等共享段）一起撤回；
   // - toolStep 里多出的工具（如 agent scope 自注册的 cua_run_code）不会放行任何段；
   // - toolStep 缺失（诊断性 assembly）时降级为纯静态白名单。
-  const effectiveKeep = (profile, context) => {
-    const keep = allowedSections(profile)
+  const effectiveKeep = (profile, context, sections, toolSections) => {
+    const keep = allowedSections(profile, sections, toolSections)
     const declarations = context?.toolStep?.declarations
     const expected = profile?.tools?.allow ?? []
     if (!Array.isArray(declarations)) return { keep, visible: undefined, missing: [], extra: [] }
     const visible = new Set(declarations.map((tool) => String(tool?.name ?? '')).filter(Boolean))
     for (const name of [...keep]) {
-      if (name.startsWith('tool:') && !visible.has(name.slice(5))) keep.delete(name)
+      if (!name.startsWith('tool:')) continue
+      const owners = sectionOwners(name, toolSections)
+      let anyVisible = false
+      for (const owner of owners) {
+        if (visible.has(owner)) { anyVisible = true; break }
+      }
+      if (!anyVisible) keep.delete(name)
     }
     return {
       keep,
@@ -544,7 +726,14 @@ export function apply(ctx, config = {}) {
       if (!profile) return result
       const sections = Array.isArray(result?.sections) ? result.sections : null
       if (!sections) return result
-      const { keep, visible, missing, extra } = effectiveKeep(profile, context)
+      const freshDefs = readInstalledToolDefs()
+      if (freshDefs.length > 0) {
+        setGlobalDefs(freshDefs)
+        catalogInstalledDefs = mergeToolDefs(catalogScopedDefs, catalogGlobalDefs)
+        catalogInstalled = catalogInstalledDefs.map((tool) => tool.name)
+      }
+      const toolSections = mapToolSections(catalogInstalledDefs, sections)
+      const { keep, visible, missing, extra } = effectiveKeep(profile, context, sections, toolSections)
       if (visible) {
         log(`${profile.id}: visible=[${visible.join(',')}] missing=[${missing.join(',')}] extra=[${extra.join(',')}]`)
       }
@@ -558,7 +747,17 @@ export function apply(ctx, config = {}) {
         }))
         const declarations = context?.toolStep?.declarations
         if (Array.isArray(declarations)) {
-          catalogVisible = declarations.map((tool) => String(tool?.name ?? '')).filter(Boolean)
+          const visibleNames = declarations.map((tool) => String(tool?.name ?? '')).filter(Boolean)
+          catalogVisible = visibleNames
+          const expected = new Set((profile?.tools?.allow ?? []).map(String))
+          const installedSet = new Set(catalogInstalled)
+          const locked = []
+          for (const name of visibleNames) {
+            if (expected.has(name)) installedSet.add(name)
+            else locked.push(name)
+          }
+          catalogInstalled = [...installedSet]
+          catalogLocked = locked
         }
         scheduleCatalogWrite()
       } catch { /* catalog is best-effort */ }
@@ -600,13 +799,23 @@ export function apply(ctx, config = {}) {
   if (typeof ctx.effect === 'function') ctx.effect(() => dispose)
   else if (typeof ctx.on === 'function') ctx.on('dispose', dispose)
 
+  // 先采集带作用域的完整工具清单（必须在安装 tools.restrict 之前，否则只看到白名单子集），
+  // 再采集一次“工具清单、无说明段”的版本，用户不必先发消息就能在面板看到工具。
+  try {
+    for (const agent of listAgents()) {
+      const defs = readInstalledToolDefs(agent)
+      if (defs.length > 0) catalogScopedDefs = mergeToolDefs(catalogScopedDefs, defs)
+    }
+  } catch { /* ignore */ }
+  refreshInstalledTools()
   planAll()
   for (const delay of [1000, 3000, 8000]) {
-    const timer = setTimeout(() => { try { planAll() } catch { /* ignore */ } }, delay)
+    const timer = setTimeout(() => {
+      try { refreshInstalledTools() } catch { /* ignore */ }
+      try { planAll() } catch { /* ignore */ }
+    }, delay)
     if (typeof timer.unref === 'function') timer.unref()
   }
-  // 先采集一次“工具清单、无说明段”的版本，用户不必先发消息就能在面板看到工具。
-  refreshInstalledTools()
   // 面板保存到 config.json 后，下一次轮询若发现 toolProfiles 变化才重算 tools.restrict
   // （signature 变化时 release + 重装）；无变化不重复 planAll。
   let lastToolProfilesKey = JSON.stringify(readPanelToolProfiles())

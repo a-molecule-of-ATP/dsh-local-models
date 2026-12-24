@@ -26,11 +26,11 @@ test('跨包默认值一致：WHITELIST_MODELS 与 dsh-local-profile DEFAULT_PRO
   }
   const defaults = whitelistDefaults()
   assert.deepEqual(defaults['qwen3.5-4b'], {
-    allow: ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'],
+    allow: ['read_image', 'read', 'grep', 'glob'],
     keepMeta: ['context:file-reference'],
   })
-  assert.deepEqual(defaults['deepseek-r1-8b'].allow, ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'])
-  assert.deepEqual(defaults['qwen3.5-9b'].allow, ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'])
+  assert.deepEqual(defaults['deepseek-r1-8b'].allow, ['read', 'grep', 'glob', 'web_fetch'])
+  assert.deepEqual(defaults['qwen3.5-9b'].allow, ['read', 'grep', 'glob', 'web_fetch'])
 })
 
 test('来源/中文标注：原生、插件、未归类与工具段自动跟随判定', () => {
@@ -82,12 +82,10 @@ test('来源/中文标注：原生、插件、未归类与工具段自动跟随�
   assert.equal(isAutoToolSection('tool:write', new Set()), true)
   assert.equal(isAutoToolSection('tool:subagent', new Set(['read'])), true)
   assert.equal(isAutoToolSection('tool:web_search', new Set(['read'])), true)
-  // 后缀不是工具名的共享说明段仍是独立「保留的说明段」开关
-  assert.equal(isAutoToolSection('tool:dsh-builtin-browser', new Set(['read'])), false)
-  assert.equal(isAutoToolSection('tool:pwsh-runtime', new Set(['read'])), false)
-  assert.equal(isAutoToolSection('tool:goal', new Set(['read'])), false)
-  assert.equal(isAutoToolSection('tool:schedule', new Set(['read'])), false)
-  assert.equal(isAutoToolSection('tool:jobs', new Set(['read'])), false)
+  // 全部 tool:* 说明段（含多工具共享段）都跟随工具勾选自动保留/撤回，不在说明段卡片里单独列开关
+  for (const name of ['tool:dsh-builtin-browser', 'tool:goal', 'tool:schedule', 'tool:jobs', 'tool:pty', 'tool:pty-panel', 'tool:workflow']) {
+    assert.equal(isAutoToolSection(name, new Set(['read'])), true, name)
+  }
   assert.equal(isAutoToolSection('context:file-reference', new Set(['read'])), false)
 })
 
@@ -118,7 +116,7 @@ test('buildWhitelistModels：内置默认不变；自定义模型按 profileId /
   assert.deepEqual(builtins.map((m) => m.id), ['qwen3.5-4b', 'deepseek-r1-8b'])
   assert.equal(builtins[0].label, '4B 视觉 OCR')
   assert.equal(builtins[1].profileId, 'long-reason')
-  assert.deepEqual(builtins[1].defaultAllow, ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'])
+  assert.deepEqual(builtins[1].defaultAllow, ['read', 'grep', 'glob', 'web_fetch'])
 
   const custom = buildWhitelistModels([
     { id: 'my-qwen-v', name: '我的视觉', vision: true, profileId: 'vision-ocr' },
@@ -134,7 +132,7 @@ test('buildWhitelistModels：内置默认不变；自定义模型按 profileId /
   assert.equal(custom[1].defaultAllow.includes('web_fetch'), true)
   assert.equal(custom[1].defaultKeepMeta[0], 'context:file-reference')
   assert.equal(custom[2].profileId, 'text-code')
-  assert.equal(custom[2].defaultAllow.includes('skill'), true)
+  assert.equal(custom[2].defaultAllow.includes('web_fetch'), true)
 
   const empty = buildWhitelistModels([])
   assert.deepEqual(empty.map((m) => m.id), ['qwen3.5-4b', 'deepseek-r1-8b', 'qwen3.5-9b'])

@@ -16,15 +16,15 @@ export const PROFILE_IDS = ['vision-ocr', 'long-reason', 'text-code']
 /** 按用途的默认工具集；与 dsh-local-profile DEFAULT_PROFILES 对齐（跨包测试守护）。 */
 export const PROFILE_DEFAULTS = {
   'vision-ocr': {
-    allow: ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'],
+    allow: ['read_image', 'read', 'grep', 'glob'],
     keepMeta: DEFAULT_KEEP_META_SECTIONS,
   },
   'long-reason': {
-    allow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'],
+    allow: ['read', 'grep', 'glob', 'web_fetch'],
     keepMeta: DEFAULT_KEEP_META_SECTIONS,
   },
   'text-code': {
-    allow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'],
+    allow: ['read', 'grep', 'glob', 'web_fetch'],
     keepMeta: DEFAULT_KEEP_META_SECTIONS,
   },
 }
@@ -1310,19 +1310,14 @@ export function normalizeSectionPresets(raw) {
 }
 
 /**
- * 工具自带 guidance 段名为 tool:<工具名>，跟随工具勾选自动保留/撤回，
- * 不在「保留的说明段」卡片中重复列出。plugin 独立注册的 tool:dsh-builtin-browser、
- * tool:pwsh-runtime 等后缀不是工具名，仍作为独立说明段列出。
+ * 工具说明段：DSH 的 tool:<name> 段既有「一个工具一段」，也有多个工具共享一段
+ * （tool:goal / tool:jobs / tool:pty / tool:dsh-builtin-browser 等）。它们都随
+ * 「允许的工具」自动保留/撤回，不再在「保留的说明段」卡片里作为独立开关出现；
+ * 绑定关系由精简层从真实工具定义与说明段动态推导，不在这里写死工具名。
  */
-export function isAutoToolSection(sectionName, toolNames = null) {
+export function isAutoToolSection(sectionName) {
   const name = String(sectionName ?? '')
-  if (!name.startsWith('tool:')) return false
-  const suffix = name.slice(5)
-  // 同名工具在本次采集清单里，或后缀本身就是已知工具名 → 这是该工具的原生 guidance，
-  // 跟随「允许的工具」自动保留/撤回，不在「保留的说明段」里单独当开关。
-  // 后缀不是工具名的（如 tool:schedule / tool:jobs / tool:pwsh-runtime）是插件共享说明段，仍独立展示。
-  if (toolNames instanceof Set && toolNames.has(suffix)) return true
-  return TOOL_INFO.has(suffix)
+  return name.startsWith('tool:')
 }
 
 export function whitelistDefaults(models = null) {

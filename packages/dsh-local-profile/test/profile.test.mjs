@@ -148,9 +148,9 @@ test('pre-step：显式 contexts.keep 时按白名单裁剪 runtime-context', as
 
 test('agent/created：三个模型各按用途分配对口工具集', (t) => {
   const cases = [
-    ['qwen3.5-4b', ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history']],
-    ['deepseek-r1-8b', ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource']],
-    ['qwen3.5-9b', ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill']],
+    ['qwen3.5-4b', ['read_image', 'read', 'grep', 'glob']],
+    ['deepseek-r1-8b', ['read', 'grep', 'glob', 'web_fetch']],
+    ['qwen3.5-9b', ['read', 'grep', 'glob', 'web_fetch']],
   ]
   for (const [model, allow] of cases) {
     const made = makeAgent('a1', 'local-native', model)
@@ -286,7 +286,7 @@ test('assemble：complete 段不被置空（宿主会重建），且仍撤回其
   assert.equal(result.sections[0].complete, true)
   assert.equal(result.sections[0].text, 'complete body')
   assert.equal(result.sections[1].text, '')
-  assert.equal(result.sections[2].text, 'skill guidance')
+  assert.equal(result.sections[2].text, '', 'skill 不在当前环境/默认白名单中，其说明段也撤回')
   ctx.dispose()
 })
 
@@ -312,7 +312,7 @@ test('assemble：动态层按 toolStep 收紧——白名单工具未实际声�
   assert.equal(result.sections[2].text, '@ paths')
   const log = fs.readFileSync(path.join(dir, 'profile.log'), 'utf8')
   assert.match(log, /visible=\[glob,grep,read\]/)
-  assert.match(log, /missing=\[im_read,im_history,web_fetch,read_mcp_resource\]/)
+  assert.match(log, /missing=\[web_fetch\]/)
   ctx.dispose()
 })
 
@@ -504,9 +504,9 @@ test('自定义模型：无 profileId 时按 vision / thinking 启发式回退�
     ],
   }), 'utf8')
   const cases = [
-    ['my-vision', ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history']],
-    ['my-reason', ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource']],
-    ['my-plain', ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill']],
+    ['my-vision', ['read_image', 'read', 'grep', 'glob']],
+    ['my-reason', ['read', 'grep', 'glob', 'web_fetch']],
+    ['my-plain', ['read', 'grep', 'glob', 'web_fetch']],
   ]
   for (const [model, allow] of cases) {
     const made = makeAgent('a1', 'local-native', model)
@@ -525,6 +525,132 @@ test('自定义模型：无 profileId 时按 vision / thinking 启发式回退�
     )
     assert.equal(result.sections[0].text, 'read', model)
     assert.equal(result.sections[1].text, model === 'my-vision' ? '' : 'web', model)
-    assert.equal(result.sections[2].text, model === 'my-plain' ? 'skill' : '', model)
+    assert.equal(result.sections[2].text, '', model + ': skill 不再默认放行，其工具说明段也不保留')
   }
 })
+
+test('mapToolSections：按真实工具定义与段名/正文动态绑定共享工具说明段，不写死工具名', async () => {
+  const { mapToolSections } = await import('../lib/index.js')
+  const defs = [
+    { name: 'read', guidance: { section: 'tool:read' } },
+    { name: 'web_fetch' },
+    { name: 'terminal_open' },
+    { name: 'terminal_list' },
+    { name: 'get_goal' },
+    { name: 'create_goal' },
+    { name: 'job_output' },
+    { name: 'schedule_create' },
+    { name: 'dsh_browser_open' },
+    { name: 'user_terminal_list' },
+  ]
+  const sections = [
+    { name: 'tool:read', text: 'read' },
+    { name: 'tool:web_fetch', text: 'fetch' },
+    { name: 'tool:pty', text: 'Use a terminal session only when work needs persistent terminal state; prefer shell/read/write/edit for bounded operations.' },
+    { name: 'tool:pty-panel', text: 'Terminals you open with terminal_open appear in the user side panel; terminal_list shows control.' },
+    { name: 'tool:goal', text: 'create_goal may infer goal intent; use update_goal when resuming.' },
+    { name: 'tool:jobs', text: 'collect job_output and job_kill jobs.' },
+    { name: 'tool:schedule', text: '' },
+    { name: 'tool:dsh-builtin-browser', text: 'use dsh_browser_* for live pages.' },
+    { name: 'tool:orphan-policy', text: 'no installed tool owns this section' },
+    { name: 'context:file-reference', text: 'paths' },
+  ]
+  const map = mapToolSections(defs, sections)
+  assert.deepEqual([...map.get('tool:read')], ['read'])
+  assert.deepEqual([...map.get('tool:web_fetch')], ['web_fetch'])
+  // tool:pty 正文出现 terminal → 只绑定没有独立 tool:<name> 段的 terminal_*，不会误绑 read
+  assert.deepEqual([...map.get('tool:pty')].sort(), ['terminal_list', 'terminal_open'])
+  assert.equal([...map.get('tool:pty')].includes('read'), false)
+  // tool:pty-panel 正文点名 terminal_open / terminal_list；user_terminal_list 不绑定（首段不是 terminal）
+  assert.deepEqual([...map.get('tool:pty-panel')].sort(), ['terminal_list', 'terminal_open'])
+  assert.deepEqual([...map.get('tool:goal')].sort(), ['create_goal', 'get_goal'])
+  assert.deepEqual([...map.get('tool:jobs')], ['job_output'])
+  assert.deepEqual([...map.get('tool:schedule')], ['schedule_create'])
+  assert.equal(map.get('tool:dsh-builtin-browser').has('dsh_browser_open'), true)
+  // 无法归属到任何已安装工具的孤儿 tool:* 段不绑定
+  assert.equal(map.has('tool:orphan-policy'), false)
+  assert.equal(map.has('context:file-reference'), false)
+})
+
+test('assemble：共享工具说明段随工具白名单保留 / 撤回，且旧 keepMeta 里的 tool:* 不生效', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-lp-shared-guidance-'))
+  const prevDir = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = dir
+  t.after(() => {
+    if (prevDir === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = prevDir
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    toolProfiles: {
+      'deepseek-r1-8b': {
+        allow: ['read', 'terminal_open'],
+        // 旧配置里手工保留的 tool:* 仍不能独立生效
+        keepMeta: ['context:file-reference', 'tool:jobs'],
+      },
+    },
+  }), 'utf8')
+  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
+  const ctx = makeCtx([made.agent])
+  ctx.tools = {
+    getAll: () => [
+      { name: 'read', guidance: { section: 'tool:read' } },
+      { name: 'terminal_open' },
+      { name: 'terminal_list' },
+      { name: 'job_output' },
+    ],
+  }
+  apply(ctx, { enabled: true, logPath: path.join(dir, 'profile.log') })
+  const original = {
+    sections: [
+      { name: 'tool:read', text: 'read guidance' },
+      { name: 'tool:pty', text: 'Use a terminal session only when work needs persistent terminal state.' },
+      { name: 'tool:jobs', text: 'collect job_output jobs.' },
+      { name: 'context:file-reference', text: '@ paths' },
+    ],
+    contexts: [],
+  }
+  // 无 toolStep：静态白名单已按工具归属保留 tool:pty，撤回 tool:jobs
+  const staticResult = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('deepseek-r1-8b') },
+    async () => original,
+  )
+  assert.deepEqual(staticResult.sections.map((s) => s.text), ['read guidance', 'Use a terminal session only when work needs persistent terminal state.', '', '@ paths'])
+
+  // toolStep 只声明了 read（terminal_open 未实际可见）：tool:pty 也要跟着撤回
+  const toolStep = { declarations: [{ name: 'read' }] }
+  const dynamicResult = await ctx.handlers.get('system-prompt/assemble').fn(
+    original,
+    { agent: made.agent, modelSelection: localSelection('deepseek-r1-8b'), toolStep },
+    async () => original,
+  )
+  assert.deepEqual(dynamicResult.sections.map((s) => s.text), ['read guidance', '', '', '@ paths'])
+  ctx.dispose()
+})
+
+test('工具清单在延迟刷新时补齐：apply 早于工具注册也能采集完整工具清单', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-lp-late-tools-'))
+  const prevDir = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = dir
+  t.after(() => {
+    if (prevDir === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = prevDir
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
+  const ctx = makeCtx([made.agent])
+  let registered = []
+  ctx.tools = { getAll: () => registered }
+  apply(ctx, { enabled: true, logPath: path.join(dir, 'profile.log') })
+  const file = path.join(dir, 'catalog.json')
+  await sleep(220)
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).tools, [])
+  // 模拟晚注册工具（启动时 getAll 还看不到）
+  registered = [{ name: 'read' }, { name: 'get_goal' }, { name: 'terminal_open' }]
+  await sleep(1100)
+  const later = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.deepEqual(later.tools.map((tool) => tool.name), ['get_goal', 'read', 'terminal_open'])
+  ctx.dispose()
+})
+

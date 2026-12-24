@@ -305,19 +305,19 @@ const WHITELIST_MODELS = [
   {
     id: 'qwen3.5-4b',
     label: '4B 视觉 OCR',
-    defaultAllow: ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history'],
+    defaultAllow: ['read_image', 'read', 'grep', 'glob'],
     defaultKeepMeta: ['context:file-reference'],
   },
   {
     id: 'deepseek-r1-8b',
     label: 'R1 长文推理',
-    defaultAllow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource'],
+    defaultAllow: ['read', 'grep', 'glob', 'web_fetch'],
     defaultKeepMeta: ['context:file-reference'],
   },
   {
     id: 'qwen3.5-9b',
     label: '9B 中文与代码',
-    defaultAllow: ['read', 'grep', 'glob', 'im_read', 'im_history', 'web_fetch', 'read_mcp_resource', 'skill'],
+    defaultAllow: ['read', 'grep', 'glob', 'web_fetch'],
     defaultKeepMeta: ['context:file-reference'],
   },
 ]
@@ -822,14 +822,14 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   const toolCard = cardById(tree, 'local-models-tools-card')
   const sectionCard = cardById(tree, 'local-models-sections-card')
   assert.match(textOf(toolCard), /允许的工具/)
-  assert.match(roleText(tree, 'tool-summary'), /已选 6 项/)
+  assert.match(roleText(tree, 'tool-summary'), /已选 4 项/)
   assert.equal(roleText(tree, 'tool-model-chip'), '4B 视觉 OCR')
   assert.match(textOf(sectionCard), /保留的说明段/)
   assert.match(roleText(tree, 'section-summary'), /已选 1 项/)
 
   // 工具分组：原生 / 未归类(locked) / 第三方 / 默认勾选但不在清单中的项
   const toolGroups = groupNodes(tree, 'tool')
-  assert.deepEqual(toolGroups.map((group) => group.props['data-group']), ['DSH 核心', '其他', 'dsh-builtin-browser', '未在当前清单中的已选项'])
+  assert.deepEqual(toolGroups.map((group) => group.props['data-group']), ['DSH 核心', '其他', 'dsh-builtin-browser', '已失效（当前环境没有）'])
   assert.match(textOf(groupNode(tree, 'tool', 'DSH 核心')), /DSH 核心/)
   assert.equal(textOf(groupNode(tree, 'tool', 'DSH 核心')).includes('2 / 3'), true, '组头计数应为「已选 / 总数」')
   assert.equal(textOf(groupNode(tree, 'tool', 'DSH 核心')).includes('原生内置（app.asar）'), false, '组头不再重复显示来源胶囊')
@@ -905,19 +905,19 @@ test('横向模型条：点击切换详情与白名单目标，各模型草稿�
   assert.match(detail, /deepseek-r1-8b/)
   assert.ok(inputById(client.tree(), 'local-models-ctx-deepseek-r1-8b'))
   assert.equal(roleText(client.tree(), 'tool-model-chip'), 'R1 长文推理')
-  assert.match(roleText(client.tree(), 'tool-summary'), /已选 7 项/)
+  assert.match(roleText(client.tree(), 'tool-summary'), /已选 4 项/)
 
   // 在 R1 上勾选浏览器工具（未保存）
   callCheck(toolInput(client.tree(), 'dsh_browser_click'), true)
   await flush()
-  assert.match(roleText(client.tree(), 'tool-summary'), /已选 8 项/)
+  assert.match(roleText(client.tree(), 'tool-summary'), /已选 5 项/)
   assert.match(roleText(client.tree(), 'whitelist-status'), /有未保存改动/)
 
-  // 切到 9B：自己的草稿（8 项默认），不包含浏览器工具
+  // 切到 9B：自己的草稿（4 项默认），不包含浏览器工具
   tile('qwen3.5-9b').props.onClick()
   await flush()
   assert.ok(inputById(client.tree(), 'local-models-ctx-qwen3.5-9b'))
-  assert.match(roleText(client.tree(), 'tool-summary'), /已选 8 项/)
+  assert.match(roleText(client.tree(), 'tool-summary'), /已选 4 项/)
   assert.equal(toolInput(client.tree(), 'dsh_browser_click').props.checked, false)
   assert.match(roleText(client.tree(), 'whitelist-status'), /采集于/)
 
@@ -925,7 +925,7 @@ test('横向模型条：点击切换详情与白名单目标，各模型草稿�
   tile('deepseek-r1-8b').props.onClick()
   await flush()
   assert.equal(toolInput(client.tree(), 'dsh_browser_click').props.checked, true)
-  assert.match(roleText(client.tree(), 'tool-summary'), /已选 8 项/)
+  assert.match(roleText(client.tree(), 'tool-summary'), /已选 5 项/)
   assert.match(roleText(client.tree(), 'whitelist-status'), /有未保存改动/)
 })
 
@@ -1093,7 +1093,7 @@ test('白名单分组交互：组级三态复选框、搜索强制展开、只�
   await flush()
   assert.equal(toolInput(tree(), 'dsh_browser_click').props.checked, true)
   assert.equal(toolInput(tree(), 'dsh_browser_open').props.checked, true)
-  assert.match(roleText(tree(), 'tool-summary'), /已选 8 项/)
+  assert.match(roleText(tree(), 'tool-summary'), /已选 6 项/)
   assert.equal(groupCheck(tree(), 'tool', 'dsh-builtin-browser').props['data-state'], 'all')
   assert.equal(textOf(groupNode(tree(), 'tool', 'dsh-builtin-browser')).includes('2 / 2'), true)
 
@@ -1101,7 +1101,7 @@ test('白名单分组交互：组级三态复选框、搜索强制展开、只�
   callCheck(findAll(groupCheck(tree(), 'tool', 'dsh-builtin-browser'), (node) => node.type === 'input')[0], false)
   await flush()
   assert.equal(toolInput(tree(), 'dsh_browser_click').props.checked, false)
-  assert.match(roleText(tree(), 'tool-summary'), /已选 6 项/)
+  assert.match(roleText(tree(), 'tool-summary'), /已选 4 项/)
 
   // locked 工具不受整组操作影响，也不能勾选
   assert.equal(toolInput(tree(), 'cua_run_code').props.disabled, true)
@@ -1170,7 +1170,7 @@ test('白名单保存 / 恢复默认：仅提交当前模型覆盖，支持空 k
   assert.deepEqual(saveReq.body, {
     toolProfiles: {
       'qwen3.5-4b': {
-        allow: ['read_image', 'read', 'grep', 'glob', 'im_read', 'im_history', 'write'],
+        allow: ['read_image', 'read', 'grep', 'glob', 'write'],
         keepMeta: ['context:file-reference'],
       },
     },
@@ -1188,7 +1188,7 @@ test('白名单保存 / 恢复默认：仅提交当前模型覆盖，支持空 k
   assert.deepEqual(resetReq.body, { toolProfiles: { 'qwen3.5-4b': null } })
   assert.equal(client.controls.db.toolProfiles['qwen3.5-4b'], undefined)
   assert.equal(toolInput(tree(), 'write').props.checked, false)
-  assert.match(roleText(tree(), 'tool-summary'), /已选 6 项/)
+  assert.match(roleText(tree(), 'tool-summary'), /已选 4 项/)
   assert.match(roleText(tree(), 'whitelist-status'), /^采集于/)
 
   // 说明段全部取消勾选：keepMeta 显式保存为 []
@@ -1346,7 +1346,7 @@ test('自定义预设：保存 / 同名覆盖 / 改名 / 删除 / 内置预设�
   assert.match(roleText(tree(), 'section-summary'), /已选 1 项/)
 })
 
-test('清单为空：显示两处提示、默认勾选项进入“未在当前清单中”分组、预设给出错误', async () => {
+test('清单为空：显示两处提示、默认勾选项进入“已失效”分组、预设给出错误', async () => {
   const client = await bootClient({
     beforeLoad({ controls }) {
       controls.db.catalog = { updatedAt: null, tools: [], sections: [] }
@@ -1356,10 +1356,11 @@ test('清单为空：显示两处提示、默认勾选项进入“未在当前�
   assert.match(client.text(), /尚未采集到工具清单：点击「刷新」重试/)
   assert.match(client.text(), /尚未采集到说明段清单：先用本地模型发一条消息，再点「刷新」/)
   assert.equal(roleText(tree(), 'whitelist-status'), '尚未采集清单 · 点击「刷新」重试')
-  const missingTool = groupNode(tree(), 'tool', '未在当前清单中的已选项')
-  assert.equal(textOf(missingTool).includes('6 / 6'), true, '缺失项分组计数应为 6 / 6')
+  const missingTool = groupNode(tree(), 'tool', '已失效（当前环境没有）')
+  assert.equal(textOf(missingTool).includes('4 / 4'), true, '缺失项分组计数应为 4 / 4')
   assert.equal(findAll(missingTool, (node) => node.props && node.props['data-tool'] === 'read').length, 1)
-  const missingSection = groupNode(tree(), 'section', '未在当前清单中的已选项')
+  assert.match(textOf(missingTool), /当前环境没有此工具（已失效）/)
+  const missingSection = groupNode(tree(), 'section', '已失效（当前环境没有）')
   assert.equal(findAll(missingSection, (node) => node.props && node.props['data-section'] === 'context:file-reference').length, 1)
 
   await openPresetMenu(cardById(tree(), 'local-models-tools-card'))
@@ -1710,4 +1711,42 @@ test('高级设置：包含 profileId 下拉字段并随保存提交（静态契
   assert.match(clientSource, /fieldSelect\('用途档位 profileId', prefix \+ 'profileId', selectInput\('profileId', PROFILE_OPTIONS\)\)/)
   assert.match(clientSource, /profileId: asString\(raw\.profileId\) \|\| \(raw\.vision === true \? 'vision-ocr' : 'text-code'\)/)
   assert.match(clientSource, /const patch = \{[\s\S]*?profileId: form\.profileId,[\s\S]*?\n        \}/)
+})
+
+test('预设菜单 / 详情菜单：点击不冒泡到 document（真实 DOM 不会被外部点击监听立刻关掉）', () => {
+  assert.match(clientSource, /function stopMenuClick\(event\)/)
+  assert.match(clientSource, /className: 'dsh-lm-menu-wrap', onClick: stopMenuClick/)
+  assert.match(clientSource, /target\.closest\('\.dsh-lm-menu-wrap'\) \|\| target\.closest\('\.dsh-lm-drop-wrap'\)/)
+})
+
+test('已失效工具：分组标注原因，点击「移除失效项」从白名单草稿清除并可保存', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.toolProfiles['qwen3.5-4b'] = {
+        allow: ['read', 'im_read', 'im_history'],
+        keepMeta: ['context:file-reference'],
+      }
+    },
+  })
+  const tree = () => client.tree()
+  const missing = () => groupNode(tree(), 'tool', '已失效（当前环境没有）')
+  assert.match(textOf(missing()), /2 \/ 2/)
+  assert.match(textOf(missing()), /im_read/)
+  assert.match(textOf(missing()), /当前环境没有此工具（已失效）/)
+  assert.equal(findAll(missing(), (n) => n.props && n.props['data-tool'] === 'im_read').length, 1)
+  assert.equal(toolInput(tree(), 'read').props.checked, true)
+
+  const removeBtn = buttonIn(missing(), '移除失效项')
+  assert.ok(removeBtn, '失效分组应提供「移除失效项」')
+  removeBtn.props.onClick()
+  await flush()
+  assert.equal(findAll(tree(), (n) => n.props && n.props['data-group'] === '已失效（当前环境没有）').length, 0, '移除后失效分组消失')
+  assert.equal(toolInput(tree(), 'read').props.checked, true)
+  assert.match(roleText(tree(), 'tool-summary'), /已选 1 项/)
+  assert.match(roleText(tree(), 'whitelist-status'), /有未保存改动/)
+
+  buttonByText(tree(), '保存白名单').props.onClick()
+  await flush()
+  const saveReq = client.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
+  assert.deepEqual(saveReq.body.toolProfiles['qwen3.5-4b'].allow, ['read'])
 })

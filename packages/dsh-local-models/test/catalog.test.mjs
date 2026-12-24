@@ -11,18 +11,18 @@ test('annotateCatalog：来源/中文标注、locked 判定与排序；空输入
     updatedAt: '2026-12-23T12:00:00.000Z',
     tools: [
       { name: 'read', installed: true, visible: true },
-      { name: 'cua_run_code', installed: false, visible: true },
+      { name: 'cua_run_code', installed: false, visible: true, locked: true },
       { name: 'cua_run_code', installed: false, visible: true }, // 重复
       { name: 'dsh_browser_click', installed: true, visible: false },
       { name: 'future_tool', installed: true, visible: true },
       { name: 'bad name', installed: true, visible: true },
     ],
     sections: [
-      { name: 'tool:read', chars: 100, complete: false }, // 跟随工具（read 在工具清单），不列出
-      { name: 'tool:write', chars: 100, complete: false }, // 跟随工具（write 是已知工具名，即使没采集到同名工具），不列出
-      { name: 'tool:schedule', chars: 60, complete: false }, // 后缀不是工具名的共享说明段，保留
-      { name: 'tool:dsh-builtin-browser', chars: 200, complete: false }, // 独立段，保留
-      { name: 'tool:pwsh-runtime', chars: 50, complete: false },
+      { name: 'tool:read', chars: 100, complete: false }, // 工具说明段，一律不列出
+      { name: 'tool:write', chars: 100, complete: false },
+      { name: 'tool:schedule', chars: 60, complete: false }, // 共享工具说明段，同样由工具绑定控制
+      { name: 'tool:dsh-builtin-browser', chars: 200, complete: false },
+      { name: 'tool:pty', chars: 50, complete: false },
       { name: 'context:file-reference', chars: 30, complete: false, text: '@ ref preview' },
       { name: 'harness:identity', chars: 400, complete: true }, // complete 段跳过
       { name: 'soul:persona', chars: 80, complete: false },
@@ -51,9 +51,6 @@ test('annotateCatalog：来源/中文标注、locked 判定与排序；空输入
   assert.deepEqual(sectionNames, [
     'context:file-reference',
     'soul:persona',
-    'tool:dsh-builtin-browser',
-    'tool:pwsh-runtime',
-    'tool:schedule',
     'unknown:section',
   ].sort())
   const ref = out.sections.find((section) => section.name === 'context:file-reference')

@@ -196,7 +196,7 @@ test('catalog 采集：apply 先写工具清单，assemble 后补可见工具与
   await sleep(220)
   const next = JSON.parse(fs.readFileSync(file, 'utf8'))
   assert.deepEqual(next.tools, [
-    { name: 'cua_run_code', installed: false, visible: true },
+    { name: 'cua_run_code', installed: false, visible: true, locked: true },
     { name: 'custom_shell', installed: true, visible: false },
     { name: 'grep', installed: true, visible: false },
     { name: 'read', installed: true, visible: true },
