@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark" data-scheme="A">
+<html lang="zh-CN" data-theme="dark" data-scheme="BC">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -95,18 +95,25 @@ html[data-theme="light"] body { background: #e9ebee; }
 .lm-grid .wide { grid-column: 1 / -1; }
 
 /* 方案 B：蓝色强调（可切换）；方案 C：来源点色 */
-html[data-scheme="B"] { --accent: var(--blue); }
+html[data-scheme="B"], html[data-scheme="BC"] { --accent: var(--blue); }
 html[data-scheme="A"], html[data-scheme="C"] { --accent: var(--label-primary); }
-html[data-scheme="B"] .lm-btn.primary { background: var(--blue); color: #fff; }
-html[data-scheme="B"] .lm-btn.primary:hover { filter: brightness(1.08); }
-html[data-scheme="B"] .lm-check input:checked { background: var(--blue); border-color: var(--blue); }
-html[data-scheme="B"] .lm-check input:checked::after { border-color: #fff; }
-html[data-scheme="B"] .lm-tool.is-on { background: color-mix(in srgb, var(--blue) 9%, transparent); box-shadow: inset 2px 0 0 var(--blue); }
-html[data-scheme="B"] .lm-progress > i { background: var(--blue); }
-html[data-scheme="C"] .lm-dot.native { background: var(--blue); }
-html[data-scheme="C"] .lm-dot.third { background: var(--violet); }
-html[data-scheme="C"] .lm-dot.locked { background: var(--orange); }
-html[data-scheme="A"] .lm-dot, html[data-scheme="B"] .lm-dot { background: color-mix(in srgb, var(--label-primary) 45%, transparent); }
+html[data-scheme="B"] .lm-btn.primary, html[data-scheme="BC"] .lm-btn.primary { background: var(--blue); color: #fff; }
+html[data-scheme="B"] .lm-btn.primary:hover, html[data-scheme="BC"] .lm-btn.primary:hover { filter: brightness(1.08); }
+html[data-scheme="B"] .lm-check input:checked, html[data-scheme="BC"] .lm-check input:checked { background: var(--blue); border-color: var(--blue); }
+html[data-scheme="B"] .lm-check input:checked::after, html[data-scheme="BC"] .lm-check input:checked::after { border-color: #fff; }
+html[data-scheme="B"] .lm-tool.is-on, html[data-scheme="BC"] .lm-tool.is-on { background: color-mix(in srgb, var(--blue) 9%, transparent); box-shadow: inset 2px 0 0 var(--blue); }
+html[data-scheme="BC"] .lm-check input:indeterminate { background: var(--blue); border-color: var(--blue); }
+html[data-scheme="BC"] .lm-check input:indeterminate::after { background: #fff; }
+html[data-scheme="BC"] .lm-tool.is-locked.is-on { background: color-mix(in srgb, var(--blue) 7%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--orange) 80%, transparent); }
+html[data-scheme="B"] .lm-progress > i, html[data-scheme="BC"] .lm-progress > i { background: var(--blue); }
+html[data-scheme="C"] .lm-dot.native, html[data-scheme="BC"] .lm-dot.native { background: var(--blue); }
+html[data-scheme="C"] .lm-dot.third, html[data-scheme="BC"] .lm-dot.third { background: var(--violet); }
+html[data-scheme="C"] .lm-dot.locked, html[data-scheme="BC"] .lm-dot.locked { background: var(--orange); }
+html[data-scheme="BC"] .lm-tag-locked { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 48%, transparent); }
+html[data-scheme="BC"] .lm-source.on .lm-radio, html[data-scheme="BC"] .lm-backend.on .lm-radio { border-color: var(--blue); background: var(--blue); }
+html[data-scheme="BC"] .lm-source.on .lm-radio::after, html[data-scheme="BC"] .lm-backend.on .lm-radio::after { background: #fff; }
+html[data-scheme="BC"] .lm-pill.info { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 42%, transparent); background: color-mix(in srgb, var(--blue) 9%, transparent); }
+html[data-scheme="A"] .lm-dot, html[data-scheme="B"] .lm-dot, html[data-scheme="BC"] .lm-dot { background: color-mix(in srgb, var(--label-primary) 45%, transparent); }
 html[data-scheme="C"] .lm-tool.is-locked { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--orange) 70%, transparent); }
 
 /* 引擎卡 */
@@ -118,7 +125,7 @@ html[data-scheme="C"] .lm-tool.is-locked { box-shadow: inset 2px 0 0 color-mix(i
 .lm-tile { flex: 0 0 auto; min-width: 168px; max-width: 210px; text-align: left; font: inherit; color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 11px; border: 1px solid var(--border-l1); background: var(--card-fill); }
 .lm-tile:hover { background: color-mix(in srgb, var(--label-primary) 4%, var(--card-fill)); }
 .lm-tile.is-active { border-color: transparent; background: color-mix(in srgb, var(--label-primary) 9%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
-html[data-scheme="B"] .lm-tile.is-active { background: color-mix(in srgb, var(--blue) 8%, transparent); box-shadow: inset 2px 0 0 var(--blue); }
+html[data-scheme="B"] .lm-tile.is-active, html[data-scheme="BC"] .lm-tile.is-active { background: color-mix(in srgb, var(--blue) 8%, transparent); box-shadow: inset 2px 0 0 var(--blue); }
 .lm-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .lm-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lm-tile-meta { display: flex; flex-direction: column; gap: 3px; }
@@ -229,9 +236,10 @@ html[data-scheme="B"] .lm-tile.is-active { background: color-mix(in srgb, var(--
     <button data-panel="import">导入向导</button>
   </div>
   <div class="pv-seg" id="segScheme" title="配色候选">
-    <button data-scheme="A" class="on">A 单色分层</button>
+    <button data-scheme="A">A 单色分层</button>
     <button data-scheme="B">B 蓝色强调</button>
     <button data-scheme="C">C 来源点色</button>
+    <button data-scheme="BC" class="on">B+C 蓝色强调 + 来源点色</button>
   </div>
   <div class="pv-seg" id="segTheme">
     <button data-theme="dark" class="on">深色</button>
