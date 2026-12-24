@@ -913,20 +913,33 @@ test('横向模型条：点击切换详情与白名单目标，各模型草稿�
   assert.match(roleText(client.tree(), 'tool-summary'), /已选 5 项/)
   assert.match(roleText(client.tree(), 'whitelist-status'), /有未保存改动/)
 
-  // 切到 9B：自己的草稿（4 项默认），不包含浏览器工具
+  // 有未保存白名单改动时切模型：先弹拦截，取消留在原模型
   tile('qwen3.5-9b').props.onClick()
+  await flush()
+  let dialog = findAll(client.tree(), (node) => node.props && node.props['data-role'] === 'unsaved-dialog')[0]
+  assert.ok(dialog)
+  assert.match(textOf(dialog), /白名单/)
+  buttonIn(dialog, '取消').props.onClick()
+  await flush()
+  assert.equal(tile('deepseek-r1-8b').props.className.includes('is-active'), true)
+  assert.match(roleText(client.tree(), 'whitelist-status'), /有未保存改动/)
+
+  // 再切 9B 并选「保存并继续」：保存 R1 白名单后切到 9B 默认 4 项
+  tile('qwen3.5-9b').props.onClick()
+  await flush()
+  dialog = findAll(client.tree(), (node) => node.props && node.props['data-role'] === 'unsaved-dialog')[0]
+  buttonIn(dialog, '保存并继续').props.onClick()
   await flush()
   assert.ok(inputById(client.tree(), 'local-models-ctx-qwen3.5-9b'))
   assert.match(roleText(client.tree(), 'tool-summary'), /已选 4 项/)
   assert.equal(toolInput(client.tree(), 'dsh_browser_click').props.checked, false)
-  assert.match(roleText(client.tree(), 'whitelist-status'), /采集于/)
+  assert.equal(client.controls.db.toolProfiles['deepseek-r1-8b'].allow.includes('dsh_browser_click'), true)
 
-  // 切回 R1：未保存改动仍在
+  // 切回 R1：已保存的浏览器工具仍在
   tile('deepseek-r1-8b').props.onClick()
   await flush()
   assert.equal(toolInput(client.tree(), 'dsh_browser_click').props.checked, true)
   assert.match(roleText(client.tree(), 'tool-summary'), /已选 5 项/)
-  assert.match(roleText(client.tree(), 'whitelist-status'), /有未保存改动/)
 })
 
 test('启动 / 停止：POST /start 与 /stop，状态标签与按钮可用性随运行态变化', async () => {
@@ -1712,10 +1725,9 @@ test('用途档位与模型文件路径不在面板露出；保存模型时保�
   assert.equal(clientSource.includes('PROFILE_OPTIONS'), false)
   assert.equal(clientSource.includes("'GGUF 路径'"), false)
   assert.equal(clientSource.includes("mmproj 路径"), false)
-  assert.match(clientSource, /gguf: form\.gguf,/)
-  assert.match(clientSource, /mmproj: form\.mmproj\.trim\(\)\.length > 0 \? form\.mmproj : null,/)
+  assert.match(clientSource, /function advancedPatchFromForm\(form\) \{[\s\S]*?mmproj: String\(form\.mmproj \|\| ''\)\.trim\(\)\.length > 0/)
+  assert.match(clientSource, /const base = modelForSave\(model\.raw, model\.id, model\.contextWindow\)/)
   assert.match(clientSource, /profileId: asString\(raw\.profileId\) \|\| \(raw\.vision === true \? 'vision-ocr' : 'text-code'\)/)
-  assert.match(clientSource, /const patch = \{[\s\S]*?profileId: form\.profileId,[\s\S]*?\n        \}/)
 })
 
 test('预设菜单 / 详情菜单：点击不冒泡到 document（真实 DOM 不会被外部点击监听立刻关掉）', () => {
@@ -1754,4 +1766,84 @@ test('已失效工具：分组标注原因，点击「移除失效项」从白�
   await flush()
   const saveReq = client.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
   assert.deepEqual(saveReq.body.toolProfiles['qwen3.5-4b'].allow, ['read'])
+})
+
+test('未保存改动拦截：启动前弹窗，取消不发请求；保存并继续先保存再启动', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  callChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), '16384')
+  await flush()
+  assert.match(roleText(tree(), 'whitelist-status'), /有未保存改动：上下文/)
+
+  buttonIn(cardById(tree(), 'local-models-detail'), '启动').props.onClick()
+  await flush()
+  let dlg = findAll(tree(), (n) => n.props && n.props['data-role'] === 'unsaved-dialog')[0]
+  assert.ok(dlg, '有未保存上下文时启动应弹拦截')
+  assert.match(textOf(dlg), /上下文/)
+  buttonIn(dlg, '取消').props.onClick()
+  await flush()
+  assert.equal(client.controls.requests.filter((r) => r.route === 'start').length, 0)
+  assert.equal(findAll(tree(), (n) => n.props && n.props['data-role'] === 'unsaved-dialog').length, 0)
+
+  buttonIn(cardById(tree(), 'local-models-detail'), '启动').props.onClick()
+  await flush()
+  dlg = findAll(tree(), (n) => n.props && n.props['data-role'] === 'unsaved-dialog')[0]
+  buttonIn(dlg, '保存并继续').props.onClick()
+  await flush()
+  const routes = client.controls.requests.map((r) => r.route)
+  assert.ok(routes.includes('save-model'))
+  assert.ok(routes.indexOf('start') > routes.indexOf('save-model'), '应先 save-model 再 start')
+  assert.equal(client.controls.db.models[0].contextWindow, 16384)
+})
+
+test('显存超限：模型卡片有「超限」标识，详情显示警告且启动按钮禁用', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.models[0].budget = {
+        ...controls.db.models[0].budget,
+        estimatedMiB: 9000,
+        freeMiB: 7412,
+        fits: false,
+        suggestedContextWindow: 8192,
+      }
+    },
+  })
+  const tree = () => client.tree()
+  const tile = findAll(tree(), (n) => n.type === 'button' && n.props['data-model-id'] === 'qwen3.5-4b')[0]
+  assert.match(textOf(tile), /超限/)
+  assert.equal(tile.props.className.includes('is-over'), true)
+  const detail = cardById(tree(), 'local-models-detail')
+  assert.match(textOf(detail), /显存超限/)
+  assert.match(textOf(findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-over')[0]), /禁止启动/)
+  assert.equal(buttonIn(detail, '启动').props.disabled, true)
+})
+
+test('导入向导：浏览文件与拖拽自动填路径（GGUF / mmproj 分流）', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard')[0]
+  findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0].props.onClick()
+  await flush()
+  inputById(tree(), 'import-gguf-file').props.onChange({ target: { files: [{ path: 'D:/models/picked.gguf' }] } })
+  await flush()
+  assert.equal(inputById(tree(), 'import-gguf-path').props.value, 'D:/models/picked.gguf')
+
+  const dz = findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-dropzone')[0]
+  assert.ok(dz, '应有拖拽区')
+  dz.props.onDrop({
+    preventDefault() {},
+    dataTransfer: { files: [{ path: 'D:/models/drop-model.gguf' }, { path: 'D:/models/mmproj-drop.gguf' }] },
+  })
+  await flush()
+  assert.equal(inputById(tree(), 'import-gguf-path').props.value, 'D:/models/drop-model.gguf')
+  assert.equal(inputById(tree(), 'import-mmproj-path').props.value, 'D:/models/mmproj-drop.gguf')
+})
+
+test('高级设置：mmproj 绑定与视觉勾选/运行中保存确认（静态契约）', () => {
+  assert.match(clientSource, /视觉投影文件 mmproj（勾选「视觉模型」时必填）/)
+  assert.match(clientSource, /已绑定：' \+ mmprojPath/)
+  assert.match(clientSource, /!form\.vision && mmprojPath\.length === 0/)
+  assert.match(clientSource, /保存并停止模型/)
+  assert.match(clientSource, /确认保存并停止模型/)
+  assert.match(clientSource, /保存会先停止运行中的模型/)
 })

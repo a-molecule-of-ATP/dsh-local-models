@@ -136,6 +136,14 @@ export function apply(ctx, config) {
     async start(id) {
       const model = findModel(id)
       if (!model) throw new Error(`没有这个模型：${id}`)
+      // 显存不足时直接拒绝启动，提示先降配；避免进程起来后刚加载权重就 OOM。
+      const basis = budgetBasis(await detectGpu(), null)
+      const estimate = estimateModelVram(model, basis.gpu)
+      if (estimate.fits === false) {
+        throw new Error(
+          `显存不足，无法启动：预计需要 ${estimate.estimatedMiB} MiB，当前空闲 ${estimate.freeMiB} MiB；请降低上下文长度（-c）后重试`,
+        )
+      }
       await stopOtherModels(id)
       lastUsed.set(id, Date.now())
       return supervisor.start(model)
@@ -386,6 +394,7 @@ export function apply(ctx, config) {
     ensureRunning,
     touch: (id) => lastUsed.set(id, Date.now()),
     attachments,
+    log,
   })
 
   log('before registerAdapter')

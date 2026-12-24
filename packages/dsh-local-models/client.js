@@ -120,6 +120,10 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-btn.primary:hover { background: var(--dsw-alias-button-info-hover); }
 .dsh-lm-btn.danger { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
 .dsh-lm-btn.is-disabled, .dsh-lm-btn[disabled] { opacity: .45; cursor: not-allowed; }
+.dsh-lm-file-btn { position: relative; display: inline-flex; align-items: center; flex: none; }
+.dsh-lm-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+.dsh-lm-dropzone { display: flex; flex-direction: column; gap: 10px; padding: 10px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 9px; }
+.dsh-lm-model-tile.is-over { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, var(--dsw-alias-border-l2)); }
 .dsh-lm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px; padding: 2px 0 0; }
 .dsh-lm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .dsh-lm-field.wide { grid-column: 1 / -1; }
@@ -626,6 +630,66 @@ const LOCAL_MODELS_MODULE = {
       return copy
     }
 
+    /** 高级模型设置草稿的初始值（与保存 patch 字段一一对应）。 */
+    function advancedFormFor(model) {
+      const raw = model && model.raw ? model.raw : {}
+      return {
+        name: raw.name === undefined ? (model && model.name) || '' : String(raw.name),
+        mmproj: raw.mmproj === undefined || raw.mmproj === null ? '' : String(raw.mmproj),
+        maxTokens: raw.maxTokens === undefined || raw.maxTokens === null ? '' : String(raw.maxTokens),
+        vision: raw.vision === true,
+        thinking: raw.thinking || 'toggle',
+        profileId: asString(raw.profileId) || (raw.vision === true ? 'vision-ocr' : 'text-code'),
+        ngl: raw.ngl === undefined || raw.ngl === null ? '99' : String(raw.ngl),
+        fit: raw.fit === true,
+        flashAttention: raw.flashAttention || 'on',
+        kvType: raw.kvType || 'q8_0',
+        parallel: raw.parallel === undefined || raw.parallel === null ? '1' : String(raw.parallel),
+        imageMinTokens: raw.imageMinTokens === undefined || raw.imageMinTokens === null ? '' : String(raw.imageMinTokens),
+        imageMaxTokens: raw.imageMaxTokens === undefined || raw.imageMaxTokens === null ? '' : String(raw.imageMaxTokens),
+        extraArgs: Array.isArray(raw.extraArgs) ? raw.extraArgs.join('\n') : '',
+      }
+    }
+
+    /** 把高级设置草稿转成 save-model 需要的补丁（路径与未改字段由外层模型对象保留）。 */
+    function advancedPatchFromForm(form) {
+      return {
+        name: form.name,
+        mmproj: String(form.mmproj || '').trim().length > 0 ? form.mmproj.trim() : null,
+        maxTokens: Number(form.maxTokens),
+        vision: form.vision,
+        thinking: form.thinking,
+        profileId: form.profileId,
+        ngl: Number(form.ngl),
+        fit: form.fit,
+        flashAttention: form.flashAttention,
+        kvType: form.kvType,
+        parallel: Number(form.parallel),
+        imageMinTokens: form.imageMinTokens === '' ? null : Number(form.imageMinTokens),
+        imageMaxTokens: form.imageMaxTokens === '' ? null : Number(form.imageMaxTokens),
+        extraArgs: String(form.extraArgs || '').split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0),
+      }
+    }
+
+    function advancedFormDirty(model, form) {
+      return JSON.stringify(form) !== JSON.stringify(advancedFormFor(model))
+    }
+
+    /** Electron 文件对象的本地路径（兼容旧 File.path 与 webUtils.getPathForFile）。 */
+    function filePathOf(file) {
+      if (!file) return ''
+      if (typeof file.path === 'string' && file.path.length > 0) return file.path
+      try {
+        const w = typeof window !== 'undefined' ? window : null
+        const utils = w && (w.webUtils || w.__webUtils || (w.electron && w.electron.webUtils))
+        if (utils && typeof utils.getPathForFile === 'function') {
+          const value = utils.getPathForFile(file)
+          if (typeof value === 'string' && value.length > 0) return value
+        }
+      } catch { /* ignore */ }
+      return ''
+    }
+
     function groupItems(items) {
       const groups = []
       const byKey = new Map()
@@ -814,28 +878,16 @@ const LOCAL_MODELS_MODULE = {
       )
     }
 
-    function ModelAdvancedEditor({ model, contextDraft, busyAny, onSave }) {
-      const raw = model.raw || {}
-      const [form, setForm] = React.useState(() => ({
-        name: raw.name === undefined ? model.name : String(raw.name),
-        gguf: raw.gguf === undefined ? '' : String(raw.gguf),
-        mmproj: raw.mmproj === undefined || raw.mmproj === null ? '' : String(raw.mmproj),
-        maxTokens: raw.maxTokens === undefined || raw.maxTokens === null ? '' : String(raw.maxTokens),
-        vision: raw.vision === true,
-        thinking: raw.thinking || 'toggle',
-        profileId: asString(raw.profileId) || (raw.vision === true ? 'vision-ocr' : 'text-code'),
-        ngl: raw.ngl === undefined || raw.ngl === null ? '99' : String(raw.ngl),
-        fit: raw.fit === true,
-        flashAttention: raw.flashAttention || 'on',
-        kvType: raw.kvType || 'q8_0',
-        parallel: raw.parallel === undefined || raw.parallel === null ? '1' : String(raw.parallel),
-        imageMinTokens: raw.imageMinTokens === undefined || raw.imageMinTokens === null ? '' : String(raw.imageMinTokens),
-        imageMaxTokens: raw.imageMaxTokens === undefined || raw.imageMaxTokens === null ? '' : String(raw.imageMaxTokens),
-        extraArgs: Array.isArray(raw.extraArgs) ? raw.extraArgs.join('\n') : '',
-      }))
+    function ModelAdvancedEditor({ model, form, busyAny, onChange, onSave }) {
       const [openDrop, setOpenDrop] = React.useState(null)
+      const [confirmStop, setConfirmStop] = React.useState(false)
+      const [fileNote, setFileNote] = React.useState('')
       useDropOutsideClick(openDrop, setOpenDrop)
-      const update = (key, value) => setForm((prev) => ({ ...prev, [key]: value }))
+      const update = (key, value) => {
+        setConfirmStop(false)
+        setFileNote('')
+        onChange({ ...form, [key]: value })
+      }
       const prefix = 'local-models-adv-' + model.key + '-'
       const field = (label, id, control) =>
         h('label', { key: id, className: 'dsh-lm-field' }, h('span', { className: 'dsh-lm-muted' }, label), control)
@@ -887,25 +939,25 @@ const LOCAL_MODELS_MODULE = {
         )
 
       const submit = () => {
-        const patch = {
-          name: form.name,
-          gguf: form.gguf,
-          mmproj: form.mmproj.trim().length > 0 ? form.mmproj : null,
-          maxTokens: Number(form.maxTokens),
-          vision: form.vision,
-          thinking: form.thinking,
-          profileId: form.profileId,
-          ngl: Number(form.ngl),
-          fit: form.fit,
-          flashAttention: form.flashAttention,
-          kvType: form.kvType,
-          parallel: Number(form.parallel),
-          imageMinTokens: form.imageMinTokens === '' ? null : Number(form.imageMinTokens),
-          imageMaxTokens: form.imageMaxTokens === '' ? null : Number(form.imageMaxTokens),
-          extraArgs: form.extraArgs.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0),
-        }
-        onSave(patch)
+        setConfirmStop(false)
+        onSave(advancedPatchFromForm(form))
       }
+      const running = !!(model.runtime && model.runtime.state === 'running')
+      const mmprojPath = String(form.mmproj || '').trim()
+      const onPickMmproj = (event) => {
+        const file = event && event.target && event.target.files ? event.target.files[0] : null
+        const picked = filePathOf(file)
+        if (!picked) {
+          setFileNote('无法读取所选文件的完整路径；请重新选择，或确认文件选择器可用。')
+          return
+        }
+        update('mmproj', picked)
+      }
+      const saveLabel = busyAny
+        ? '保存中…'
+        : running
+          ? (confirmStop ? '确认保存并停止模型' : '保存并停止模型')
+          : '保存高级设置'
 
       return h(
         'details',
@@ -921,8 +973,32 @@ const LOCAL_MODELS_MODULE = {
           fieldSelect('思考模式', prefix + 'thinking', selectInput('thinking', [['toggle', '可切换（Qwen）'], ['always', '始终思考（R1）'], ['none', '不思考']])),
           fieldSelect('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', 'on'], ['off', 'off'], ['auto', 'auto']])),
           fieldSelect('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']])),
+          h(
+            'div',
+            { className: 'dsh-lm-field wide' },
+            h('span', { className: 'dsh-lm-muted' }, '视觉投影文件 mmproj（勾选「视觉模型」时必填）'),
+            h(
+              'div',
+              { className: 'dsh-lm-row' },
+              h('span', { className: 'dsh-lm-muted dsh-lm-grow dsh-lm-path', title: mmprojPath || '未绑定' }, mmprojPath ? '已绑定：' + mmprojPath : '未绑定：当前模型不能勾选视觉模型'),
+              h(
+                'label',
+                { className: 'dsh-lm-btn sm dsh-lm-file-btn' + (busyAny ? ' is-disabled' : '') },
+                mmprojPath ? '更换…' : '选择…',
+                h('input', {
+                  type: 'file',
+                  accept: '.gguf',
+                  className: 'dsh-lm-file-input',
+                  disabled: busyAny,
+                  onChange: onPickMmproj,
+                }),
+              ),
+            ),
+            fileNote ? h('div', { className: 'dsh-lm-error-text' }, fileNote) : null,
+            form.vision && !mmprojPath ? h('div', { className: 'dsh-lm-warn-text' }, '视觉模型缺少 mmproj：请先选择文件，或取消勾选视觉模型。') : null,
+          ),
           h('div', { className: 'dsh-lm-row dsh-lm-adv-checks' },
-            checkbox('vision', '视觉模型（需要 mmproj）'),
+            checkbox('vision', '视觉模型（需要 mmproj）', !form.vision && mmprojPath.length === 0),
             checkbox('fit', '自动显存适配 --fit（开启后忽略 -ngl）'),
           ),
           form.vision ? field('图片最小 tokens', prefix + 'imageMinTokens', numberInput('imageMinTokens', '', 0)) : null,
@@ -943,11 +1019,23 @@ const LOCAL_MODELS_MODULE = {
         h(
           'div',
           { className: 'dsh-lm-row' },
-          uiButton(busyAny ? '保存中…' : '保存高级设置', submit, {
-            variant: 'primary',
+          uiButton(saveLabel, () => {
+            if (running && !confirmStop) {
+              setConfirmStop(true)
+              return
+            }
+            submit()
+          }, {
+            variant: running && confirmStop ? 'danger' : 'primary',
             disabled: busyAny,
+            title: running ? '保存会先停止正在运行的模型' : undefined,
           }),
-          h('span', { className: 'dsh-lm-muted' }, '保存后若模型正在运行，会先停止；下次启动按新参数生效。'),
+          confirmStop
+            ? uiButton('取消', () => setConfirmStop(false), { disabled: busyAny })
+            : null,
+          running
+            ? h('span', { className: 'dsh-lm-warn-text' }, confirmStop ? '再点一次确认：保存会先停止运行中的模型。' : '模型正在运行：保存会先停止它，下次启动按新参数生效。')
+            : h('span', { className: 'dsh-lm-muted' }, '保存后下次启动按新参数生效。'),
         ),
       )
     }
@@ -980,6 +1068,9 @@ const LOCAL_MODELS_MODULE = {
       const [wizard, setWizard] = React.useState(null)
       const [deleteTarget, setDeleteTarget] = React.useState(null)
       const [deleteFiles, setDeleteFiles] = React.useState(false)
+      const [advForms, setAdvForms] = React.useState({})
+      const [unsavedPrompt, setUnsavedPrompt] = React.useState(null)
+      const pendingActionRef = React.useRef(null)
 
       const busyRef = React.useRef(null)
       const seqRef = React.useRef(0)
@@ -1162,6 +1253,138 @@ const LOCAL_MODELS_MODULE = {
         : { allow: [], keepMeta: [], dirty: false }
       const wlDirty = wlDraft.dirty === true
 
+      // ---- 未保存改动统一拦截 ----
+      const advFormOf = (model) => advForms[model.key] || advancedFormFor(model)
+      const isAdvDirty = (model) => advancedFormDirty(model, advFormOf(model))
+      const ctxDraftText = (model) => {
+        if (!model) return ''
+        if (drafts[model.key] === undefined) return model.contextWindow === null ? '' : String(model.contextWindow)
+        return String(drafts[model.key] === null ? '' : drafts[model.key])
+      }
+      const isCtxDirty = (model) => {
+        if (!model) return false
+        const configured = model.contextWindow === null ? '' : String(model.contextWindow)
+        return ctxDraftText(model).trim() !== configured
+      }
+      const dirtyKindsFor = (model) => {
+        const kinds = []
+        if (!model) return kinds
+        if (isCtxDirty(model)) kinds.push('上下文')
+        if (isAdvDirty(model)) kinds.push('高级模型设置')
+        if (wlModelId === model.id && wlDirty) kinds.push('白名单')
+        return kinds
+      }
+      const discardUnsaved = () => {
+        const model = selectedModel
+        if (!model) return
+        setDrafts((prev) => {
+          if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
+          const next = { ...prev }
+          delete next[model.key]
+          return next
+        })
+        setAdvForms((prev) => {
+          if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
+          const next = { ...prev }
+          delete next[model.key]
+          return next
+        })
+        if (wlDirty && wlModelId) {
+          const base = defaultDraftFor(wlModelId)
+          setWlDrafts((prev) => ({ ...prev, [wlModelId]: { allow: base.allow, keepMeta: base.keepMeta, dirty: false } }))
+        }
+      }
+      const saveUnsavedNow = async () => {
+        const model = selectedModel
+        if (!model) return
+        if (!model.id) throw new Error('模型缺少 id，无法保存')
+        const kinds = dirtyKindsFor(model)
+        const ctxDirty = kinds.indexOf('上下文') >= 0
+        const advDirty = kinds.indexOf('高级模型设置') >= 0
+        let ctxValue = model.contextWindow
+        if (ctxDirty) {
+          const text = ctxDraftText(model).trim()
+          const value = Number(text)
+          if (text === '' || !Number.isInteger(value) || value <= 0) throw new Error('上下文长度需为正整数，无法保存并继续')
+          ctxValue = value
+        }
+        if (ctxDirty || advDirty) {
+          let merged = modelForSave(model.raw, model.id, ctxValue)
+          if (advDirty) {
+            const patch = advancedPatchFromForm(advFormOf(model))
+            if (patch.vision && !patch.mmproj) throw new Error('视觉模型需要 mmproj 文件，无法保存并继续')
+            merged = { ...merged, ...patch }
+          }
+          await call('save-model', { model: merged })
+          if (mountedRef.current) {
+            if (ctxDirty) setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(ctxValue) }))
+            if (advDirty) {
+              setAdvForms((prev) => {
+                if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
+                const next = { ...prev }
+                delete next[model.key]
+                return next
+              })
+            }
+          }
+        }
+        if (kinds.indexOf('白名单') >= 0 && wlModelId) {
+          if (wlDraft.allow.length === 0) throw new Error('至少保留一个工具')
+          const payload = { allow: [...wlDraft.allow], keepMeta: [...wlDraft.keepMeta] }
+          await call('save-settings', { toolProfiles: { [wlModelId]: payload } })
+          if (mountedRef.current) {
+            setWlDrafts((prev) => ({ ...prev, [wlModelId]: { allow: payload.allow, keepMeta: payload.keepMeta, dirty: false } }))
+            setSavedAt((prev) => ({ ...prev, [wlModelId]: nowClock() }))
+          }
+        }
+      }
+      const guardAction = (label, action) => {
+        const kinds = dirtyKindsFor(selectedModel)
+        if (kinds.length === 0) {
+          action()
+          return
+        }
+        pendingActionRef.current = action
+        setUnsavedPrompt({ label, kinds })
+      }
+      const onUnsavedChoice = async (choice) => {
+        const info = unsavedPrompt
+        const action = pendingActionRef.current
+        pendingActionRef.current = null
+        setUnsavedPrompt(null)
+        if (!info || choice === 'cancel') return
+        if (choice === 'discard') {
+          discardUnsaved()
+          if (typeof action === 'function') action()
+          return
+        }
+        if (choice === 'save') {
+          if (busyRef.current !== null) return
+          busyRef.current = 'unsaved-save'
+          setBusy('unsaved-save')
+          setMessage(null)
+          try {
+            await saveUnsavedNow()
+            if (mountedRef.current) {
+              setMessage({ tone: 'success', text: '已保存未保存的改动' })
+              await loadState({ silent: true })
+            }
+          } catch (error) {
+            if (mountedRef.current) setMessage({ tone: 'error', text: describeError(error) })
+            if (busyRef.current === 'unsaved-save') {
+              busyRef.current = null
+              if (mountedRef.current) setBusy(null)
+            }
+            return
+          }
+          if (busyRef.current === 'unsaved-save') {
+            busyRef.current = null
+            if (mountedRef.current) setBusy(null)
+          }
+          if (typeof action === 'function') action()
+        }
+      }
+
       const mutateWl = (updater) => {
         if (!wlModelId) return
         setWlDrafts((prev) => {
@@ -1246,15 +1469,19 @@ const LOCAL_MODELS_MODULE = {
 
       const onRefresh = () => {
         if (busyRef.current !== null) return
-        setMessage(null)
-        loadState({ manual: true })
+        guardAction('刷新', () => {
+          setMessage(null)
+          loadState({ manual: true })
+        })
       }
 
       const onStart = (model) => {
-        runTask('start:' + model.key, async () => {
-          if (!model.id) throw new Error('模型缺少 id，无法启动')
-          await call('start', { id: model.id })
-          return { message: '已启动：' + model.name }
+        guardAction('启动模型', () => {
+          runTask('start:' + model.key, async () => {
+            if (!model.id) throw new Error('模型缺少 id，无法启动')
+            await call('start', { id: model.id })
+            return { message: '已启动：' + model.name }
+          })
         })
       }
 
@@ -1547,8 +1774,17 @@ const LOCAL_MODELS_MODULE = {
       const onSaveAdvanced = (model, patch) => {
         runTask('advanced:' + model.key, async () => {
           if (!model.id) throw new Error('模型缺少 id，无法保存')
+          if (patch.vision && !patch.mmproj) throw new Error('视觉模型需要 mmproj 文件')
           const base = modelForSave(model.raw, model.id, model.contextWindow)
           await call('save-model', { model: { ...base, ...patch } })
+          if (mountedRef.current) {
+            setAdvForms((prev) => {
+              if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
+              const next = { ...prev }
+              delete next[model.key]
+              return next
+            })
+          }
           return { message: '已保存高级设置：' + model.name }
         })
       }
@@ -1715,7 +1951,11 @@ const LOCAL_MODELS_MODULE = {
         const draft = drafts[model.key] === undefined ? configuredText : String(drafts[model.key] === null ? '' : drafts[model.key])
         const changed = draft.trim() !== configuredText
         const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
+        const fitsFalse = !!(model.budget && model.budget.fits === false)
         const canStop = runtime.state !== 'stopped' && runtime.state !== 'stopping'
+        const startTitle = fitsFalse
+          ? '显存不足，无法启动；请降低上下文（保存后重试）或换更小的模型'
+          : (dirtyKindsFor(model).length > 0 ? '有未保存改动，启动前会询问是否保存' : undefined)
         const runtimeBits = []
         if (runtime.port !== null) runtimeBits.push('端口 ' + runtime.port)
         if (runtime.pid !== null) runtimeBits.push('PID ' + runtime.pid)
@@ -1740,7 +1980,8 @@ const LOCAL_MODELS_MODULE = {
             h('span', { className: 'dsh-lm-grow' }),
             uiButton(labelFor('start:' + model.key, '启动', '启动中…'), () => onStart(model), {
               variant: 'primary',
-              disabled: busyAny || !canStart,
+              disabled: busyAny || !canStart || fitsFalse,
+              title: startTitle,
             }),
             uiButton(labelFor('stop:' + model.key, '停止', '停止中…'), () => onStop(model), {
               disabled: busyAny || !canStop,
@@ -1793,6 +2034,9 @@ const LOCAL_MODELS_MODULE = {
               setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(model.budget.suggestedContextWindow) }))
             }
           }),
+          fitsFalse
+            ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'budget-over' }, '显存超限：预计 ' + model.budget.estimatedMiB + ' MiB，超过当前空闲 ' + model.budget.freeMiB + ' MiB，已禁止启动。可点击上方建议上下文降低占用后保存，或换更小模型。')
+            : null,
           h(
             'div',
             { className: 'dsh-lm-row' },
@@ -1824,8 +2068,9 @@ const LOCAL_MODELS_MODULE = {
           h(ModelAdvancedEditor, {
             key: 'adv:' + model.key,
             model,
-            contextDraft: draft,
+            form: advFormOf(model),
             busyAny,
+            onChange: (nextForm) => setAdvForms((prev) => ({ ...(prev || {}), [model.key]: nextForm })),
             onSave: (patch) => onSaveAdvanced(model, patch),
           }),
           runtime.lastError
@@ -2422,19 +2667,23 @@ const LOCAL_MODELS_MODULE = {
               const stateTone = RUNTIME_TONES[model.runtime.state] || 'neutral'
               const estimated = model.budget ? finiteNumber(model.budget.estimatedMiB) : null
               const budgetLabel = estimated !== null ? '预计 ' + estimated + ' MiB' : '显存未知'
+              const fits = model.budget ? model.budget.fits : null
               return h(
                 'button',
                 {
                   key: model.key,
                   type: 'button',
-                  className: 'dsh-lm-model-tile' + (active ? ' is-active' : ''),
+                  className: 'dsh-lm-model-tile' + (active ? ' is-active' : '') + (fits === false ? ' is-over' : ''),
                   'data-model-id': model.id || model.key,
                   'aria-pressed': active,
+                  title: fits === false ? '显存超限，无法启动' : undefined,
                   onClick: () => {
-                    if (model.id) {
-                      setSelectedModelId(model.id)
-                      setPresetEditor(null)
-                    }
+                    guardAction('切换模型', () => {
+                      if (model.id) {
+                        setSelectedModelId(model.id)
+                        setPresetEditor(null)
+                      }
+                    })
                   },
                 },
                 h(
@@ -2448,6 +2697,11 @@ const LOCAL_MODELS_MODULE = {
                   { className: 'dsh-lm-tile-meta' },
                   model.id ? h('code', { className: 'dsh-lm-id' }, model.id) : null,
                   h('span', { className: 'dsh-lm-muted' }, formatContext(model.contextWindow) + ' · ' + budgetLabel),
+                  fits === false
+                    ? pill('超限', 'danger')
+                    : fits === true
+                      ? pill('可容纳', 'info')
+                      : null,
                 ),
               )
             }),
@@ -2473,8 +2727,9 @@ const LOCAL_MODELS_MODULE = {
 
       let statusText = ''
       let statusClass = 'dsh-lm-action-state'
-      if (wlDirty) {
-        statusText = '有未保存改动'
+      const selectedDirtyKinds = dirtyKindsFor(selectedModel)
+      if (selectedDirtyKinds.length > 0) {
+        statusText = '有未保存改动：' + selectedDirtyKinds.join('、')
         statusClass += ' is-dirty'
       } else if (wlModelId && savedAt[wlModelId]) {
         statusText = '已保存 · ' + (wlModel ? wlModel.label : wlModelId) + ' · ' + savedAt[wlModelId]
@@ -2748,34 +3003,105 @@ const LOCAL_MODELS_MODULE = {
               },
             }, '从 Ollama 导入'),
           )
+          const pickWizardFile = (field) => (event) => {
+            const file = event && event.target && event.target.files ? event.target.files[0] : null
+            const picked = filePathOf(file)
+            if (!picked) {
+              patchWizard({ error: '无法读取所选文件的完整路径；请重试「浏览…」，或直接粘贴路径' })
+              return
+            }
+            patchWizard({ [field]: picked, error: null })
+          }
+          const applyDroppedFiles = (fileList) => {
+            const files = Array.from(fileList || [])
+            const paths = files.map(filePathOf).filter(Boolean)
+            if (paths.length === 0) {
+              patchWizard({ error: '无法读取拖入文件的完整路径；请使用「浏览…」或手动粘贴路径' })
+              return
+            }
+            let nextGguf = w.ggufPath
+            let nextMmproj = w.mmprojPath
+            for (const p of paths) {
+              const base = String(p).split(/[\\/]/).pop() || ''
+              if (/mmproj/i.test(base)) nextMmproj = p
+              else if (/\.gguf$/i.test(base)) nextGguf = p
+            }
+            if (nextGguf === w.ggufPath && nextMmproj === w.mmprojPath) nextGguf = paths[0]
+            patchWizard({ ggufPath: nextGguf, mmprojPath: nextMmproj, error: null })
+          }
           const ggufPane = h(
             'div',
             { className: 'dsh-lm-form' },
             h(
-              'label',
-              { className: 'dsh-lm-field' },
-              h('span', { className: 'dsh-lm-muted' }, 'GGUF 文件路径（分片模型选第一片 -00001-of-0000N）'),
-              h('input', {
-                id: 'import-gguf-path',
-                type: 'text',
-                className: 'dsh-lm-input',
-                value: w.ggufPath,
-                placeholder: '例如 D://models//my-model-Q4_K_M.gguf',
-                onChange: (event) => patchWizard({ ggufPath: event && event.target ? event.target.value : '', error: null }),
-              }),
-            ),
-            h(
-              'label',
-              { className: 'dsh-lm-field' },
-              h('span', { className: 'dsh-lm-muted' }, 'mmproj 视觉投影文件（可选，视觉模型需要）'),
-              h('input', {
-                id: 'import-mmproj-path',
-                type: 'text',
-                className: 'dsh-lm-input',
-                value: w.mmprojPath,
-                placeholder: '留空表示纯文本模型',
-                onChange: (event) => patchWizard({ mmprojPath: event && event.target ? event.target.value : '', error: null }),
-              }),
+              'div',
+              {
+                className: 'dsh-lm-dropzone',
+                'data-role': 'import-dropzone',
+                onDragOver: (event) => { if (event && typeof event.preventDefault === 'function') event.preventDefault() },
+                onDrop: (event) => {
+                  if (event && typeof event.preventDefault === 'function') event.preventDefault()
+                  applyDroppedFiles(event && event.dataTransfer ? event.dataTransfer.files : null)
+                },
+              },
+              h('div', { className: 'dsh-lm-muted' }, '把 GGUF 文件（或 mmproj 视觉投影文件）拖到虚框内，或点「浏览…」选择；分片模型选第一片 -00001-of-0000N。'),
+              h(
+                'div',
+                { className: 'dsh-lm-field' },
+                h('span', { className: 'dsh-lm-muted' }, 'GGUF 文件路径'),
+                h(
+                  'div',
+                  { className: 'dsh-lm-row' },
+                  h('input', {
+                    id: 'import-gguf-path',
+                    type: 'text',
+                    className: 'dsh-lm-input dsh-lm-grow',
+                    value: w.ggufPath,
+                    placeholder: '例如 D://models//my-model-Q4_K_M.gguf',
+                    onChange: (event) => patchWizard({ ggufPath: event && event.target ? event.target.value : '', error: null }),
+                  }),
+                  h(
+                    'label',
+                    { className: 'dsh-lm-btn sm dsh-lm-file-btn' },
+                    '浏览…',
+                    h('input', {
+                      id: 'import-gguf-file',
+                      type: 'file',
+                      accept: '.gguf',
+                      className: 'dsh-lm-file-input',
+                      onChange: pickWizardFile('ggufPath'),
+                    }),
+                  ),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'dsh-lm-field' },
+                h('span', { className: 'dsh-lm-muted' }, 'mmproj 视觉投影文件（可选，视觉模型需要）'),
+                h(
+                  'div',
+                  { className: 'dsh-lm-row' },
+                  h('input', {
+                    id: 'import-mmproj-path',
+                    type: 'text',
+                    className: 'dsh-lm-input dsh-lm-grow',
+                    value: w.mmprojPath,
+                    placeholder: '留空表示纯文本模型',
+                    onChange: (event) => patchWizard({ mmprojPath: event && event.target ? event.target.value : '', error: null }),
+                  }),
+                  h(
+                    'label',
+                    { className: 'dsh-lm-btn sm dsh-lm-file-btn' },
+                    '浏览…',
+                    h('input', {
+                      id: 'import-mmproj-file',
+                      type: 'file',
+                      accept: '.gguf',
+                      className: 'dsh-lm-file-input',
+                      onChange: pickWizardFile('mmprojPath'),
+                    }),
+                  ),
+                ),
+              ),
             ),
             h('div', { className: 'dsh-lm-muted' }, '只读取文件头推导能力，不改源文件；导入时同盘硬链接（不占额外空间），跨盘自动复制。'),
             w.error ? h('div', { className: 'dsh-lm-banner dsh-lm-banner-error', role: 'alert' }, w.error) : null,
@@ -3065,6 +3391,53 @@ const LOCAL_MODELS_MODULE = {
             )
           })()
 
+      const unsavedModal = unsavedPrompt === null
+        ? null
+        : h(
+            'div',
+            {
+              className: 'dsh-lm-modal-mask',
+              onClick: (event) => {
+                if (event.target === event.currentTarget && !busyAny) onUnsavedChoice('cancel')
+              },
+            },
+            h(
+              'div',
+              {
+                className: 'dsh-lm-modal dsh-lm-modal-sm',
+                role: 'dialog',
+                'aria-modal': 'true',
+                'aria-label': '未保存的改动',
+                'data-role': 'unsaved-dialog',
+              },
+              h(
+                'div',
+                { className: 'dsh-lm-modal-head' },
+                h('div', { className: 'dsh-lm-modal-title' }, '有未保存的改动'),
+              ),
+              h(
+                'div',
+                { className: 'dsh-lm-modal-content' },
+                h(
+                  'div',
+                  { className: 'dsh-lm-muted' },
+                  '即将「' + unsavedPrompt.label + '」，但以下改动尚未保存：' + unsavedPrompt.kinds.join('、') + '。',
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-lm-foot' },
+                  h('span', { className: 'dsh-lm-grow' }),
+                  uiButton('取消', () => onUnsavedChoice('cancel'), { disabled: busyAny }),
+                  uiButton('放弃改动', () => onUnsavedChoice('discard'), { variant: 'danger', disabled: busyAny }),
+                  uiButton(busy === 'unsaved-save' ? '保存中…' : '保存并继续', () => onUnsavedChoice('save'), {
+                    variant: 'primary',
+                    disabled: busyAny,
+                  }),
+                ),
+              ),
+            ),
+          )
+
       return h(
         'div',
         { className: 'dsh-lm-page' },
@@ -3082,6 +3455,7 @@ const LOCAL_MODELS_MODULE = {
         downloadModal,
         importModal,
         deleteModal,
+        unsavedModal,
       )
     }
 
