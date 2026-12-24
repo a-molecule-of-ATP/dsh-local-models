@@ -252,13 +252,29 @@ const ALLOWED_TOKENS = new Set([
   '--dsw-alias-label-primary',
   '--dsw-alias-label-secondary',
   '--dsw-alias-brand-primary',
-  '--dsw-alias-button-primary-fill',
-  '--dsw-alias-button-primary-hover',
   '--dsw-alias-label-primary-foreground',
+  // B+C 配色：蓝色强调（主按钮 / 勾选 / 进度 / 选中左条）+ 来源点色
+  '--dsw-alias-link',
+  '--dsw-alias-button-info-fill',
+  '--dsw-alias-button-info-hover',
+  '--dsw-static-violet-400',
   '--dsw-alias-state-success-primary',
   '--dsw-alias-state-warn-primary',
   '--dsw-alias-state-error-primary',
 ])
+
+async function openPresetMenu(card) {
+  buttonIn(card, '预设 ▾').props.onClick()
+  await flush()
+}
+
+async function openMoreMenu(detail, name) {
+  buttonByAria(detail, '更多操作：' + name).props.onClick()
+  await flush()
+}
+
+const SAVE_PRESET_LABEL = '＋ 保存当前为预设…'
+const RESET_PRESET_LABEL = '恢复默认（删除此模型覆盖）'
 
 function checkInlineStyles(tree) {
   const nodes = findAll(tree, (node) => node.props && node.props.style)
@@ -619,7 +635,10 @@ test('静态契约：样式表只用已核实令牌、选择器以 .dsh-lm- 限�
   assert.equal(css.includes('background: var(--dsw-alias-brand-primary);') && css.includes('color: #fff'), false, '主按钮不得用 brand-primary 背景配固定白字')
   assert.equal(/border: solid #fff|background: #fff/.test(css), false, '勾号颜色必须用 label-primary-foreground')
   assert.equal(/label-primary-foreground/.test(css), true)
-  assert.equal(/button-primary-fill/.test(css), true)
+  // B+C：主按钮走官方 info 蓝，选中态走 link 蓝
+  assert.equal(/background: var\(--dsw-alias-button-info-fill\)/.test(css), true)
+  assert.equal(/\.dsh-lm-tool\.is-on \{[^}]*inset 2px 0 0 var\(--dsw-alias-link\)/.test(css), true, '选中项左条应为蓝色')
+  assert.equal(/\.dsh-lm-dot\.third \{[^}]*violet/.test(css), true, '第三方分组圆点应为紫色')
 
   // 选择器全部以 .dsh-lm- 限定（@media 内部规则同样如此）
   const withoutMedia = css.replace(/@media[^{]*\{/g, '')
@@ -651,8 +670,16 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.deepEqual(client.controls.requests[0], { route: 'state', body: {} })
   assert.match(text, /本地模型/)
   assert.match(text, /llama\.cpp 引擎与本地 GGUF 模型/)
-  assert.match(text, /D:\/llama-poc\/engine\/llama-server\.exe/)
+  assert.equal(inputById(tree, 'local-models-engine-path').props.value, 'D:/llama-poc/engine/llama-server.exe')
   assert.match(text, /GPU：Fake GPU · 总计 8188 MiB · 空闲 7412 MiB/)
+  // 只有页头一个「刷新」；不再有独立的全局设置卡与「保存引擎设置」按钮
+  assert.equal(buttonsByText(tree, '刷新').length, 1)
+  assert.equal(buttonsByText(tree, '刷新清单').length, 0)
+  assert.equal(buttonsByText(tree, '保存引擎设置').length, 0)
+  assert.equal(findAll(tree, (node) => node.props && node.props.id === 'local-models-auto-start').length, 1)
+  assert.equal(findAll(tree, (node) => node.props && node.props.id === 'local-models-idle-minutes').length, 1)
+  assert.equal(text.includes('全局设置'), false)
+  assert.equal(text.includes('按需自动启动：'), false)
 
   // 横向模型条三张
   const tiles = findAll(tree, (node) => node.type === 'button' && node.props['data-model-id'])
@@ -677,7 +704,13 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.ok(inputById(tree, 'local-models-ctx-qwen3.5-4b'))
   assert.match(detailText, /启动/)
   assert.match(detailText, /停止/)
-  assert.match(detailText, /删除/)
+  assert.equal(buttonsByText(detail, '保存').length, 0, '上下文未改动时不显示「保存」')
+  // 删除收进标题行右侧「⋯」菜单
+  await openMoreMenu(cardById(client.tree(), 'local-models-detail'), 'Qwen3.5 4B 视觉')
+  assert.match(textOf(cardById(client.tree(), 'local-models-detail')), /删除模型/)
+  buttonByAria(cardById(client.tree(), 'local-models-detail'), '更多操作：Qwen3.5 4B 视觉').props.onClick()
+  await flush()
+  assert.equal(findAll(cardById(client.tree(), 'local-models-detail'), (n) => n.props && n.props.role === 'menuitem').length, 0, '再次点击收起菜单')
 
   // 预算的 i 提示说明了空闲显存口径
   const hints = findAll(detail, (node) => node.props && node.props['aria-label'] === '显存预算按空闲显存基线估算')
@@ -696,7 +729,11 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   // 工具分组：原生 / 未归类(locked) / 第三方 / 默认勾选但不在清单中的项
   const toolGroups = groupNodes(tree, 'tool')
   assert.deepEqual(toolGroups.map((group) => group.props['data-group']), ['DSH 核心', '其他', 'dsh-builtin-browser', '未在当前清单中的已选项'])
-  assert.match(textOf(groupNode(tree, 'tool', 'DSH 核心')), /DSH 核心原生内置（app\.asar）3 项已选 2/)
+  assert.match(textOf(groupNode(tree, 'tool', 'DSH 核心')), /DSH 核心/)
+  assert.equal(textOf(groupNode(tree, 'tool', 'DSH 核心')).includes('2 / 3'), true, '组头计数应为「已选 / 总数」')
+  assert.equal(textOf(groupNode(tree, 'tool', 'DSH 核心')).includes('原生内置（app.asar）'), false, '组头不再重复显示来源胶囊')
+  assert.equal(findAll(groupNode(tree, 'tool', 'DSH 核心'), (n) => n.props && n.props.className === 'dsh-lm-dot native').length, 1, '原生组应有蓝色圆点')
+  assert.equal(findAll(groupNode(tree, 'tool', 'dsh-builtin-browser'), (n) => n.props && n.props.className === 'dsh-lm-dot third').length, 1, '第三方组应有紫色圆点')
   assert.equal(groupNode(tree, 'tool', 'DSH 核心').props.className.includes('is-collapsed'), false, '首组默认展开')
   assert.equal(groupNode(tree, 'tool', 'dsh-builtin-browser').props.className.includes('is-collapsed'), true, '其余组默认收起')
 
@@ -704,7 +741,9 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.match(textOf(toolLabel(tree, 'write')), /^write新建或覆盖写入文件$/)
   assert.equal(textOf(tree).includes('不可用'), false, '不应出现「当前不可用」标签')
   assert.match(toolLabel(tree, 'write').props.title, /新建或覆盖写入文件/)
-  assert.match(textOf(toolLabel(tree, 'cua_run_code')), /执行 Computer Use 桌面操作宿主自注册 · 不可移除/, '锁定工具同样保留中文简述')
+  assert.match(textOf(toolLabel(tree, 'cua_run_code')), /执行 Computer Use 桌面操作/, '锁定工具同样保留中文简述')
+  assert.match(textOf(toolLabel(tree, 'cua_run_code')), /宿主自注册 · 不可移除/)
+  assert.equal(findAll(toolLabel(tree, 'cua_run_code'), (n) => n.type === 'svg').length, 1, '锁定标签应带小锁图标')
   const lockedInput = toolInput(tree, 'cua_run_code')
   assert.equal(lockedInput.props.disabled, true)
   assert.equal(lockedInput.props.checked, true)
@@ -724,9 +763,10 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   // 操作条
   assert.match(roleText(tree, 'whitelist-status'), /^采集于 \d\d:\d\d · 工具 6 项 · 说明段 3 项$/)
   assert.equal(buttonByText(tree, '保存白名单').props.disabled, true, '未改动时保存禁用')
-  assert.equal(buttonByText(tree, '恢复默认').props.disabled, false)
-  assert.equal(buttonByText(tree, '刷新清单').props.disabled, false)
+  assert.equal(buttonsByText(tree, '恢复默认').length, 0, '恢复默认收进预设菜单，不在操作条')
   assert.equal(findAll(tree, (node) => node.props && node.props['data-role'] === 'whitelist-empty-warning').length, 0)
+  assert.match(textOf(toolCard), /共 6 项 · 3 个来源/)
+  assert.equal(buttonIn(toolCard, '全部折叠').props.disabled, false)
   checkInlineStyles(tree)
   assert.deepEqual(client.controls.violations, [])
 })
@@ -821,7 +861,7 @@ test('保存上下文：提交去掉 runtime 的 model + 新 contextWindow；非
   const client = await bootClient()
   const detail = () => cardById(client.tree(), 'local-models-detail')
   const input = () => inputById(client.tree(), 'local-models-ctx-qwen3.5-4b')
-  assert.equal(buttonIn(detail(), '保存').props.disabled, true)
+  assert.equal(buttonsByText(detail(), '保存').length, 0, '未改动不渲染保存按钮')
 
   callChange(input(), '16384')
   await flush()
@@ -836,7 +876,7 @@ test('保存上下文：提交去掉 runtime 的 model + 新 contextWindow；非
   assert.equal(saves[0].body.model.name, 'Qwen3.5 4B 视觉')
   assert.equal(client.controls.db.models[0].contextWindow, 16384)
   assert.match(client.text(), /已保存上下文/)
-  assert.equal(buttonIn(detail(), '保存').props.disabled, true)
+  assert.equal(buttonsByText(detail(), '保存').length, 0, '保存后回落为未改动状态')
 
   callChange(input(), 'abc')
   await flush()
@@ -852,7 +892,8 @@ test('删除：window.confirm 取消不发请求；确认后 POST /delete-model'
   const detail = () => cardById(client.tree(), 'local-models-detail')
 
   client.controls.setConfirm(false)
-  buttonIn(detail(), '删除').props.onClick()
+  await openMoreMenu(detail(), 'Qwen3.5 4B 视觉')
+  buttonIn(detail(), '删除模型').props.onClick()
   await flush()
   assert.equal(client.controls.confirmCalls.length, 1)
   assert.match(client.controls.confirmCalls[0], /Qwen3\.5 4B 视觉/)
@@ -860,7 +901,8 @@ test('删除：window.confirm 取消不发请求；确认后 POST /delete-model'
   assert.equal(client.controls.db.models.length, 3)
 
   client.controls.setConfirm(true)
-  buttonIn(detail(), '删除').props.onClick()
+  await openMoreMenu(detail(), 'Qwen3.5 4B 视觉')
+  buttonIn(detail(), '删除模型').props.onClick()
   await flush()
   const deletes = client.controls.requests.filter((req) => req.route === 'delete-model')
   assert.equal(deletes.length, 1)
@@ -875,25 +917,34 @@ test('删除：window.confirm 取消不发请求；确认后 POST /delete-model'
 test('全局设置：空闲卸载保存与非法输入拦截', async () => {
   const client = await bootClient()
   const input = () => inputById(client.tree(), 'local-models-idle-minutes')
-  const saveIdle = () => findAll(client.tree(), (node) => node.type === 'button' && node.props.title === '保存空闲卸载分钟数')[0]
+  const saveSettings = () => findAll(client.tree(), (node) => node.type === 'button' && node.props.title === '保存引擎路径、自动启动与空闲卸载设置')[0]
+  assert.equal(findAll(client.tree(), (node) => node.type === 'button' && node.props.title === '保存引擎路径、自动启动与空闲卸载设置').length, 1, '引擎与运行设置只有一个保存按钮')
 
   callChange(input(), '30')
+  callCheck(inputById(client.tree(), 'local-models-auto-start'), false)
+  callChange(inputById(client.tree(), 'local-models-engine-path'), 'D:/other/llama-server.exe')
   await flush()
-  saveIdle().props.onClick()
+  saveSettings().props.onClick()
   await flush()
   const reqs = client.controls.requests.filter((req) => req.route === 'save-settings')
   assert.equal(reqs.length, 1)
-  assert.equal(reqs[0].body.idleMinutes, 30)
+  assert.deepEqual(reqs[0].body, {
+    enginePath: 'D:/other/llama-server.exe',
+    autoStartOnRequest: false,
+    idleMinutes: 30,
+  })
   assert.equal(client.controls.db.idleMinutes, 30)
+  assert.equal(client.controls.db.engine.path, 'D:/other/llama-server.exe')
+  assert.equal(client.controls.db.autoStartOnRequest, false)
   assert.match(client.text(), /当前生效：30 分钟/)
+  assert.equal(inputById(client.tree(), 'local-models-engine-path').props.value, 'D:/other/llama-server.exe')
 
   callChange(input(), '-1')
   await flush()
-  saveIdle().props.onClick()
+  saveSettings().props.onClick()
   await flush()
   assert.equal(client.controls.requests.filter((req) => req.route === 'save-settings').length, 1, '非法值不发请求')
-  assert.match(client.text(), /空闲卸载分钟数需为非负整数/)
-})
+  assert.match(client.text(), /空闲卸载分钟数需为非负整数/)})
 
 test('白名单分组交互：组级三态复选框、搜索强制展开、只看已勾选、展开 / 收起全部', async () => {
   const client = await bootClient()
@@ -907,7 +958,7 @@ test('白名单分组交互：组级三态复选框、搜索强制展开、只�
   assert.equal(toolInput(tree(), 'dsh_browser_open').props.checked, true)
   assert.match(roleText(tree(), 'tool-summary'), /已选 8 项/)
   assert.equal(groupCheck(tree(), 'tool', 'dsh-builtin-browser').props['data-state'], 'all')
-  assert.match(textOf(groupNode(tree(), 'tool', 'dsh-builtin-browser')), /已选 2/)
+  assert.equal(textOf(groupNode(tree(), 'tool', 'dsh-builtin-browser')).includes('2 / 2'), true)
 
   // 再次点整组 → 清空该组
   callCheck(findAll(groupCheck(tree(), 'tool', 'dsh-builtin-browser'), (node) => node.type === 'input')[0], false)
@@ -941,11 +992,14 @@ test('白名单分组交互：组级三态复选框、搜索强制展开、只�
   buttonIn(cardById(tree(), 'local-models-tools-card'), '显示全部工具').props.onClick()
   await flush()
 
-  // 展开全部 / 收起全部（白名单两卡各有一套按钮，限定到工具卡）
-  buttonIn(cardById(tree(), 'local-models-tools-card'), '展开全部').props.onClick()
+  // 单个折叠切换按钮：全部折叠 ↔ 全部展开（限定到工具卡）
+  buttonIn(cardById(tree(), 'local-models-tools-card'), '全部折叠').props.onClick()
+  await flush()
+  assert.equal(groupNodes(tree(), 'tool').every((node) => node.props.className.includes('is-collapsed')), true)
+  buttonIn(cardById(tree(), 'local-models-tools-card'), '全部展开').props.onClick()
   await flush()
   assert.equal(groupNodes(tree(), 'tool').every((node) => !node.props.className.includes('is-collapsed')), true)
-  buttonIn(cardById(tree(), 'local-models-tools-card'), '收起全部').props.onClick()
+  buttonIn(cardById(tree(), 'local-models-tools-card'), '全部折叠').props.onClick()
   await flush()
   assert.equal(groupNodes(tree(), 'tool').every((node) => node.props.className.includes('is-collapsed')), true)
 
@@ -989,8 +1043,9 @@ test('白名单保存 / 恢复默认：仅提交当前模型覆盖，支持空 k
   assert.equal(saveBtn().props.disabled, true)
   assert.match(client.text(), /已保存工具与说明白名单/)
 
-  // 恢复默认：发送 null 删除覆盖，草稿回到默认
-  buttonByText(tree(), '恢复默认').props.onClick()
+  // 恢复默认：在预设菜单里，发送 null 删除覆盖，草稿回到默认
+  await openPresetMenu(cardById(tree(), 'local-models-tools-card'))
+  buttonIn(cardById(tree(), 'local-models-tools-card'), RESET_PRESET_LABEL).props.onClick()
   await flush()
   const resetReq = client.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
   assert.deepEqual(resetReq.body, { toolProfiles: { 'qwen3.5-4b': null } })
@@ -1011,7 +1066,8 @@ test('白名单保存 / 恢复默认：仅提交当前模型覆盖，支持空 k
   assert.equal(sectionInput(tree(), 'context:file-reference').props.checked, false)
   assert.match(roleText(tree(), 'section-summary'), /已选 0 项/)
 
-  // 清空全部工具：出现“至少保留一个工具”警告，保存按钮禁用
+  // 清空全部工具（预设菜单内）：出现“至少保留一个工具”警告，保存按钮禁用
+  await openPresetMenu(cardById(tree(), 'local-models-tools-card'))
   buttonIn(cardById(tree(), 'local-models-tools-card'), '清空全部勾选').props.onClick()
   await flush()
   assert.match(roleText(tree(), 'whitelist-empty-warning'), /至少保留一个工具/)
@@ -1026,7 +1082,9 @@ test('自定义预设：保存 / 同名覆盖 / 改名 / 删除 / 内置预设�
   const sectionCard = () => cardById(tree(), 'local-models-sections-card')
   const lastSave = () => client.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
 
-  // 内置工具预设：识图 OCR 按当前 catalog 可用工具过滤（read_image、read）
+  // 内置工具预设（预设菜单内）：识图 OCR 按当前 catalog 可用工具过滤（read_image、read）
+  await openPresetMenu(toolCard())
+  assert.equal(typeof buttonIn(toolCard(), SAVE_PRESET_LABEL).props.onClick, 'function')
   buttonIn(toolCard(), '识图 OCR').props.onClick()
   await flush()
   assert.equal(toolInput(tree(), 'read_image').props.checked, true)
@@ -1037,7 +1095,8 @@ test('自定义预设：保存 / 同名覆盖 / 改名 / 删除 / 内置预设�
   assert.match(roleText(tree(), 'whitelist-status'), /有未保存改动/)
 
   // 另存为预设
-  buttonIn(toolCard(), '+ 保存为预设').props.onClick()
+  await openPresetMenu(toolCard())
+  buttonIn(toolCard(), SAVE_PRESET_LABEL).props.onClick()
   await flush()
   callChange(inputById(tree(), 'local-models-preset-name'), '识图精简')
   await flush()
@@ -1051,11 +1110,15 @@ test('自定义预设：保存 / 同名覆盖 / 改名 / 删除 / 内置预设�
     { name: saved.body.toolPresets[0].name, tools: saved.body.toolPresets[0].tools },
     { name: '识图精简', tools: ['read_image', 'read'] },
   )
-  assert.match(textOf(toolCard()), /识图精简/)
+  await openPresetMenu(toolCard())
+  assert.match(textOf(toolCard()), /识图精简/, '保存后在预设菜单中可见')
+  buttonIn(toolCard(), '预设 ▾').props.onClick()
+  await flush()
   assert.equal(findAll(tree(), (node) => node.props && node.props.id === 'local-models-preset-name').length, 0, '保存后编辑器关闭')
 
   // 同名再次保存 → 覆盖而不新增
-  buttonIn(toolCard(), '+ 保存为预设').props.onClick()
+  await openPresetMenu(toolCard())
+  buttonIn(toolCard(), SAVE_PRESET_LABEL).props.onClick()
   await flush()
   callChange(inputById(tree(), 'local-models-preset-name'), '识图精简')
   await flush()
@@ -1065,7 +1128,8 @@ test('自定义预设：保存 / 同名覆盖 / 改名 / 删除 / 内置预设�
   assert.equal(saved.body.toolPresets.length, 1)
   const presetId = saved.body.toolPresets[0].id
 
-  // 改名
+  // 改名（预设菜单内）
+  await openPresetMenu(toolCard())
   buttonByAria(tree(), '重命名预设：识图精简').props.onClick()
   await flush()
   assert.equal(inputById(tree(), 'local-models-preset-name').props.value, '识图精简')
@@ -1075,12 +1139,16 @@ test('自定义预设：保存 / 同名覆盖 / 改名 / 删除 / 内置预设�
   await flush()
   saved = lastSave()
   assert.deepEqual(saved.body.toolPresets, [{ id: presetId, name: '我的识图', tools: ['read_image', 'read'] }])
+  await openPresetMenu(toolCard())
   assert.match(textOf(toolCard()), /我的识图/)
   assert.equal(findAll(tree(), (node) => node.props && node.props['aria-label'] === '删除预设：我的识图').length, 1)
+  buttonIn(toolCard(), '预设 ▾').props.onClick()
+  await flush()
 
   // 内置预设名称冲突：拦截且不发请求
   const beforeCount = client.controls.requests.filter((req) => req.route === 'save-settings').length
-  buttonIn(toolCard(), '+ 保存为预设').props.onClick()
+  await openPresetMenu(toolCard())
+  buttonIn(toolCard(), SAVE_PRESET_LABEL).props.onClick()
   await flush()
   callChange(inputById(tree(), 'local-models-preset-name'), '编程')
   await flush()
@@ -1101,15 +1169,18 @@ test('自定义预设：保存 / 同名覆盖 / 改名 / 删除 / 内置预设�
   await flush()
   assert.equal(findAll(tree(), (node) => node.props && node.props.id === 'local-models-preset-name').length, 0)
 
-  // 删除用户预设
+  // 删除用户预设（预设菜单内）
+  await openPresetMenu(toolCard())
   buttonByAria(tree(), '删除预设：我的识图').props.onClick()
   await flush()
   assert.deepEqual(lastSave().body, { toolPresets: [] })
   assert.equal(client.controls.db.toolPresets.length, 0)
+  await openPresetMenu(toolCard())
   assert.equal(findAll(tree(), (node) => node.props && node.props['data-preset-name'] === '我的识图').length, 0)
   assert.match(client.text(), /已删除预设：我的识图/)
 
   // 说明段预设：全部撤回 → 清空 keepMeta → 保存为 []
+  await openPresetMenu(sectionCard())
   buttonIn(sectionCard(), '全部撤回').props.onClick()
   await flush()
   assert.match(roleText(tree(), 'section-summary'), /已选 0 项/)
@@ -1118,7 +1189,8 @@ test('自定义预设：保存 / 同名覆盖 / 改名 / 删除 / 内置预设�
   assert.deepEqual(lastSave().body.toolProfiles['qwen3.5-4b'].keepMeta, [])
 
   // 说明段自定义预设（保存空列表也合法，表示撤回全部）
-  buttonIn(sectionCard(), '+ 保存为预设').props.onClick()
+  await openPresetMenu(sectionCard())
+  buttonIn(sectionCard(), SAVE_PRESET_LABEL).props.onClick()
   await flush()
   callChange(inputById(tree(), 'local-models-preset-name'), '全撤回')
   await flush()
@@ -1130,6 +1202,7 @@ test('自定义预设：保存 / 同名覆盖 / 改名 / 删除 / 内置预设�
   assert.match(saved.body.sectionPresets[0].id, /^sp-[a-z0-9]+$/)
 
   // 应用说明段预设「仅元信息」：重新勾选 context:file-reference
+  await openPresetMenu(sectionCard())
   buttonIn(sectionCard(), '仅元信息').props.onClick()
   await flush()
   assert.equal(sectionInput(tree(), 'context:file-reference').props.checked, true)
@@ -1143,15 +1216,16 @@ test('清单为空：显示两处提示、默认勾选项进入“未在当前�
     },
   })
   const tree = () => client.tree()
-  assert.match(client.text(), /尚未采集到工具清单：点击「刷新清单」重试/)
-  assert.match(client.text(), /尚未采集到说明段清单：先用本地模型发一条消息，再点「刷新清单」/)
-  assert.equal(roleText(tree(), 'whitelist-status'), '尚未采集清单 · 点击「刷新清单」重试')
+  assert.match(client.text(), /尚未采集到工具清单：点击「刷新」重试/)
+  assert.match(client.text(), /尚未采集到说明段清单：先用本地模型发一条消息，再点「刷新」/)
+  assert.equal(roleText(tree(), 'whitelist-status'), '尚未采集清单 · 点击「刷新」重试')
   const missingTool = groupNode(tree(), 'tool', '未在当前清单中的已选项')
-  assert.match(textOf(missingTool), /6 项/)
+  assert.equal(textOf(missingTool).includes('6 / 6'), true, '缺失项分组计数应为 6 / 6')
   assert.equal(findAll(missingTool, (node) => node.props && node.props['data-tool'] === 'read').length, 1)
   const missingSection = groupNode(tree(), 'section', '未在当前清单中的已选项')
   assert.equal(findAll(missingSection, (node) => node.props && node.props['data-section'] === 'context:file-reference').length, 1)
 
+  await openPresetMenu(cardById(tree(), 'local-models-tools-card'))
   buttonIn(cardById(tree(), 'local-models-tools-card'), '识图 OCR').props.onClick()
   await flush()
   assert.match(client.text(), /尚未采集到工具清单，无法应用预设/)
@@ -1291,7 +1365,8 @@ test('自定义模型：选中后白名单用真实 id 保存/恢复，不回退
   assert.equal(first.controls.db.toolProfiles['custom-9b'].allow.includes('write'), true)
   assert.match(roleText(first.tree(), 'whitelist-status'), /已保存 · 自定义 9B/)
 
-  buttonByText(first.tree(), '恢复默认').props.onClick()
+  await openPresetMenu(cardById(first.tree(), 'local-models-tools-card'))
+  buttonIn(cardById(first.tree(), 'local-models-tools-card'), RESET_PRESET_LABEL).props.onClick()
   await flush()
   const resetReq = first.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
   assert.deepEqual(resetReq.body, { toolProfiles: { 'custom-9b': null } })

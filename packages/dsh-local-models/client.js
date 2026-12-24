@@ -87,7 +87,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-pill.success, .dsh-lm-pill.ok { color: var(--dsw-alias-state-success-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); }
 .dsh-lm-pill.warning { color: var(--dsw-alias-state-warn-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent); }
 .dsh-lm-pill.danger { color: var(--dsw-alias-state-error-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
-.dsh-lm-pill.info { color: var(--dsw-alias-brand-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+.dsh-lm-pill.info { color: var(--dsw-alias-link); border-color: color-mix(in srgb, var(--dsw-alias-link) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-link) 10%, transparent); }
 .dsh-lm-header { display: flex; align-items: flex-start; gap: 12px; }
 .dsh-lm-header-main { flex: 1; min-width: 0; }
 .dsh-lm-h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.01em; line-height: 1.3; }
@@ -98,7 +98,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-id { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 1px 6px; border-radius: 6px; color: var(--dsw-alias-label-secondary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); }
 .dsh-lm-path { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; word-break: break-all; }
 .dsh-lm-input { width: 100%; height: 34px; padding: 0 12px; font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; }
-.dsh-lm-input:focus { outline: none; border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 22%, transparent); }
+.dsh-lm-input:focus { outline: none; border-color: var(--dsw-alias-link); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-link) 22%, transparent); }
 .dsh-lm-input.narrow { width: 120px; height: 32px; }
 .dsh-lm-input.is-disabled { opacity: .5; cursor: not-allowed; }
 .dsh-lm-textarea { height: auto; min-height: 64px; padding: 6px 10px; resize: vertical; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -106,8 +106,8 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-btn { font: inherit; font-size: 12.5px; line-height: 1.4; cursor: pointer; padding: 6px 12px; border-radius: 9px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); white-space: nowrap; }
 .dsh-lm-btn:hover { background: var(--dsw-alias-bg-layer-1); }
 .dsh-lm-btn.sm { padding: 4px 9px; font-size: 11.5px; }
-.dsh-lm-btn.primary { background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary)); border-color: transparent; color: var(--dsw-alias-label-primary-foreground, #fff); font-weight: 600; }
-.dsh-lm-btn.primary:hover { background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary))); }
+.dsh-lm-btn.primary { background: var(--dsw-alias-button-info-fill); border-color: transparent; color: var(--dsw-alias-label-primary-foreground); font-weight: 600; }
+.dsh-lm-btn.primary:hover { background: var(--dsw-alias-button-info-hover); }
 .dsh-lm-btn.danger { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
 .dsh-lm-btn.is-disabled, .dsh-lm-btn[disabled] { opacity: .45; cursor: not-allowed; }
 .dsh-lm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px; padding: 2px 0 0; }
@@ -116,11 +116,11 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
 .dsh-lm-check input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
 .dsh-lm-check:hover input { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
-.dsh-lm-check input:checked { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.dsh-lm-check input:checked { background: var(--dsw-alias-link); border-color: var(--dsw-alias-link); }
 .dsh-lm-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .dsh-lm-budget { display: flex; flex-direction: column; gap: 5px; }
 .dsh-lm-track { height: 8px; width: 100%; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent); }
-.dsh-lm-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); }
+.dsh-lm-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-link); }
 .dsh-lm-fill.danger { background: var(--dsw-alias-state-error-primary); }
 .dsh-lm-fill.neutral { background: var(--dsw-alias-label-secondary); }
 .dsh-lm-details { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; }
@@ -144,71 +144,84 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-empty-hint { font-size: 12px; color: var(--dsw-alias-label-secondary); padding: 6px 10px; border-radius: 8px; border: 1px dashed var(--dsw-alias-border-l2); }
 .dsh-lm-warn-text { font-size: 12px; color: var(--dsw-alias-state-warn-primary); }
 .dsh-lm-models-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.dsh-lm-model-tile { display: flex; flex-direction: column; gap: 6px; align-items: stretch; padding: 10px 12px; text-align: left; font: inherit; color: inherit; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); cursor: pointer; transition: border-color 140ms, background 140ms, box-shadow 140ms; }
-.dsh-lm-model-tile:hover { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); }
-.dsh-lm-model-tile.is-active { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary); }
+.dsh-lm-model-tile { display: flex; flex-direction: column; gap: 6px; align-items: stretch; padding: 10px 12px; text-align: left; font: inherit; color: inherit; border: 1px solid var(--dsw-alias-border-l1); border-radius: 11px; background: var(--dsw-alias-card-fill); cursor: pointer; transition: border-color 140ms, background 140ms, box-shadow 140ms; }
+.dsh-lm-model-tile:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-card-fill)); }
+.dsh-lm-model-tile.is-active { border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-link) 9%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-link); }
 .dsh-lm-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dsh-lm-tile-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 760px) { .dsh-lm-models-row { grid-template-columns: 1fr; } }
-.dsh-lm-preset-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); }
-.dsh-lm-preset-label { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: 2px; }
-.dsh-lm-preset { font: inherit; font-size: 12px; cursor: pointer; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); transition: border-color 140ms, background 140ms; }
-.dsh-lm-preset:hover { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
-.dsh-lm-preset-item { display: inline-flex; align-items: center; gap: 2px; }
-.dsh-lm-preset-add { font: inherit; font-size: 12px; cursor: pointer; padding: 4px 10px; border-radius: 999px; border: 1px dashed var(--dsw-alias-border-l2); background: transparent; color: var(--dsw-alias-label-secondary); transition: border-color 140ms, color 140ms; }
-.dsh-lm-preset-add:hover { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
-.dsh-lm-preset-icon { font: inherit; font-size: 11px; line-height: 1; cursor: pointer; width: 20px; height: 20px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
-.dsh-lm-preset-icon:hover { color: var(--dsw-alias-label-primary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
+.dsh-lm-menu-wrap { position: relative; }
+.dsh-lm-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 45; min-width: 228px; max-height: 340px; overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 1px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
+.dsh-lm-menu-label { padding: 4px 9px 2px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.dsh-lm-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: 12.5px; color: var(--dsw-alias-label-primary); background: transparent; border: 0; border-radius: 7px; padding: 6px 9px; cursor: pointer; white-space: nowrap; }
+.dsh-lm-menu-item:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
+.dsh-lm-menu-item.danger { color: var(--dsw-alias-state-error-primary); }
+.dsh-lm-menu-apply { flex: 1; min-width: 0; text-align: left; font: inherit; font-size: 12.5px; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsh-lm-menu-sep { height: 1px; background: var(--dsw-alias-border-l1); margin: 3px 4px; }
+.dsh-lm-menu-icon { flex: none; font: inherit; font-size: 11px; line-height: 1; padding: 2px 5px; border-radius: 6px; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.dsh-lm-menu-icon:hover { color: var(--dsw-alias-label-primary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent); }
 .dsh-lm-preset-edit { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.dsh-lm-preset-input { height: 28px; padding: 0 9px; width: 160px; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-brand-primary); border-radius: 8px; outline: none; }
+.dsh-lm-preset-input { height: 28px; padding: 0 9px; width: 160px; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-link); border-radius: 8px; outline: none; }
 .dsh-lm-group { display: flex; flex-direction: column; gap: 8px; }
-.dsh-lm-group-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px; }
+.dsh-lm-group-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent); }
 .dsh-lm-group-toggle { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; border: 0; background: transparent; padding: 3px 4px; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 7px; min-width: 0; }
 .dsh-lm-group-toggle:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
 .dsh-lm-chevron { flex: none; width: 12px; text-align: center; font-size: 10px; color: var(--dsw-alias-label-secondary); transition: transform 140ms; }
 .dsh-lm-group:not(.is-collapsed) .dsh-lm-chevron { transform: rotate(90deg); }
 .dsh-lm-group-title { font-size: 12.5px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .dsh-lm-group-title.native { font-family: inherit; }
-.dsh-lm-group-kind { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); }
-.dsh-lm-group-kind.native { color: var(--dsw-alias-state-success-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 8%, transparent); }
-.dsh-lm-group-count { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
-.dsh-lm-group-on { font-size: 11.5px; color: var(--dsw-alias-brand-primary); }
-.dsh-lm-group-check { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; border-radius: 7px; cursor: pointer; font-size: 11.5px; color: var(--dsw-alias-label-secondary); user-select: none; }
+.dsh-lm-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: color-mix(in srgb, var(--dsw-alias-label-primary) 45%, transparent); }
+.dsh-lm-dot.native { background: var(--dsw-alias-link); }
+.dsh-lm-dot.third { background: var(--dsw-static-violet-400); }
+.dsh-lm-group-count { font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.dsh-lm-group-check { margin-left: auto; display: inline-flex; align-items: center; padding: 2px 3px; border-radius: 7px; cursor: pointer; user-select: none; }
 .dsh-lm-group-check:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
 .dsh-lm-group-check input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
 .dsh-lm-group-check:hover input { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); }
-.dsh-lm-group-check input:checked, .dsh-lm-group-check input:indeterminate { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.dsh-lm-group-check input:checked, .dsh-lm-group-check input:indeterminate { background: var(--dsw-alias-link); border-color: var(--dsw-alias-link); }
 .dsh-lm-group-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .dsh-lm-group-check input:indeterminate::after { content: ""; position: absolute; left: 3px; top: 5px; width: 7px; height: 2px; border-radius: 1px; background: var(--dsw-alias-label-primary-foreground, #fff); }
 .dsh-lm-group.is-collapsed .dsh-lm-group-body { display: none; }
 .dsh-lm-group-body { padding: 0 2px 2px; }
 .dsh-lm-tools-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; }
-.dsh-lm-tool { display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); cursor: pointer; user-select: none; transition: background 140ms, border-color 140ms; }
-.dsh-lm-tool:hover { border-color: var(--dsw-alias-label-secondary); }
-.dsh-lm-tool.is-on { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 50%, transparent); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
-.dsh-lm-tool.is-locked { cursor: default; opacity: .8; }
-.dsh-lm-tool code { font: 12px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; flex: none; }
-.dsh-lm-tool .dsh-lm-zh, .dsh-lm-sec-row .dsh-lm-zh { margin-left: auto; min-width: 0; font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
-.dsh-lm-tool .dsh-lm-tag { margin-left: auto; flex: none; font-size: 10.5px; line-height: 1.4; padding: 0 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
-.dsh-lm-tool .dsh-lm-zh + .dsh-lm-tag { margin-left: 0; }
-.dsh-lm-tool input, .dsh-lm-sec-row input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
+.dsh-lm-tool { display: flex; align-items: flex-start; gap: 9px; min-width: 0; min-height: 34px; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-card-fill); cursor: pointer; user-select: none; transition: background 140ms, border-color 140ms, box-shadow 140ms; }
+.dsh-lm-tool:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-card-fill)); }
+.dsh-lm-tool.is-on { border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-link) 9%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-link); }
+.dsh-lm-tool.is-locked { cursor: default; }
+.dsh-lm-tool-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.dsh-lm-tool-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.dsh-lm-tool code { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; flex: none; }
+.dsh-lm-tool .dsh-lm-zh { min-width: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; text-align: left; }
+.dsh-lm-tool .dsh-lm-tag { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 10.5px; line-height: 1.4; padding: 1px 7px; border-radius: 999px; border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, transparent); color: var(--dsw-alias-state-warn-primary); background: transparent; white-space: nowrap; }
+.dsh-lm-tool .dsh-lm-tag svg { flex: none; display: block; }
+.dsh-lm-tool input, .dsh-lm-sec-row input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 2px 0 0 0; flex: none; border-radius: 5px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 34%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
 .dsh-lm-tool:hover input:not(:checked):not(:disabled), .dsh-lm-sec-row:hover input:not(:checked):not(:disabled) { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
-.dsh-lm-tool input:checked, .dsh-lm-sec-row input:checked { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
-.dsh-lm-tool input:checked::after, .dsh-lm-sec-row input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.dsh-lm-tool input:checked, .dsh-lm-sec-row input:checked { background: var(--dsw-alias-link); border-color: var(--dsw-alias-link); }
+.dsh-lm-tool input:checked::after, .dsh-lm-sec-row input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .dsh-lm-tool input:disabled { cursor: default; }
-.dsh-lm-sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 2px 12px; }
-.dsh-lm-sec-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px; min-width: 0; }
+.dsh-lm-sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 6px; }
+.dsh-lm-sec-row { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-card-fill); min-width: 0; transition: background 140ms, border-color 140ms, box-shadow 140ms; }
+.dsh-lm-sec-row input { margin-top: 0; }
+.dsh-lm-sec-row.is-on { border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-link) 9%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-link); }
 .dsh-lm-sec-label { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; cursor: pointer; }
 .dsh-lm-sec-preview { flex: none; font: inherit; font-size: 11px; line-height: 1.4; padding: 2px 8px; border-radius: 999px; cursor: pointer; color: var(--dsw-alias-label-secondary); background: transparent; border: 1px solid var(--dsw-alias-border-l2); }
 .dsh-lm-sec-preview:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-secondary); }
 .dsh-lm-sec-empty { flex: none; font-size: 10.5px; line-height: 1.4; padding: 2px 7px; border-radius: 999px; color: var(--dsw-alias-label-secondary); border: 1px dashed var(--dsw-alias-border-l2); white-space: nowrap; }
-.dsh-lm-sec-row:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+.dsh-lm-sec-row:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-card-fill)); }
+.dsh-lm-sec-row.is-on:hover { background: color-mix(in srgb, var(--dsw-alias-link) 11%, transparent); }
 .dsh-lm-sec-row code { font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 .dsh-lm-sec-chars { flex: none; font-size: 10.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .dsh-lm-action-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 2px 0; }
 .dsh-lm-action-state { margin-left: auto; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .dsh-lm-action-state.is-dirty { color: var(--dsw-alias-state-warn-primary); }
 .dsh-lm-action-state.is-saved { color: var(--dsw-alias-state-success-primary); }
+.dsh-lm-engine-path { flex: 1; min-width: 220px; width: auto; }
+.dsh-lm-settings { border-top: 1px dashed var(--dsw-alias-border-l1); padding-top: 9px; display: flex; flex-direction: column; gap: 8px; }
+.dsh-lm-settings-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dsh-lm-settings-toggle { font: inherit; font-size: 12.5px; color: var(--dsw-alias-label-primary); background: transparent; border: 0; padding: 2px 0; cursor: pointer; }
+.dsh-lm-settings-body { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dsh-lm-icon-btn { font: inherit; font-size: 14px; line-height: 1; padding: 4px 8px; border-radius: 8px; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.dsh-lm-icon-btn:hover { color: var(--dsw-alias-label-primary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
 .dsh-lm-modal-mask { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 28px; background: rgba(0, 0, 0, .55); }
 .dsh-lm-modal { display: flex; flex-direction: column; width: min(820px, 100%); max-height: 82vh; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, .5); overflow: hidden; }
 .dsh-lm-modal-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); flex-wrap: wrap; }
@@ -517,6 +530,15 @@ const LOCAL_MODELS_MODULE = {
       return h('span', { className: 'dsh-lm-pill' + (tone && tone !== 'neutral' ? ' ' + tone : '') }, text)
     }
 
+    function lockIcon() {
+      return h(
+        'svg',
+        { width: 9, height: 9, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+        h('rect', { x: 4, y: 11, width: 16, height: 10, rx: 2.5 }),
+        h('path', { d: 'M8 11V7a4 4 0 0 1 8 0v4' }),
+      )
+    }
+
     function uiButton(label, onClick, options) {
       const opts = options || {}
       const classes = ['dsh-lm-btn']
@@ -754,8 +776,6 @@ const LOCAL_MODELS_MODULE = {
           imageMaxTokens: form.imageMaxTokens === '' ? null : Number(form.imageMaxTokens),
           extraArgs: form.extraArgs.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0),
         }
-        const ctx = Number(contextDraft)
-        if (Number.isInteger(ctx) && ctx > 0) patch.contextWindow = ctx
         onSave(patch)
       }
 
@@ -806,53 +826,6 @@ const LOCAL_MODELS_MODULE = {
       )
     }
 
-    function EngineSettingsForm({ data, busyAny, onSave }) {
-      const [engineDraft, setEngineDraft] = React.useState(data ? data.engine.path : '')
-      const [autoStart, setAutoStart] = React.useState(data ? data.autoStartOnRequest !== false : true)
-      return h(
-        'div',
-        { className: 'dsh-lm-card' },
-        h('div', { className: 'dsh-lm-card-title' }, '引擎与自动启动'),
-        h(
-          'div',
-          { className: 'dsh-lm-grid' },
-          h(
-            'label',
-            { className: 'dsh-lm-field wide' },
-            h('span', { className: 'dsh-lm-muted' }, 'llama-server.exe 路径'),
-            h('input', {
-              id: 'local-models-engine-path',
-              type: 'text',
-              value: engineDraft,
-              disabled: busyAny,
-              className: 'dsh-lm-input' + (busyAny ? ' is-disabled' : ''),
-              onChange: (event) => setEngineDraft(event && event.target ? event.target.value : ''),
-            }),
-          ),
-          h(
-            'label',
-            { className: 'dsh-lm-check' },
-            h('input', {
-              id: 'local-models-auto-start',
-              type: 'checkbox',
-              checked: autoStart,
-              disabled: busyAny,
-              onChange: (event) => setAutoStart(!!(event && event.target && event.target.checked)),
-            }),
-            h('span', null, '首条消息自动启动模型'),
-          ),
-        ),
-        h(
-          'div',
-          { className: 'dsh-lm-row' },
-          uiButton(busyAny ? '保存中…' : '保存引擎设置', () => onSave({ enginePath: engineDraft, autoStartOnRequest: autoStart }), {
-            variant: 'primary',
-            disabled: busyAny,
-          }),
-        ),
-      )
-    }
-
     function LocalModelsTab() {
       const [data, setData] = React.useState(null)
       const [loading, setLoading] = React.useState(true)
@@ -870,11 +843,18 @@ const LOCAL_MODELS_MODULE = {
       const [collapsed, setCollapsed] = React.useState({})
       const [presetEditor, setPresetEditor] = React.useState(null)
       const [previewSection, setPreviewSection] = React.useState(null)
+      const [engineDraft, setEngineDraft] = React.useState('')
+      const [autoStartDraft, setAutoStartDraft] = React.useState(true)
+      const [engineSettingsOpen, setEngineSettingsOpen] = React.useState(true)
+      const [openMenu, setOpenMenu] = React.useState(null)
 
       const busyRef = React.useRef(null)
       const seqRef = React.useRef(0)
       const mountedRef = React.useRef(false)
       const idleDirtyRef = React.useRef(false)
+      const engineDirtyRef = React.useRef(false)
+      const autoStartDirtyRef = React.useRef(false)
+      useDropOutsideClick(openMenu, setOpenMenu)
 
       const loadState = React.useCallback(async (options) => {
         const opts = options || {}
@@ -956,6 +936,18 @@ const LOCAL_MODELS_MODULE = {
         if (idleDirtyRef.current) return
         const next = data.idleMinutes === null ? '' : String(data.idleMinutes)
         setIdleDraft((prev) => (prev === next ? prev : next))
+      }, [data])
+
+      React.useEffect(() => {
+        if (data === null) return
+        if (!engineDirtyRef.current) {
+          const next = data.engine ? data.engine.path : ''
+          setEngineDraft((prev) => (prev === next ? prev : next))
+        }
+        if (!autoStartDirtyRef.current) {
+          const next = data.autoStartOnRequest !== false
+          setAutoStartDraft((prev) => (prev === next ? prev : next))
+        }
       }, [data])
 
       const models = data === null ? [] : data.models
@@ -1171,10 +1163,17 @@ const LOCAL_MODELS_MODULE = {
           if (text === '' || !Number.isInteger(value) || value < 0) {
             throw new Error('空闲卸载分钟数需为非负整数')
           }
-          await call('save-settings', { idleMinutes: value })
+          const enginePath = String(engineDraft === undefined || engineDraft === null ? '' : engineDraft).trim()
+          await call('save-settings', {
+            enginePath,
+            autoStartOnRequest: autoStartDraft !== false,
+            idleMinutes: value,
+          })
           idleDirtyRef.current = false
+          engineDirtyRef.current = false
+          autoStartDirtyRef.current = false
           if (mountedRef.current) setIdleDraft(String(value))
-          return { message: '已保存全局设置：空闲卸载 ' + value + ' 分钟' }
+          return { message: '已保存引擎与运行设置：空闲卸载 ' + value + ' 分钟' }
         })
       }
 
@@ -1184,13 +1183,6 @@ const LOCAL_MODELS_MODULE = {
           const base = modelForSave(model.raw, model.id, model.contextWindow)
           await call('save-model', { model: { ...base, ...patch } })
           return { message: '已保存高级设置：' + model.name }
-        })
-      }
-
-      const onSaveEngine = (patch) => {
-        runTask('engine', async () => {
-          await call('save-settings', patch)
-          return { message: '已保存引擎与自动启动设置' }
         })
       }
 
@@ -1365,6 +1357,8 @@ const LOCAL_MODELS_MODULE = {
         if (model.thinking) metaBits.push('思考：' + model.thinking)
         if (model.maxTokens !== null) metaBits.push('最大输出：' + model.maxTokens)
         const labelFor = (key, idleLabel, busyLabel) => (busy === key ? busyLabel : idleLabel)
+        const moreKey = 'more:' + model.key
+        const moreOpen = openMenu === moreKey
 
         return h(
           'div',
@@ -1374,9 +1368,56 @@ const LOCAL_MODELS_MODULE = {
             { className: 'dsh-lm-row' },
             h('span', { className: 'dsh-lm-name' }, model.name),
             model.id ? h('code', { className: 'dsh-lm-id' }, model.id) : h('span', { className: 'dsh-lm-muted' }, '（缺少 id）'),
-            h('span', { className: 'dsh-lm-grow' }),
-            runtimeBits.length > 0 ? h('span', { className: 'dsh-lm-muted' }, runtimeBits.join(' · ')) : null,
             pill(stateLabel, stateTone),
+            runtimeBits.length > 0 ? h('span', { className: 'dsh-lm-muted' }, runtimeBits.join(' · ')) : null,
+            h('span', { className: 'dsh-lm-grow' }),
+            uiButton(labelFor('start:' + model.key, '启动', '启动中…'), () => onStart(model), {
+              variant: 'primary',
+              disabled: busyAny || !canStart,
+            }),
+            uiButton(labelFor('stop:' + model.key, '停止', '停止中…'), () => onStop(model), {
+              disabled: busyAny || !canStop,
+            }),
+            h(
+              'div',
+              { className: 'dsh-lm-menu-wrap' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-lm-icon-btn',
+                  title: '更多操作',
+                  'aria-label': '更多操作：' + model.name,
+                  'aria-haspopup': 'menu',
+                  'aria-expanded': moreOpen,
+                  onClick: (event) => {
+                    if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+                    setOpenMenu(moreOpen ? null : moreKey)
+                  },
+                },
+                '⋯',
+              ),
+              moreOpen
+                ? h(
+                    'div',
+                    { className: 'dsh-lm-menu', role: 'menu' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'dsh-lm-menu-item danger',
+                        disabled: busyAny,
+                        onClick: () => {
+                          setOpenMenu(null)
+                          onDelete(model)
+                        },
+                      },
+                      labelFor('delete:' + model.key, '删除模型', '删除中…'),
+                    ),
+                  )
+                : null,
+            ),
           ),
           model.gguf ? h('div', { className: 'dsh-lm-path', title: model.gguf }, 'GGUF：' + model.gguf) : null,
           metaBits.length > 0 ? h('div', { className: 'dsh-lm-muted' }, metaBits.join(' · ')) : null,
@@ -1402,11 +1443,13 @@ const LOCAL_MODELS_MODULE = {
                 setDrafts((prev) => ({ ...(prev || {}), [model.key]: value }))
               },
             }),
-            uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
-              variant: 'primary',
-              disabled: busyAny || !changed,
-              title: changed ? '保存上下文长度到配置' : '上下文未修改',
-            }),
+            changed
+              ? uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
+                  variant: 'primary',
+                  disabled: busyAny,
+                  title: '保存上下文长度到配置',
+                })
+              : null,
             runtime.contextWindow !== null
               ? h('span', { className: 'dsh-lm-muted' }, '实际 -c：' + runtime.contextWindow)
               : null,
@@ -1421,22 +1464,6 @@ const LOCAL_MODELS_MODULE = {
           runtime.lastError
             ? h('div', { className: 'dsh-lm-error-text' }, '最近错误：' + runtime.lastError)
             : null,
-          h(
-            'div',
-            { className: 'dsh-lm-row' },
-            uiButton(labelFor('start:' + model.key, '启动', '启动中…'), () => onStart(model), {
-              variant: 'primary',
-              disabled: busyAny || !canStart,
-            }),
-            uiButton(labelFor('stop:' + model.key, '停止', '停止中…'), () => onStop(model), {
-              disabled: busyAny || !canStop,
-            }),
-            h('span', { className: 'dsh-lm-grow' }),
-            uiButton(labelFor('delete:' + model.key, '删除', '删除中…'), () => onDelete(model), {
-              variant: 'danger',
-              disabled: busyAny,
-            }),
-          ),
         )
       }
 
@@ -1496,6 +1523,7 @@ const LOCAL_MODELS_MODULE = {
             return next
           })
         }
+        const allCollapsedNow = usedGroups.length > 0 && usedGroups.every((group, index) => isCollapsedFor(group, index))
         const applyGroupCheck = (group, checked) => {
           if (isTool) setGroupTools(group.items, checked)
           else setGroupSections(group.items, checked)
@@ -1520,11 +1548,17 @@ const LOCAL_MODELS_MODULE = {
                   'aria-label': '允许工具：' + item.name,
                   onChange: (event) => setToolChecked(item.name, !!(event && event.target && event.target.checked)),
                 }),
-                h('code', null, item.name),
-                item.zh ? h('span', { className: 'dsh-lm-zh' }, item.zh) : null,
-                locked
-                  ? h('span', { className: 'dsh-lm-tag' }, '宿主自注册 · 不可移除')
-                  : null,
+                h(
+                  'span',
+                  { className: 'dsh-lm-tool-body' },
+                  h(
+                    'span',
+                    { className: 'dsh-lm-tool-line' },
+                    h('code', null, item.name),
+                    locked ? h('span', { className: 'dsh-lm-tag' }, '宿主自注册 · 不可移除', lockIcon()) : null,
+                  ),
+                  item.zh ? h('span', { className: 'dsh-lm-zh' }, item.zh) : null,
+                ),
               )
             }))
           }
@@ -1536,7 +1570,7 @@ const LOCAL_MODELS_MODULE = {
               'div',
               {
                 key: item.name,
-                className: 'dsh-lm-sec-row',
+                className: 'dsh-lm-sec-row' + (on ? ' is-on' : ''),
                 title: item.name + (item.zh ? ' — ' + item.zh : ''),
                 'data-section': item.name,
               },
@@ -1581,6 +1615,7 @@ const LOCAL_MODELS_MODULE = {
           const someOn = selectedCheckable > 0
           const indeterminate = someOn && !allOn
           const stateAttr = allOn ? 'all' : indeterminate ? 'some' : 'none'
+          const dotClass = 'dsh-lm-dot ' + (group.kind === 'native' ? 'native' : 'third')
           return h(
             'div',
             {
@@ -1598,13 +1633,12 @@ const LOCAL_MODELS_MODULE = {
                   type: 'button',
                   className: 'dsh-lm-group-toggle',
                   'aria-expanded': !collapsedNow,
+                  title: group.sourceLabel || group.sourceId,
                   onClick: () => toggleGroup(group, index),
                 },
                 h('span', { className: 'dsh-lm-chevron' }, '▸'),
+                h('span', { className: dotClass, 'aria-hidden': 'true' }),
                 h('span', { className: 'dsh-lm-group-title' + (group.kind === 'native' ? ' native' : '') }, group.sourceId),
-                h('span', { className: 'dsh-lm-group-kind' + (group.kind === 'native' ? ' native' : '') }, group.sourceLabel),
-                h('span', { className: 'dsh-lm-group-count' }, group.items.length + ' 项'),
-                selectedInGroup > 0 ? h('span', { className: 'dsh-lm-group-on' }, '已选 ' + selectedInGroup) : null,
               ),
               h(
                 'label',
@@ -1624,8 +1658,8 @@ const LOCAL_MODELS_MODULE = {
                   },
                   onChange: (event) => applyGroupCheck(group, !!(event && event.target && event.target.checked)),
                 }),
-                h('span', null, '整组'),
               ),
+              h('span', { className: 'dsh-lm-group-count' }, selectedInGroup + ' / ' + group.items.length),
             ),
             h('div', { className: 'dsh-lm-group-body' }, renderItems(matched)),
           )
@@ -1641,97 +1675,138 @@ const LOCAL_MODELS_MODULE = {
         let hintNode = null
         if (isTool && catalog.tools.length === 0) {
           hintNode = h('div', { className: 'dsh-lm-empty-hint', 'data-role': 'tool-catalog-hint' },
-            '尚未采集到工具清单：点击「刷新清单」重试。')
+            '尚未采集到工具清单：点击「刷新」重试。')
         } else if (!isTool && catalog.sections.length === 0) {
           hintNode = h('div', { className: 'dsh-lm-empty-hint', 'data-role': 'section-catalog-hint' },
-            '尚未采集到说明段清单：先用本地模型发一条消息，再点「刷新清单」。')
+            '尚未采集到说明段清单：先用本地模型发一条消息，再点「刷新」。')
         }
 
         const presetEditorNode = presetEditor && presetEditor.kind === kind
           ? h(
-              'span',
-              { className: 'dsh-lm-preset-edit' },
-              h('input', {
-                id: 'local-models-preset-name',
-                type: 'text',
-                className: 'dsh-lm-preset-input',
-                value: presetEditor.name,
-                maxLength: PRESET_NAME_MAX,
-                placeholder: '预设名称（最多 32 字）',
-                'aria-label': '预设名称',
-                onChange: (event) => {
-                  const value = event && event.target ? event.target.value : ''
-                  setPresetEditor((prev) => (prev ? { ...prev, name: value } : prev))
-                },
-              }),
-              uiButton('保存预设', submitPresetEditor, { small: true, variant: 'primary' }),
-              uiButton('取消', () => setPresetEditor(null), { small: true }),
+              'div',
+              { className: 'dsh-lm-row' },
+              h(
+                'span',
+                { className: 'dsh-lm-preset-edit' },
+                h('input', {
+                  id: 'local-models-preset-name',
+                  type: 'text',
+                  className: 'dsh-lm-preset-input',
+                  value: presetEditor.name,
+                  maxLength: PRESET_NAME_MAX,
+                  placeholder: '预设名称（最多 32 字）',
+                  'aria-label': '预设名称',
+                  onChange: (event) => {
+                    const value = event && event.target ? event.target.value : ''
+                    setPresetEditor((prev) => (prev ? { ...prev, name: value } : prev))
+                  },
+                }),
+                uiButton('保存预设', submitPresetEditor, { small: true, variant: 'primary' }),
+                uiButton('取消', () => setPresetEditor(null), { small: true }),
+              ),
             )
           : null
 
-        const presetBar = h(
+        const menuKey = 'preset:' + kind
+        const menuOpen = openMenu === menuKey
+        const presetMenu = h(
           'div',
-          { className: 'dsh-lm-preset-bar', 'data-role': kind + '-presets' },
-          h('span', { className: 'dsh-lm-preset-label' }, '预设组合'),
-          builtins.map((preset) => h(
-            'button',
-            {
-              key: 'builtin:' + preset.name,
-              type: 'button',
-              className: 'dsh-lm-preset',
-              title: '替换当前模型勾选为「' + preset.name + '」组合',
-              'data-preset-name': preset.name,
-              onClick: () => (isTool ? applyToolPreset(preset) : applySectionPreset(preset)),
-            },
-            preset.name,
-          )),
-          userPresets.map((preset) => h(
-            'span',
-            { key: 'user:' + preset.id, className: 'dsh-lm-preset-item' },
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dsh-lm-preset',
-                title: '替换当前模型勾选为「' + preset.name + '」组合',
-                'data-preset-name': preset.name,
-                onClick: () => (isTool ? applyToolPreset(preset) : applySectionPreset(preset)),
-              },
-              preset.name,
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dsh-lm-preset-icon',
-                title: '重命名预设：' + preset.name,
-                'aria-label': '重命名预设：' + preset.name,
-                onClick: () => openPresetEditor(kind, 'rename', preset),
-              },
-              '✎',
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dsh-lm-preset-icon',
-                title: '删除预设：' + preset.name,
-                'aria-label': '删除预设：' + preset.name,
-                onClick: () => deletePreset(kind, preset),
-              },
-              '×',
-            ),
-          )),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsh-lm-preset-add',
-              onClick: () => openPresetEditor(kind, 'create', null),
-            },
-            '+ 保存为预设',
-          ),
-          presetEditorNode,
+          { className: 'dsh-lm-menu-wrap' },
+          uiButton('预设 ▾', () => setOpenMenu(menuOpen ? null : menuKey), {
+            small: true,
+            title: '预设组合：应用、另存、重命名或删除；恢复默认也在这里',
+          }),
+          menuOpen
+            ? h(
+                'div',
+                { className: 'dsh-lm-menu', role: 'menu' },
+                h('div', { className: 'dsh-lm-menu-label' }, '内置预设'),
+                builtins.map((preset) => h(
+                  'button',
+                  {
+                    key: 'builtin:' + preset.name,
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'dsh-lm-menu-item',
+                    'data-preset-name': preset.name,
+                    onClick: () => {
+                      setOpenMenu(null)
+                      if (isTool) applyToolPreset(preset)
+                      else applySectionPreset(preset)
+                    },
+                  },
+                  preset.name,
+                )),
+                userPresets.length > 0 ? h('div', { className: 'dsh-lm-menu-sep' }) : null,
+                userPresets.length > 0 ? h('div', { className: 'dsh-lm-menu-label' }, '我的预设') : null,
+                userPresets.map((preset) => h(
+                  'div',
+                  { key: 'user:' + preset.id, className: 'dsh-lm-menu-item' },
+                  h('button', {
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'dsh-lm-menu-apply',
+                    'data-preset-name': preset.name,
+                    onClick: () => {
+                      setOpenMenu(null)
+                      if (isTool) applyToolPreset(preset)
+                      else applySectionPreset(preset)
+                    },
+                  }, preset.name),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-lm-menu-icon',
+                    title: '重命名预设：' + preset.name,
+                    'aria-label': '重命名预设：' + preset.name,
+                    onClick: () => {
+                      setOpenMenu(null)
+                      openPresetEditor(kind, 'rename', preset)
+                    },
+                  }, '✎'),
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-lm-menu-icon',
+                    title: '删除预设：' + preset.name,
+                    'aria-label': '删除预设：' + preset.name,
+                    onClick: () => {
+                      setOpenMenu(null)
+                      deletePreset(kind, preset)
+                    },
+                  }, '×'),
+                )),
+                h('div', { className: 'dsh-lm-menu-sep' }),
+                h('button', {
+                  type: 'button',
+                  role: 'menuitem',
+                  className: 'dsh-lm-menu-item',
+                  onClick: () => {
+                    setOpenMenu(null)
+                    openPresetEditor(kind, 'create', null)
+                  },
+                }, '＋ 保存当前为预设…'),
+                isTool
+                  ? h('button', {
+                      type: 'button',
+                      role: 'menuitem',
+                      className: 'dsh-lm-menu-item danger',
+                      onClick: () => {
+                        setOpenMenu(null)
+                        mutateWl((cur) => ({ ...cur, allow: [] }))
+                      },
+                    }, '清空全部勾选')
+                  : null,
+                h('div', { className: 'dsh-lm-menu-sep' }),
+                h('button', {
+                  type: 'button',
+                  role: 'menuitem',
+                  className: 'dsh-lm-menu-item danger',
+                  onClick: () => {
+                    setOpenMenu(null)
+                    onResetWhitelist()
+                  },
+                }, '恢复默认（删除此模型覆盖）'),
+              )
+            : null,
         )
 
         const searchRow = h(
@@ -1752,20 +1827,11 @@ const LOCAL_MODELS_MODULE = {
               else setSectionQuery(value)
             },
           }),
-        )
-
-        const toolbar = h(
-          'div',
-          { className: 'dsh-lm-row' },
-          uiButton('展开全部', () => setAllCollapsed(false), { small: true }),
-          uiButton('收起全部', () => setAllCollapsed(true), { small: true }),
-          isTool
-            ? uiButton('清空全部勾选', () => mutateWl((cur) => ({ ...cur, allow: [] })), { small: true })
-            : null,
+          h('span', { className: 'dsh-lm-muted' }, '共 ' + catalogItems.length + ' 项 · ' + realGroupCount + ' 个来源'),
           isTool
             ? uiButton(onlyChecked ? '显示全部工具' : '只看已勾选', () => setOnlyChecked((prev) => !prev), { small: true })
             : null,
-          h('span', { className: 'dsh-lm-muted' }, '共 ' + catalogItems.length + ' 项 · ' + realGroupCount + ' 个来源'),
+          uiButton(allCollapsedNow ? '全部展开' : '全部折叠', () => setAllCollapsed(!allCollapsedNow), { small: true }),
         )
 
         return h(
@@ -1776,13 +1842,14 @@ const LOCAL_MODELS_MODULE = {
             { className: 'dsh-lm-card-head' },
             h('h3', { className: 'dsh-lm-title' }, title),
             h('span', { className: 'dsh-lm-pill info', 'data-role': kind + '-model-chip' }, wlModel.label),
+            h('span', { className: 'dsh-lm-grow' }),
+            presetMenu,
             h('button', { type: 'button', className: 'dsh-lm-hint', title: hintText, 'aria-label': hintText }, 'i'),
-            h('span', { className: 'dsh-lm-pill ok dsh-lm-ml-auto', 'data-role': kind + '-summary' }, '已选 ' + selectedSet.size + ' 项'),
+            h('span', { className: 'dsh-lm-pill ok', 'data-role': kind + '-summary' }, '已选 ' + selectedSet.size + ' 项'),
           ),
+          presetEditorNode,
           hintNode,
-          presetBar,
           searchRow,
-          toolbar,
           groupNodes,
         )
       }
@@ -1812,28 +1879,100 @@ const LOCAL_MODELS_MODULE = {
               'div',
               { className: 'dsh-lm-row' },
               h('span', { className: 'dsh-lm-label' }, '引擎路径'),
-              engine.path
-                ? h('span', { className: 'dsh-lm-path dsh-lm-grow' }, engine.path)
-                : h('span', { className: 'dsh-lm-muted' }, '（未配置引擎路径）'),
+              h('input', {
+                id: 'local-models-engine-path',
+                type: 'text',
+                value: engineDraft,
+                disabled: busyAny,
+                className: 'dsh-lm-input dsh-lm-engine-path' + (busyAny ? ' is-disabled' : ''),
+                'aria-label': 'llama-server.exe 路径',
+                onChange: (event) => {
+                  engineDirtyRef.current = true
+                  setEngineDraft(event && event.target ? event.target.value : '')
+                },
+              }),
               engine.exists ? pill('正常', 'success') : pill('未找到', 'danger'),
-              engine.runningModelId
-                ? h('span', { className: 'dsh-lm-muted' }, '当前接管：' + engine.runningModelId)
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-muted' },
+              data.gpu
+                ? 'GPU：' + (data.gpu.name || '未知设备') +
+                  (data.gpu.totalMiB !== null ? ' · 总计 ' + data.gpu.totalMiB + ' MiB' : '') +
+                  (data.gpu.freeMiB !== null ? ' · 空闲 ' + data.gpu.freeMiB + ' MiB' : '') +
+                  (engine.runningModelId ? ' · 当前接管：' + engine.runningModelId : '')
+                : 'GPU：未探测到 NVIDIA 显存信息' + (engine.runningModelId ? ' · 当前接管：' + engine.runningModelId : ''),
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-settings' },
+              h(
+                'div',
+                { className: 'dsh-lm-settings-head' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-lm-settings-toggle',
+                    'aria-expanded': engineSettingsOpen,
+                    onClick: () => setEngineSettingsOpen((prev) => !prev),
+                  },
+                  (engineSettingsOpen ? '▾ ' : '▸ ') + '引擎与运行设置',
+                ),
+                h('span', { className: 'dsh-lm-muted' }, '首条消息自动启动 · 空闲卸载'),
+                h('span', { className: 'dsh-lm-grow' }),
+                uiButton(busy === 'settings' ? '保存中…' : '保存', onSaveSettings, {
+                  variant: 'primary',
+                  small: true,
+                  disabled: busyAny,
+                  title: '保存引擎路径、自动启动与空闲卸载设置',
+                }),
+              ),
+              engineSettingsOpen
+                ? h(
+                    'div',
+                    { className: 'dsh-lm-settings-body' },
+                    h(
+                      'label',
+                      { className: 'dsh-lm-check' },
+                      h('input', {
+                        id: 'local-models-auto-start',
+                        type: 'checkbox',
+                        checked: autoStartDraft,
+                        disabled: busyAny,
+                        onChange: (event) => {
+                          autoStartDirtyRef.current = true
+                          setAutoStartDraft(!!(event && event.target && event.target.checked))
+                        },
+                      }),
+                      h('span', null, '首条消息自动启动模型'),
+                    ),
+                    h('label', { className: 'dsh-lm-label', htmlFor: 'local-models-idle-minutes' }, '空闲卸载'),
+                    h('input', {
+                      id: 'local-models-idle-minutes',
+                      type: 'number',
+                      step: 1,
+                      min: 0,
+                      value: idleDraft,
+                      className: 'dsh-lm-input narrow' + (busyAny ? ' is-disabled' : ''),
+                      disabled: busyAny,
+                      onChange: (event) => {
+                        idleDirtyRef.current = true
+                        setIdleDraft(event && event.target ? event.target.value : '')
+                      },
+                    }),
+                    h('span', { className: 'dsh-lm-muted' }, '分钟'),
+                    h(
+                      'span',
+                      { className: 'dsh-lm-muted' },
+                      data.idleMinutes === null
+                        ? '空闲超过该时长后自动停止引擎进程'
+                        : '当前生效：' + data.idleMinutes + ' 分钟',
+                    ),
+                  )
                 : null,
             ),
-            data.gpu
-              ? h(
-                  'div',
-                  { className: 'dsh-lm-muted' },
-                  'GPU：' + (data.gpu.name || '未知设备') +
-                    (data.gpu.totalMiB !== null ? ' · 总计 ' + data.gpu.totalMiB + ' MiB' : '') +
-                    (data.gpu.freeMiB !== null ? ' · 空闲 ' + data.gpu.freeMiB + ' MiB' : ''),
-                )
-              : h('div', { className: 'dsh-lm-muted' }, 'GPU：未探测到 NVIDIA 显存信息'),
           )
-
-      const engineSettingsCard = data === null
-        ? null
-        : h(EngineSettingsForm, { key: 'engine-form', data, busyAny, onSave: onSaveEngine })
 
       const messageBar = message === null
         ? null
@@ -1863,7 +2002,7 @@ const LOCAL_MODELS_MODULE = {
             h(
               'div',
               { className: 'dsh-lm-muted' },
-              '可以通过帖子/脚本写入配置，或调用 API（POST /api/dsh-local-models/save-model）添加模型，然后点「刷新」。',
+              '还没有模型：稍后可从模型条「＋ 新增 / 导入」添加 GGUF 或 Ollama 模型，或点「刷新」重新读取配置。',
             ),
             uiButton(busy === 'reload' ? '刷新中…' : '刷新', onRefresh, {
               disabled: busyAny,
@@ -1916,52 +2055,6 @@ const LOCAL_MODELS_MODULE = {
 
       const detailBlock = selectedModel !== null ? renderDetail(selectedModel) : null
 
-      const settingsCard = data === null
-        ? null
-        : h(
-            'div',
-            { className: 'dsh-lm-card' },
-            h(
-              'div',
-              { className: 'dsh-lm-row' },
-              h('span', { className: 'dsh-lm-card-title' }, '全局设置'),
-              data.autoStartOnRequest === null
-                ? null
-                : h('span', { className: 'dsh-lm-muted' }, '按需自动启动：' + (data.autoStartOnRequest ? '开启' : '关闭')),
-            ),
-            h(
-              'div',
-              { className: 'dsh-lm-row' },
-              h('label', { className: 'dsh-lm-label', htmlFor: 'local-models-idle-minutes' }, '空闲卸载'),
-              h('input', {
-                id: 'local-models-idle-minutes',
-                type: 'number',
-                step: 1,
-                min: 0,
-                value: idleDraft,
-                className: 'dsh-lm-input narrow' + (busyAny ? ' is-disabled' : ''),
-                disabled: busyAny,
-                onChange: (event) => {
-                  idleDirtyRef.current = true
-                  setIdleDraft(event && event.target ? event.target.value : '')
-                },
-              }),
-              h('span', { className: 'dsh-lm-muted' }, '分钟'),
-              uiButton(busy === 'settings' ? '保存中…' : '保存', onSaveSettings, {
-                variant: 'primary',
-                disabled: busyAny,
-                title: '保存空闲卸载分钟数',
-              }),
-              h(
-                'span',
-                { className: 'dsh-lm-muted' },
-                data.idleMinutes === null
-                  ? '空闲超过该时长后自动停止引擎进程'
-                  : '当前生效：' + data.idleMinutes + ' 分钟',
-              ),
-            ),
-          )
-
       const whitelistCards = data !== null && wlModelId
         ? [renderWhitelistCard('tool'), renderWhitelistCard('section')]
         : []
@@ -1977,7 +2070,7 @@ const LOCAL_MODELS_MODULE = {
       } else if (catalog.updatedAt) {
         statusText = '采集于 ' + formatClock(catalog.updatedAt) + ' · 工具 ' + catalog.tools.length + ' 项 · 说明段 ' + catalog.sections.length + ' 项'
       } else {
-        statusText = '尚未采集清单 · 点击「刷新清单」重试'
+        statusText = '尚未采集清单 · 点击「刷新」重试'
       }
       const saveDisabled = busyAny || !wlModelId || !wlDirty || wlDraft.allow.length === 0
       const actionBar = data !== null && wlModelId
@@ -1988,14 +2081,6 @@ const LOCAL_MODELS_MODULE = {
               variant: 'primary',
               disabled: saveDisabled,
               title: '保存当前模型的工具与说明段覆盖；保存后已打开的会话自动生效，无需重启 DSH',
-            }),
-            uiButton(busy === 'whitelist-reset' ? '恢复中…' : '恢复默认', onResetWhitelist, {
-              disabled: busyAny || !wlModelId,
-              title: '删除该模型的覆盖值，回到代码默认白名单',
-            }),
-            uiButton(busy === 'reload' ? '刷新中…' : '刷新清单', onRefresh, {
-              disabled: busyAny,
-              title: '重新读取运行时采集的工具与说明段清单',
             }),
             wlDraft.allow.length === 0
               ? h('span', { className: 'dsh-lm-warn-text', 'data-role': 'whitelist-empty-warning' }, '至少保留一个工具')
@@ -2037,7 +2122,7 @@ const LOCAL_MODELS_MODULE = {
               ),
               previewSection.text
                 ? h('pre', { className: 'dsh-lm-modal-body' }, previewSection.text)
-                : h('div', { className: 'dsh-lm-modal-empty' }, '尚未采集到该说明段的原文：用本地模型发一条消息后，再点「刷新清单」采集。'),
+                : h('div', { className: 'dsh-lm-modal-empty' }, '尚未采集到该说明段的原文：用本地模型发一条消息后，再点「刷新」采集。'),
             ),
           )
 
@@ -2047,13 +2132,11 @@ const LOCAL_MODELS_MODULE = {
         h('style', null, CSS_TEXT),
         header,
         engineCard,
-        engineSettingsCard,
         messageBar,
         loadingBlock,
         emptyBlock,
         modelsRow,
         detailBlock,
-        settingsCard,
         ...whitelistCards,
         actionBar,
         previewModal,
