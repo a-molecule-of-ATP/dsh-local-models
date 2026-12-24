@@ -15,6 +15,7 @@ test('annotateCatalog：来源/中文标注、locked 判定与排序；空输入
       { name: 'cua_run_code', installed: false, visible: true }, // 重复
       { name: 'dsh_browser_click', installed: true, visible: false },
       { name: 'future_tool', installed: true, visible: true },
+      { name: 'run_code', installed: true, visible: false }, // PTC 保留入口，不列出
       { name: 'bad name', installed: true, visible: true },
     ],
     sections: [

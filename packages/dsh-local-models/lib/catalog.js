@@ -54,6 +54,8 @@ export function annotateCatalog(raw) {
   const seenTools = new Set()
   for (const item of Array.isArray(raw.tools) ? raw.tools : []) {
     const name = String(item?.name ?? '').trim()
+    // run_code 是 DSH PTC 根的程序入口（保留名），不是用户可选工具，也不进白名单。
+    if (name === 'run_code') continue
     if (!TOOL_NAME_RE.test(name) || seenTools.has(name)) continue
     seenTools.add(name)
     const meta = classifyTool(name)

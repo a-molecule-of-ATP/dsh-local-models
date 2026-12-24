@@ -155,7 +155,10 @@ export function buildCatalog({ installed = [], visible = [], locked = [], sectio
   const installedSet = new Set(installed.map((name) => String(name ?? '').trim()).filter(Boolean))
   const visibleSet = new Set(visible.map((name) => String(name ?? '').trim()).filter(Boolean))
   const lockedSet = new Set(locked.map((name) => String(name ?? '').trim()).filter(Boolean))
-  const toolNames = [...new Set([...installedSet, ...visibleSet, ...lockedSet])].sort()
+  // run_code 是 PTC 根保留的程序入口（restrict 也禁止点名），不作为可选工具写入清单。
+  const toolNames = [...new Set([...installedSet, ...visibleSet, ...lockedSet])]
+    .filter((name) => name && name !== 'run_code')
+    .sort()
   const seenSections = new Set()
   const sectionList = []
   for (const section of Array.isArray(sections) ? sections : []) {
