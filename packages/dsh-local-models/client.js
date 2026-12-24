@@ -39,11 +39,6 @@ const LOCAL_MODELS_MODULE = {
     const TIMEOUT_IMPORT_MS = 600000
     const TIMEOUT_DEFAULT_MS = 60000
     const PRESET_NAME_MAX = 32
-    const PROFILE_OPTIONS = [
-      ['vision-ocr', '视觉 / OCR'],
-      ['long-reason', '长文推理'],
-      ['text-code', '文本 / 编程'],
-    ]
     const JOB_LABELS = {
       checking: '检查中',
       downloading: '下载中',
@@ -926,7 +921,6 @@ const LOCAL_MODELS_MODULE = {
           field('GPU 层数 -ngl', prefix + 'ngl', numberInput('ngl', '', 0, 1, form.fit)),
           field('并行槽数 -np', prefix + 'parallel', numberInput('parallel', '', 1)),
           fieldSelect('思考模式', prefix + 'thinking', selectInput('thinking', [['toggle', '可切换（Qwen）'], ['always', '始终思考（R1）'], ['none', '不思考']])),
-          fieldSelect('用途档位 profileId', prefix + 'profileId', selectInput('profileId', PROFILE_OPTIONS)),
           fieldSelect('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', 'on'], ['off', 'off'], ['auto', 'auto']])),
           fieldSelect('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']])),
           h('div', { className: 'dsh-lm-row dsh-lm-adv-checks' },
