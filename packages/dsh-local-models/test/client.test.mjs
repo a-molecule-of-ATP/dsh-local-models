@@ -1706,10 +1706,14 @@ test('导入向导：GGUF 检查 → 修改上下文 → 导入并自动选中�
   assert.equal(findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard').length, 0)
 })
 
-test('用途档位不再在面板露出；保存模型时保留原有 profileId（静态契约）', () => {
+test('用途档位与模型文件路径不在面板露出；保存模型时保留原有值（静态契约）', () => {
   // ModelAdvancedEditor 是函数子组件，mini React 不递归渲染其子树，这里用源码契约断言。
   assert.equal(clientSource.includes('用途档位'), false)
   assert.equal(clientSource.includes('PROFILE_OPTIONS'), false)
+  assert.equal(clientSource.includes("'GGUF 路径'"), false)
+  assert.equal(clientSource.includes("mmproj 路径"), false)
+  assert.match(clientSource, /gguf: form\.gguf,/)
+  assert.match(clientSource, /mmproj: form\.mmproj\.trim\(\)\.length > 0 \? form\.mmproj : null,/)
   assert.match(clientSource, /profileId: asString\(raw\.profileId\) \|\| \(raw\.vision === true \? 'vision-ocr' : 'text-code'\)/)
   assert.match(clientSource, /const patch = \{[\s\S]*?profileId: form\.profileId,[\s\S]*?\n        \}/)
 })

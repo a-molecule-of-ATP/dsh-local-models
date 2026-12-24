@@ -915,8 +915,6 @@ const LOCAL_MODELS_MODULE = {
           'div',
           { className: 'dsh-lm-grid' },
           field('显示名', prefix + 'name', textInput('name')),
-          field('GGUF 路径', prefix + 'gguf', textInput('gguf')),
-          field('mmproj 路径（视觉模型必填）', prefix + 'mmproj', textInput('mmproj')),
           field('最大输出 tokens', prefix + 'maxTokens', numberInput('maxTokens', '', 256)),
           field('GPU 层数 -ngl', prefix + 'ngl', numberInput('ngl', '', 0, 1, form.fit)),
           field('并行槽数 -np', prefix + 'parallel', numberInput('parallel', '', 1)),
