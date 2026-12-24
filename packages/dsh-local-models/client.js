@@ -2916,20 +2916,6 @@ const LOCAL_MODELS_MODULE = {
                 }),
               ),
               h(
-                'div',
-                { className: 'dsh-lm-field' },
-                h('span', { className: 'dsh-lm-muted' }, '用途档位（决定默认白名单与说明段）'),
-                dropDown({
-                  id: 'import-profile',
-                  value: form.profileId,
-                  options: PROFILE_OPTIONS,
-                  disabled: busyWizard,
-                  openId: openMenu,
-                  setOpenId: setOpenMenu,
-                  onChange: (value) => updateForm({ profileId: value }),
-                }),
-              ),
-              h(
                 'label',
                 { className: 'dsh-lm-field' },
                 h('span', { className: 'dsh-lm-muted' }, '上下文（2048–32768）'),
