@@ -184,12 +184,17 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-ctx-value { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dsh-lm-ctx-value strong { font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .dsh-lm-ctx-dirty { font-size: 12px; color: var(--dsw-alias-state-warn-primary); white-space: nowrap; }
-.dsh-lm-ctx-rail { position: relative; }
+.dsh-lm-ctx-rail { position: relative; padding-bottom: 18px; }
+.dsh-lm-ctx-track { position: absolute; left: 8px; right: 8px; top: 8px; height: 4px; border-radius: 999px; overflow: hidden; pointer-events: none; z-index: 0; background: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .65), 0 1px 0 rgba(255, 255, 255, .04); }
+.dsh-lm-ctx-fill { height: 100%; background: var(--dsw-alias-link); border-radius: 999px; }
+.dsh-lm-ctx-ext { position: absolute; top: 0; bottom: 0; right: 0; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-state-warn-primary) 75%, transparent) 0 3px, transparent 3px 6px); }
 .dsh-lm-ctx-slider { display: flex; align-items: center; width: 100%; }
-.dsh-lm-range { flex: 1 1 auto; width: 100%; min-width: 0; height: 20px; margin: 0; accent-color: var(--dsw-alias-link); cursor: pointer; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .45)); }
+.dsh-lm-range { position: relative; z-index: 2; display: block; flex: 1 1 auto; width: 100%; min-width: 0; height: 20px; margin: 0; padding: 0; border: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.dsh-lm-range::-webkit-slider-runnable-track { height: 20px; background: transparent; border: 0; }
+.dsh-lm-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; background: var(--dsw-alias-link); border: 2px solid var(--dsw-alias-bg-layer-2, #18181b); box-shadow: 0 1px 4px rgba(0, 0, 0, .6), 0 0 0 1px color-mix(in srgb, var(--dsw-alias-link) 35%, transparent); cursor: pointer; }
 .dsh-lm-range:disabled { opacity: .5; cursor: not-allowed; }
-.dsh-lm-ctx-ticks { position: relative; height: 28px; margin: -14px 8px 0; }
-.dsh-lm-ctx-tick { position: absolute; top: 0; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; cursor: pointer; font-family: inherit; font-size: 11px; line-height: 14px; color: var(--dsw-alias-label-secondary); }
+.dsh-lm-ctx-ticks { position: absolute; left: 8px; right: 8px; top: 0; bottom: 0; z-index: 3; pointer-events: none; }
+.dsh-lm-ctx-tick { position: absolute; top: 0; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; padding: 0; border: 0; background: transparent; cursor: pointer; pointer-events: auto; font-family: inherit; font-size: 11px; line-height: 14px; color: var(--dsw-alias-label-secondary); }
 .dsh-lm-ctx-tick:nth-child(1) { left: 0%; }
 .dsh-lm-ctx-tick:nth-child(2) { left: 5.882%; }
 .dsh-lm-ctx-tick:nth-child(3) { left: 11.765%; }
@@ -208,13 +213,14 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-ctx-tick:nth-child(16) { left: 88.235%; }
 .dsh-lm-ctx-tick:nth-child(17) { left: 94.118%; }
 .dsh-lm-ctx-tick:nth-child(18) { left: 100%; }
-.dsh-lm-ctx-tick-dot { width: 5px; height: 5px; margin: 2px 0; border-radius: 999px; flex: none; background: color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); box-shadow: 0 1px 2px rgba(0, 0, 0, .65); }
+.dsh-lm-ctx-tick-dot { width: 5px; height: 5px; margin: 8px 0 0; border-radius: 999px; flex: none; background: color-mix(in srgb, var(--dsw-alias-label-primary) 34%, transparent); box-shadow: 0 1px 2px rgba(0, 0, 0, .65); }
 .dsh-lm-ctx-tick.is-on .dsh-lm-ctx-tick-dot { background: var(--dsw-alias-link); }
-.dsh-lm-ctx-tick.is-current .dsh-lm-ctx-tick-dot { width: 9px; height: 9px; margin: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-link) 30%, transparent), 0 1px 2px rgba(0, 0, 0, .65); }
+.dsh-lm-ctx-tick.is-current .dsh-lm-ctx-tick-dot { width: 9px; height: 9px; margin: 6px 0 0; background: var(--dsw-alias-link); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-link) 30%, transparent), 0 1px 3px rgba(0, 0, 0, .65); }
 .dsh-lm-ctx-tick.is-ext .dsh-lm-ctx-tick-dot { background: var(--dsw-alias-state-warn-primary); }
-.dsh-lm-ctx-tick-label { white-space: nowrap; }
+.dsh-lm-ctx-tick.is-ext.is-on .dsh-lm-ctx-tick-dot { background: var(--dsw-alias-state-warn-primary); }
+.dsh-lm-ctx-tick-label { margin-top: 5px; white-space: nowrap; }
 .dsh-lm-ctx-tick-btn:hover .dsh-lm-ctx-tick-label, .dsh-lm-ctx-tick.is-current .dsh-lm-ctx-tick-label { color: var(--dsw-alias-link); }
-.dsh-lm-ctx-tick.is-ext .dsh-lm-ctx-tick-label { color: var(--dsw-alias-state-warn-primary); }
+.dsh-lm-ctx-tick.is-ext .dsh-lm-ctx-tick-label, .dsh-lm-ctx-tick.is-ext.is-current .dsh-lm-ctx-tick-label { color: var(--dsw-alias-state-warn-primary); }
 .dsh-lm-ctx-tick:disabled { cursor: not-allowed; opacity: .5; }
 .dsh-lm-ctx-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .dsh-lm-ctx-custom { display: inline-flex; align-items: center; gap: 6px; }
@@ -2341,6 +2347,10 @@ const LOCAL_MODELS_MODULE = {
           }
         }
         const ctxBelowMaxTokens = draftValue !== null && model.maxTokens !== null && draftValue <= model.maxTokens + 1024
+        const fillPct = Math.max(0, Math.min(100, (sliderPos / (CONTEXT_TIERS.length - 1)) * 100))
+        const extPct = nativeTierIndex >= 0 && nativeTierIndex < CONTEXT_TIERS.length - 1
+          ? Math.max(0, Math.min(100, (1 - nativeTierIndex / (CONTEXT_TIERS.length - 1)) * 100))
+          : 0
         // 拖动/自定义时按未保存的上下文实时折算预算：权重与运行预留不变，KV 按每 token 成本线性缩放。
         const previewBudget = (() => {
           if (!budgetInfo || kvPerToken === null || draftValue === null) return budgetInfo
@@ -2566,6 +2576,14 @@ const LOCAL_MODELS_MODULE = {
             h(
               'div',
               { className: 'dsh-lm-ctx-rail' },
+              h(
+                'div',
+                { className: 'dsh-lm-ctx-track', 'aria-hidden': 'true' },
+                h('div', { className: 'dsh-lm-ctx-fill', 'data-role': 'ctx-track-fill', style: { width: Math.round(fillPct) + '%' } }),
+                extPct > 0
+                  ? h('div', { className: 'dsh-lm-ctx-ext', 'data-role': 'ctx-ext-zone', style: { width: Math.round(extPct) + '%' } })
+                  : null,
+              ),
               h('input', {
                 id: 'local-models-ctx-' + model.key,
                 type: 'range',

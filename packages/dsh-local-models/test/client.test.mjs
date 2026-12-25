@@ -2443,12 +2443,23 @@ test('上下文档位轨道：18 档、锚点刻度、原生上下文徽标、�
   assert.equal(findAll(ctxBlock, (n) => n.props && n.props.className === 'dsh-lm-ctx-rail').length, 1, '刻度与滑块在同一轨道容器内')
   assert.match(clientSource, /\.dsh-lm-ctx-tick \{[^}]*position: absolute/)
   assert.match(clientSource, /\.dsh-lm-ctx-tick-dot \{[^}]*box-shadow/)
-  assert.match(clientSource, /\.dsh-lm-range \{[^}]*drop-shadow/)
+  assert.match(clientSource, /\.dsh-lm-ctx-track \{[^}]*inset 0 1px 2px/)
+  assert.match(clientSource, /\.dsh-lm-range::-webkit-slider-thumb \{[^}]*box-shadow/)
+  // 轨道上有蓝色已选段与超出原生区段的琥珀色斜纹
+  const fill = findAll(ctxBlock, (n) => n.props && n.props['data-role'] === 'ctx-track-fill')[0]
+  const ext = findAll(ctxBlock, (n) => n.props && n.props['data-role'] === 'ctx-ext-zone')[0]
+  assert.ok(fill && fill.props.style.width.endsWith('%'))
+  assert.ok(ext && ext.props.style.width.endsWith('%'))
+  assert.equal(fill.props.style.width, Math.round((CONTEXT_TIERS.indexOf(32768) / 17) * 100) + '%')
+  assert.equal(ext.props.style.width, Math.round((1 - 14 / 17) * 100) + '%', '原生 256K 之后 3 档为扩展区')
+  assert.match(clientSource, /\.dsh-lm-ctx-ext \{[^}]*repeating-linear-gradient/)
 
   // 推荐最大：按空闲显存 7412、权重 3724、KV 1012@32K、预留 504 反推 → 96K
   buttonByText(detail(), '推荐最大').props.onClick()
   await flush()
   assert.equal(ctxTokens(tree()), 98304)
+  const fillAfter = findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-track-fill')[0]
+  assert.equal(fillAfter.props.style.width, Math.round((CONTEXT_TIERS.indexOf(98304) / 17) * 100) + '%')
 
   // 超过原生上下文时给出警告
   callContextChange(input(), 524288)
