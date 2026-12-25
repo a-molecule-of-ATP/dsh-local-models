@@ -1132,6 +1132,19 @@ const LOCAL_MODELS_MODULE = {
 
     /** 显存预算块（纯渲染函数，直接调用而非组件）。四段：权重 / KV / 计算与运行 / 安全余量。 */
     function renderBudget(budget, contextWindow, onApplySuggestion) {
+      if (budget && budget.running === true) {
+        return h(
+          'div',
+          { className: 'dsh-lm-budget', 'data-role': 'budget-running' },
+          h(
+            'div',
+            { className: 'dsh-lm-row' },
+            h('span', { className: 'dsh-lm-label' }, '显存预算'),
+            pill('运行中 · 不做预计', 'neutral'),
+          ),
+          h('div', { className: 'dsh-lm-muted' }, budget.note || '模型已在运行，显存由 llama-server 实际占用；停止后再估算启动预算。'),
+        )
+      }
       if (!budget || budget.estimatedMiB === null || budget.estimatedMiB === undefined) {
         return h('div', { className: 'dsh-lm-budget' },
           h('div', { className: 'dsh-lm-muted' }, '显存预算：' + ((budget && budget.note) || '暂时无法估算')))
@@ -2517,7 +2530,7 @@ const LOCAL_MODELS_MODULE = {
         const ctxBelowMaxTokens = draftValue !== null && model.maxTokens !== null && draftValue !== null && draftValue <= model.maxTokens + 1024
         // 拖动/悬停时按未保存的上下文实时折算预算：权重与计算/运行/安全余量不变，KV 按每 token 成本线性缩放。
         const previewBudget = (() => {
-          if (!budgetInfo || kvPerToken === null || draftValue === null) return budgetInfo
+          if (!budgetInfo || budgetInfo.running === true || kvPerToken === null || draftValue === null) return budgetInfo
           if (budgetInfo.freeMiB === null || budgetInfo.freeMiB === undefined) return budgetInfo
           const kvMiB = Math.ceil(kvPerToken * draftValue)
           const weightsMiB = finiteNumber(budgetInfo.weightsMiB) ?? 0
@@ -3551,7 +3564,9 @@ const LOCAL_MODELS_MODULE = {
               const stateLabel = RUNTIME_LABELS[model.runtime.state] || (model.runtime.state ? model.runtime.state : '未知')
               const stateTone = RUNTIME_TONES[model.runtime.state] || 'neutral'
               const estimated = model.budget ? finiteNumber(model.budget.estimatedMiB) : null
-              const budgetLabel = estimated !== null ? '预计 ' + estimated + ' MiB' : '显存未知'
+              const budgetLabel = model.budget && model.budget.running === true
+                ? '运行中 · 不做预计'
+                : (estimated !== null ? '预计 ' + estimated + ' MiB' : '显存未知')
               const fits = model.budget ? model.budget.fits : null
               return h(
                 'button',

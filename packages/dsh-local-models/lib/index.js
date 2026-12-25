@@ -171,17 +171,38 @@ export function apply(ctx, config) {
           toolPresets: cfg.toolPresets ?? [],
           sectionPresets: cfg.sectionPresets ?? [],
         },
-        models: cfg.models.map((model) => ({
-          ...model,
-          mmprojExists: fileExists(model.mmproj),
-          nativeContextLength: nativeContextLengthOf(model),
-          budget: {
-            ...estimateModelVram(model, basis.gpu, { calibration }),
-            basisFreeMiB: basis.basisFreeMiB,
-            liveFreeMiB: basis.liveFreeMiB,
-          },
-          runtime: runtimes[model.id] ?? supervisor.snapshot(model.id),
-        })),
+        models: cfg.models.map((model) => {
+          const runtime = runtimes[model.id] ?? supervisor.snapshot(model.id)
+          const isActive = runningModelId === model.id ||
+            runtime.state === 'running' || runtime.state === 'starting' || runtime.state === 'stopping'
+          // 运行中模型已由 llama-server 实际占用显存（已在 nvidia-smi 实时空闲里扣除），
+          // 不再套用「全量 offload 静态估算 vs 实时空闲」的启动预算判定，避免假超限。
+          const budget = isActive
+            ? {
+                running: true,
+                estimatedMiB: null,
+                fits: null,
+                strictFits: null,
+                headroomMiB: null,
+                fitContextWindow: null,
+                suggestedContextWindow: null,
+                freeMiB: gpu?.freeMiB ?? null,
+                totalMiB: gpu?.totalMiB ?? null,
+                note: '模型运行中，显存由 llama-server 实际占用；停止后再按实时空闲估算启动预算。',
+              }
+            : {
+                ...estimateModelVram(model, basis.gpu, { calibration }),
+                basisFreeMiB: basis.basisFreeMiB,
+                liveFreeMiB: basis.liveFreeMiB,
+              }
+          return {
+            ...model,
+            mmprojExists: fileExists(model.mmproj),
+            nativeContextLength: nativeContextLengthOf(model),
+            budget,
+            runtime,
+          }
+        }),
       }
     },
 
