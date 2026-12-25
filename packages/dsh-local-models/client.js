@@ -154,6 +154,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-model-tile.is-over { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, var(--dsw-alias-border-l2)); }
 .dsh-lm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px; padding: 2px 0 0; }
 .dsh-lm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dsh-lm-adv-grid .dsh-lm-field > .dsh-lm-muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 16px; min-height: 16px; }
 .dsh-lm-field.wide { grid-column: 1 / -1; }
 .dsh-lm-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
 .dsh-lm-check input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 0; flex: none; border-radius: 4px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
@@ -170,7 +171,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-link); }
 .dsh-lm-fill.danger { background: var(--dsw-alias-state-error-primary); }
 .dsh-lm-fill.neutral { background: var(--dsw-alias-label-secondary); }
-.dsh-lm-adv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 14px; padding: 2px 0 0; }
+.dsh-lm-adv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 14px; padding: 2px 0 0; align-items: start; }
 .dsh-lm-adv-block { display: flex; flex-direction: column; gap: 8px; grid-column: 1 / -1; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, transparent); }
 .dsh-lm-adv-block-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dsh-lm-adv-tokens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
@@ -1049,10 +1050,11 @@ const LOCAL_MODELS_MODULE = {
         onChange({ ...form, [key]: value })
       }
       const prefix = 'local-models-adv-' + model.key + '-'
-      const field = (label, id, control) =>
-        h('label', { key: id, className: 'dsh-lm-field' }, h('span', { className: 'dsh-lm-muted' }, label), control)
-      const fieldSelect = (label, id, control) =>
-        h('div', { key: id, className: 'dsh-lm-field' }, h('span', { className: 'dsh-lm-muted' }, label), control)
+      // 标签保持单行省略，范围/步进等补充说明放 title 悬浮提示，避免同排输入框因标签换行而下沉。
+      const field = (label, id, control, hint) =>
+        h('label', { key: id, className: 'dsh-lm-field', title: hint || label }, h('span', { className: 'dsh-lm-muted' }, label), control)
+      const fieldSelect = (label, id, control, hint) =>
+        h('div', { key: id, className: 'dsh-lm-field', title: hint || label }, h('span', { className: 'dsh-lm-muted' }, label), control)
       const disabled = (extra) => busyAny || extra === true
       const numberInput = (key, min, max, step, extraDisabled, title) =>
         h('input', {
@@ -1135,13 +1137,13 @@ const LOCAL_MODELS_MODULE = {
         h(
           'div',
           { className: 'dsh-lm-adv-grid' },
-          field('显示名', prefix + 'name', textInput('name')),
-          field('最大输出 tokens（256–32768，步进 256）', prefix + 'maxTokens', numberInput('maxTokens', 256, 32768, 256, false, '范围 256–32768，步进 256，默认 4096')),
-          field(form.fit ? 'GPU 层数 -ngl（已由 --fit 接管）' : 'GPU 层数 -ngl（0–99，99=全部）', prefix + 'ngl', numberInput('ngl', 0, 99, 1, form.fit, form.fit ? '已开启自动显存适配 --fit，此项已禁用' : '范围 0–99，默认 99')),
-          field('并行槽数 -np（1–16）', prefix + 'parallel', numberInput('parallel', 1, 16, 1, false, '范围 1–16，默认 1')),
-          fieldSelect('思考模式', prefix + 'thinking', selectInput('thinking', THINKING_OPTIONS)),
-          fieldSelect('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', '开启'], ['off', '关闭'], ['auto', '自动']])),
-          fieldSelect('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']])),
+          field('显示名', prefix + 'name', textInput('name'), '模型显示名称'),
+          field('最大输出 tokens', prefix + 'maxTokens', numberInput('maxTokens', 256, 32768, 256, false, '范围 256–32768，步进 256，默认 4096'), '范围 256–32768，步进 256，默认 4096'),
+          field(form.fit ? 'GPU 层数 -ngl（已由 --fit 接管）' : 'GPU 层数 -ngl', prefix + 'ngl', numberInput('ngl', 0, 99, 1, form.fit, form.fit ? '已开启自动显存适配 --fit，此项已禁用' : '范围 0–99，99=全部，默认 99'), form.fit ? '已开启自动显存适配 --fit，此项已禁用' : '范围 0–99，99=全部，默认 99'),
+          field('并行槽数 -np', prefix + 'parallel', numberInput('parallel', 1, 16, 1, false, '范围 1–16，默认 1'), '范围 1–16，默认 1'),
+          fieldSelect('思考模式', prefix + 'thinking', selectInput('thinking', THINKING_OPTIONS), '可切换 / 始终思考 / 不思考'),
+          fieldSelect('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', '开启'], ['off', '关闭'], ['auto', '自动']]), '开启 / 关闭 / 自动，默认开启'),
+          fieldSelect('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']]), 'q8_0 省显存 / f16 更高质量'),
           h('div', { key: prefix + 'fit', className: 'dsh-lm-field' },
             h('span', { className: 'dsh-lm-muted' }, '显存适配'),
             checkbox('fit', '自动显存适配 --fit'),
