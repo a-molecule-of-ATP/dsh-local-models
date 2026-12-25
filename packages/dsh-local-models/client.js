@@ -1153,9 +1153,6 @@ const LOCAL_MODELS_MODULE = {
       const segPct = (part) => Math.min(100, Math.max(0, (part / scale) * 100))
       const canSuggest = budget.fits === false && budget.suggestedContextWindow &&
         budget.suggestedContextWindow !== contextWindow
-      const liveFree = finiteNumber(budget.liveFreeMiB)
-      const basisFree = finiteNumber(budget.basisFreeMiB)
-      const showBasisNote = liveFree !== null && basisFree !== null && liveFree !== basisFree
       const runtimeParts = []
       const driver = finiteNumber(budget.driverMiB)
       const compute = finiteNumber(budget.computeMiB)
@@ -1174,7 +1171,7 @@ const LOCAL_MODELS_MODULE = {
           h('button', {
             type: 'button',
             className: 'dsh-lm-hint',
-            title: '按没有本地模型运行时的空闲显存估算：权重 + KV + 计算与运行开销（驱动 / 计算缓冲 / 视觉）+ 安全余量（WDDM 约 8%）。未实测校准时启动判定含约 2.5% 显存容差，首次启动后按 llama-server 日志实测校准。切换模型时会先停止当前模型，再启动新模型。',
+            title: '按当前实时空闲显存估算：权重 + KV + 计算与运行开销（驱动 / 计算缓冲 / 视觉）+ 安全余量（WDDM 约 8%）。运行中 llama-server 的占用已从实时空闲扣除，不再加回；切换模型时会先停旧模型，再重新探测实时空闲并校验。未实测校准时启动判定含约 2.5% 显存容差，首次启动后按 llama-server 日志实测校准。',
             'aria-label': '显存预算按空闲显存基线估算',
           }, 'i'),
           pill(statusLabel, tone),
@@ -1203,9 +1200,6 @@ const LOCAL_MODELS_MODULE = {
             ' · 安全余量 ' + (budget.safetyMiB ?? '?') + ' MiB' +
             (budget.architectureNote ? ' · ' + budget.architectureNote : ''),
         ),
-        showBasisNote
-          ? h('div', { className: 'dsh-lm-muted' }, '实时空闲 ' + liveFree + ' MiB，已加回当前运行模型占用 ' + (basisFree - liveFree) + ' MiB')
-          : null,
         budget.note
           ? h('div', { className: budget.fits === false ? 'dsh-lm-error-text' : 'dsh-lm-warn-text' }, budget.note)
           : null,

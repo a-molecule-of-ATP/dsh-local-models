@@ -882,7 +882,8 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   // 预算的 i 提示说明了空闲显存口径
   const hints = findAll(detail, (node) => node.props && node.props['aria-label'] === '显存预算按空闲显存基线估算')
   assert.equal(hints.length, 1)
-  assert.match(hints[0].props.title, /没有本地模型运行时的空闲显存/)
+  assert.match(hints[0].props.title, /按当前实时空闲显存估算/)
+  assert.match(hints[0].props.title, /不再加回/)
 
   // 白名单两卡
   const toolCard = cardById(tree, 'local-models-tools-card')
@@ -1447,23 +1448,25 @@ test('清单为空：显示两处提示、默认勾选项进入“已失效”�
   assert.match(client.text(), /尚未采集到工具清单，无法应用预设/)
 })
 
-test('显存预算：展示空闲基线与实时空闲差异说明', async () => {
+test('显存预算：按实时空闲显示，不重复加回运行中模型占用', async () => {
   const client = await bootClient({
     beforeLoad({ controls }) {
       const model = controls.db.models[0]
       model.budget = {
         ...model.budget,
-        freeMiB: 9000,
-        basisFreeMiB: 9000,
-        liveFreeMiB: 3000,
-        fits: true,
+        freeMiB: 5690,
+        basisFreeMiB: 5690,
+        liveFreeMiB: 5690,
+        fits: false,
         estimatedMiB: 6559,
+        note: '预计超出空闲显存 869 MiB',
       }
     },
   })
   const detail = textOf(cardById(client.tree(), 'local-models-detail'))
-  assert.match(detail, /预计 6559 MiB \/ 空闲 9000 MiB \/ 总计 8188 MiB/)
-  assert.match(detail, /实时空闲 3000 MiB，已加回当前运行模型占用 6000 MiB/)
+  assert.match(detail, /预计 6559 MiB \/ 空闲 5690 MiB \/ 总计 8188 MiB/)
+  assert.equal(detail.includes('已加回当前运行模型占用'), false)
+  assert.match(detail, /超出空闲显存/)
 })
 
 test('读取失败与异常 state：显示错误提示、连接中断标记，不白屏', async () => {
@@ -2129,6 +2132,12 @@ test('显存实时性：聚焦/可见/手动刷新强制重探测并防抖；前
   assert.ok(serverSource.includes('ERROR_CODES.MMPROJ_MISSING'))
   assert.match(clientSource, /serverErrorText\(ERROR_CODES\.MMPROJ_MISSING\)/)
   assert.match(clientSource, /attachErrorInfo/)
+  // 启动前必须先停旧模型，再按停完后的实时空闲显存校验，避免运行中模型占用被算两份
+  assert.ok(
+    serverSource.indexOf('await stopOtherModels(id)') < serverSource.indexOf('estimateModelVram(model, await detectGpu({ force: true })'),
+    'start() 先停旧模型再实时探测校验',
+  )
+  assert.equal(serverSource.includes('idleFreeMiB'), false, '不再把运行中模型估算占用加回空闲')
 })
 
 test('部分保存失败：save-model 成功、save-settings 失败时提示部分失败并保留白名单草稿', async () => {

@@ -144,11 +144,10 @@ export function apply(ctx, config) {
           return null
         }
       }
-      // 预算按“没有本地模型运行时的空闲显存”估算：切换模型会先停旧再起新。
-      // 只把本插件正在运行的模型占用加回；gpu 顶层仍保留实时值供引擎卡展示。
-      const runningModel = runningModelId ? cfg.models.find((model) => model.id === runningModelId) : undefined
+      // 预算一律按当前实时空闲显存估算：运行中 llama-server 的占用已在 nvidia-smi 中扣过，
+      // 不再加回估算占用；切换模型时先停旧，再重新探测实时空闲校验。
       const calibration = readCalibration()
-      const basis = budgetBasis(gpu, runningModel ?? null, { calibration })
+      const basis = budgetBasis(gpu)
       return {
         version: 1,
         errorCodes: ERROR_CODES,
@@ -198,17 +197,22 @@ export function apply(ctx, config) {
         }
         if (!exists) throw localModelsError(ERROR_CODES.MMPROJ_MISSING)
       }
-      // 显存不足时直接拒绝启动，提示先降配；避免进程起来后刚加载权重就 OOM。
+      // 切换模型时先停掉其它运行中的模型，再按停完后的实时空闲显存校验；
+      // 若顺序颠倒，运行中模型占用的显存会被算进「空闲不足」，导致连重启当前模型都被误拒。
+      await stopOtherModels(id)
       const calibration = readCalibration()
-      const basis = budgetBasis(await detectGpu({ force: true }), null, { calibration })
-      const estimate = estimateModelVram(model, basis.gpu, { calibration })
+      let estimate = estimateModelVram(model, await detectGpu({ force: true }), { calibration })
+      if (estimate.fits === false) {
+        // 进程退出后显存释放可能有短暂延迟，等 400ms 再强制重探测一次。
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        estimate = estimateModelVram(model, await detectGpu({ force: true }), { calibration })
+      }
       if (estimate.fits === false) {
         throw localModelsError(ERROR_CODES.VRAM_INSUFFICIENT, {
           estimatedMiB: estimate.estimatedMiB,
           freeMiB: estimate.freeMiB,
         })
       }
-      await stopOtherModels(id)
       lastUsed.set(id, Date.now())
       return supervisor.start(model)
     },

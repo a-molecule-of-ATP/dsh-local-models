@@ -411,45 +411,13 @@ export function parseLlamaServerLog(text) {
 }
 
 /**
- * 空闲显存基线：切换本地模型时会先停掉当前模型，因此做预算/建议上下文时应把
- * 本插件自己正在运行的模型估算占用加回空闲值；其他程序占用仍照常扣除。
- * gpu 缺字段或非法时返回 null，由调用方降级。
+ * 预算基准一律取实时空闲显存：运行中 llama-server 的占用已经反映在 nvidia-smi 的 free 里，
+ * 绝不再把运行中模型的估算占用加回（否则会出现「计算两份」并虚增空闲）。
+ * 切换模型时先停旧模型，停完后再强制重探测实时空闲并校验，保证面板与启动同口径。
  */
-export function idleFreeMiB(gpu, runningFootprintMiB = 0) {
-  const total = Number(gpu?.totalMiB)
-  const free = Number(gpu?.freeMiB)
-  if (!Number.isFinite(total) || !Number.isFinite(free) || total <= 0) return null
-  const safeFree = Math.min(total, Math.max(0, free))
-  const footprint = Number(runningFootprintMiB)
-  const usedByLocal = Number.isFinite(footprint) && footprint > 0 ? footprint : 0
-  return Math.round(Math.min(total, safeFree + usedByLocal))
-}
-
-/**
- * 计算预算基准：把 runningModel（本插件托管的运行中模型）的估算占用加回空闲显存。
- * 返回的 gpu 仅用于 estimateModelVram；界面引擎卡仍应展示实时 gpu。
- */
-export function budgetBasis(gpu, runningModel = null, options = {}) {
+export function budgetBasis(gpu) {
   const liveFreeMiB = gpu?.freeMiB ?? null
-  if (!gpu) {
-    return { gpu: null, basisFreeMiB: null, liveFreeMiB, runningFootprintMiB: 0 }
-  }
-  let runningFootprintMiB = 0
-  if (runningModel) {
-    const footprint = estimateModelVram(
-      runningModel,
-      { ...gpu, freeMiB: gpu?.totalMiB ?? 0 },
-      { calibration: options?.calibration },
-    )
-    runningFootprintMiB = Number(footprint?.estimatedMiB) || 0
-  }
-  const basisFreeMiB = idleFreeMiB(gpu, runningFootprintMiB)
-  return {
-    gpu: basisFreeMiB === null ? gpu : { ...gpu, freeMiB: basisFreeMiB },
-    basisFreeMiB,
-    liveFreeMiB,
-    runningFootprintMiB,
-  }
+  return { gpu, basisFreeMiB: liveFreeMiB, liveFreeMiB, runningFootprintMiB: 0 }
 }
 
 function fileBytes(file) {
