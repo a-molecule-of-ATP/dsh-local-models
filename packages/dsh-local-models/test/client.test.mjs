@@ -2424,7 +2424,7 @@ test('上下文档位轨道：18 档、锚点刻度、原生上下文徽标、�
   assert.ok(textOf(detail()).includes('原生 256K'), '标题行显示原生上下文徽标')
   assert.match(roleText(tree(), 'ctx-range-note'), /档位 6\/18（4K–1M）/)
   assert.ok(textOf(detail()).includes('推荐最大'))
-  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-kv-note').length, 0, '未改动时不重复显示 KV 预估（上方预算条已展示）')
+  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note').length, 0, '未改动时不重复显示 KV 预估（上方预算条已展示）')
   assert.match(roleText(tree(), 'ctx-recommend-note'), /按空闲显存推荐最大/)
 
   // 不再有独立快捷按钮行；轨道下锚点刻度可点击跳档
@@ -2437,7 +2437,7 @@ test('上下文档位轨道：18 档、锚点刻度、原生上下文徽标、�
   await flush()
   assert.equal(ctxTokens(tree()), 16384)
   assert.equal(Number(input().props.value), CONTEXT_TIERS.indexOf(16384))
-  assert.match(roleText(tree(), 'ctx-kv-note'), /未保存预估：当前档 KV 约 506 MiB/)
+  assert.match(roleText(tree(), 'ctx-preview-note'), /未保存预估：按未保存的上下文 16K（16,384）计算，KV 约 506 MiB/)
 
   // 18 个刻度点落在轨道上（点与标签同一元素，避免错位），超出原生范围的标 is-ext
   const dots = findAll(ctxBlock, (n) => n.props && n.props.className && String(n.props.className).split(' ').includes('dsh-lm-ctx-tick'))
@@ -2581,9 +2581,13 @@ test('上下文拖动时显存预算条实时更新（未保存也按新档位�
   await flush()
   // KV 1012 MiB @32K → 2024 MiB @64K；预计 3724 + 2024 + 504 = 6252
   assert.match(textOf(detail()), /预计 6252 MiB/)
-  assert.match(roleText(tree(), 'ctx-kv-note'), /未保存预估：当前档 KV 约 2024 MiB/)
-  const note = findAll(detail(), (n) => n.props && n.props['data-role'] === 'budget-preview-note')[0]
-  assert.match(textOf(note), /按未保存的上下文 64K（65,536）实时预估/)
+  assert.match(roleText(tree(), 'ctx-preview-note'), /KV 约 2024 MiB/)
+  const note = findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note')[0]
+  assert.match(textOf(note), /按未保存的上下文 64K（65,536）/)
+  // 拖动时不得在滑块上方新增行推动滑块：预估说明放在轨道下方固定槽位，标题行不换行
+  assert.match(clientSource, /\.dsh-lm-ctx-head \{[^}]*flex-wrap: nowrap[^}]*min-height: 24px/)
+  assert.match(clientSource, /\.dsh-lm-ctx-preview \{[^}]*min-height: 17px/)
+  assert.equal(clientSource.includes('budget-preview-note'), false, '不再在预算与滑块之间插入额外行')
 
   // 拖到超限档位：预算块即时变红并提示超出空闲
   callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), 1048576)
@@ -2594,5 +2598,5 @@ test('上下文拖动时显存预算条实时更新（未保存也按新档位�
   // 保存后标注消失（预算已按新值落盘）
   buttonByText(detail(), '保存').props.onClick()
   await flush()
-  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'budget-preview-note').length, 0)
+  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note').length, 0)
 })

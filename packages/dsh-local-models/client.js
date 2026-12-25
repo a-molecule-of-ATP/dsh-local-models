@@ -178,7 +178,8 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-adv-tokens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .dsh-lm-input:disabled { opacity: .5; cursor: not-allowed; }
 .dsh-lm-ctx { display: flex; flex-direction: column; gap: 7px; }
-.dsh-lm-ctx-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dsh-lm-ctx-head { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-height: 24px; }
+.dsh-lm-ctx-preview { min-height: 17px; line-height: 17px; font-size: 12px; }
 .dsh-lm-ctx-title { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .dsh-lm-ctx-info { cursor: help; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .dsh-lm-ctx-value { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -2466,9 +2467,6 @@ const LOCAL_MODELS_MODULE = {
               setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(suggested) }))
             }
           }),
-          changed && previewBudget && previewBudget !== budgetInfo
-            ? h('div', { className: 'dsh-lm-muted', 'data-role': 'budget-preview-note' }, '以上预算按未保存的上下文 ' + formatContext(draftValue) + '（' + formatTokens(draftValue) + '）实时预估，保存后生效。')
-            : null,
           fitsFalse
             ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'budget-over' }, overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB) + ' 可点击上方建议上下文降低占用后保存，或换更小模型。')
             : null,
@@ -2636,6 +2634,18 @@ const LOCAL_MODELS_MODULE = {
             ),
             h(
               'div',
+              { className: 'dsh-lm-muted dsh-lm-ctx-preview', 'aria-live': 'polite' },
+              changed && estKvMiB !== null && estTotalMiB !== null && budgetInfo && budgetInfo.freeMiB !== null
+                ? h(
+                    'span',
+                    { 'data-role': 'ctx-preview-note' },
+                    '未保存预估：按未保存的上下文 ' + formatContext(draftValue) + '（' + formatTokens(draftValue) + '）计算，KV 约 ' + estKvMiB +
+                      ' MiB · 总预计 ' + estTotalMiB + ' / 空闲 ' + budgetInfo.freeMiB + ' MiB；保存后生效。',
+                  )
+                : null,
+            ),
+            h(
+              'div',
               { className: 'dsh-lm-ctx-foot' },
               h(
                 'span',
@@ -2644,13 +2654,6 @@ const LOCAL_MODELS_MODULE = {
                   ? '档位 ' + (currentTierIndex + 1) + '/' + CONTEXT_TIERS.length + '（' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '）'
                   : (draftIsCustom ? '自定义值 · 不在 18 档内' : '未设置'),
               ),
-              changed && estKvMiB !== null && estTotalMiB !== null && budgetInfo.freeMiB !== null
-                ? h(
-                    'span',
-                    { className: 'dsh-lm-muted', 'data-role': 'ctx-kv-note' },
-                    '未保存预估：当前档 KV 约 ' + estKvMiB + ' MiB · 总预计 ' + estTotalMiB + ' / 空闲 ' + budgetInfo.freeMiB + ' MiB',
-                  )
-                : null,
               recommendedTier !== null
                 ? h(
                     'span',
