@@ -5,7 +5,7 @@ import { createAdapter, PROVIDER_ID } from './adapter.js'
 import { createBridgeRoutes } from './bridge.js'
 import { readCatalog } from './catalog.js'
 import { detectGpu } from './gpu.js'
-import { budgetBasis, estimateModelVram } from './gguf.js'
+import { budgetBasis, estimateModelVram, readGgufMetadata } from './gguf.js'
 import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
 import { listEngineBackends } from './engine-plans.js'
@@ -105,6 +105,18 @@ export function apply(ctx, config) {
           return false
         }
       }
+      // 读取 GGUF 元数据里的原生上下文长度（如 qwen3.5-4b 的 262144），用于界面标注，不影响已保存配置。
+      const nativeContextLengthOf = (model) => {
+        try {
+          if (typeof model.gguf !== 'string' || model.gguf.trim().length === 0) return null
+          if (!fs.existsSync(model.gguf)) return null
+          const meta = readGgufMetadata(model.gguf)
+          const value = Number(meta?.contextLength)
+          return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null
+        } catch {
+          return null
+        }
+      }
       // 预算按“没有本地模型运行时的空闲显存”估算：切换模型会先停旧再起新。
       // 只把本插件正在运行的模型占用加回；gpu 顶层仍保留实时值供引擎卡展示。
       const runningModel = runningModelId ? cfg.models.find((model) => model.id === runningModelId) : undefined
@@ -135,6 +147,7 @@ export function apply(ctx, config) {
         models: cfg.models.map((model) => ({
           ...model,
           mmprojExists: fileExists(model.mmproj),
+          nativeContextLength: nativeContextLengthOf(model),
           budget: {
             ...estimateModelVram(model, basis.gpu),
             basisFreeMiB: basis.basisFreeMiB,

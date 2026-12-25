@@ -62,7 +62,7 @@ const LOCAL_MODELS_MODULE = {
     ]
     const THINKING_LABELS = Object.fromEntries(THINKING_OPTIONS)
     // 与后端 store.js validateModel 的 2048–1048576 对齐；离散档位，显存预算负责拦截超限启动。
-    const CONTEXT_TIERS = [2048, 4096, 8192, 16384, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576]
+    const CONTEXT_TIERS = [2048, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576]
     const CONTEXT_MIN = CONTEXT_TIERS[0]
     const CONTEXT_MAX = CONTEXT_TIERS[CONTEXT_TIERS.length - 1]
     const CONTEXT_QUICK = [4096, 8192, 16384, 32768, 65536, 131072, 262144]
@@ -175,7 +175,8 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-adv-block-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dsh-lm-adv-tokens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .dsh-lm-input:disabled { opacity: .5; cursor: not-allowed; }
-.dsh-lm-range { width: 200px; height: 20px; margin: 0; accent-color: var(--dsw-alias-link); cursor: pointer; }
+.dsh-lm-ctx { display: flex; flex-direction: column; gap: 6px; }
+.dsh-lm-range { width: 360px; max-width: 100%; height: 20px; margin: 0; accent-color: var(--dsw-alias-link); cursor: pointer; }
 .dsh-lm-range:disabled { opacity: .5; cursor: not-allowed; }
 .dsh-lm-ctx-value { min-width: 118px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dsh-lm-btn.is-on { border-color: var(--dsw-alias-link); color: var(--dsw-alias-link); }
@@ -544,6 +545,7 @@ const LOCAL_MODELS_MODULE = {
         vision: source.vision === true,
         thinking: asString(source.thinking),
         contextWindow: finiteNumber(source.contextWindow),
+        nativeContextLength: finiteNumber(source.nativeContextLength),
         maxTokens: finiteNumber(source.maxTokens),
         ngl: finiteNumber(source.ngl),
         fit: source.fit === true,
@@ -2238,6 +2240,8 @@ const LOCAL_MODELS_MODULE = {
         const draftValue = normalizeContextWindow(draft)
         const tierIndex = contextTierIndex(draft)
         const changed = draft.trim() !== configuredText
+        const nativeContext = model.nativeContextLength === null || model.nativeContextLength === undefined ? null : Number(model.nativeContextLength)
+        const overNative = nativeContext !== null && draftValue !== null && draftValue > nativeContext
         const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
         const fitsFalse = !!(model.budget && model.budget.fits === false)
         const mmprojMissing = !!(model.vision === true && model.mmprojExists === false && model.raw && model.raw.mmproj)
@@ -2338,50 +2342,78 @@ const LOCAL_MODELS_MODULE = {
             : null,
           h(
             'div',
-            { className: 'dsh-lm-row' },
-            h('label', { className: 'dsh-lm-label', htmlFor: 'local-models-ctx-' + model.key }, '上下文 (-c)'),
-            h('input', {
-              id: 'local-models-ctx-' + model.key,
-              type: 'range',
-              step: 1,
-              min: 0,
-              max: CONTEXT_TIERS.length - 1,
-              value: String(tierIndex),
-              title: '拖动选择档位；固定档位 ' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX),
-              'aria-label': '上下文长度档位',
-              'aria-valuetext': draftValue === null ? '' : formatContext(draftValue) + '（' + draftValue + '）',
-              className: 'dsh-lm-range' + (busyAny ? ' is-disabled' : ''),
-              disabled: busyAny,
-              onChange: (event) => {
-                const index = Number(event && event.target ? event.target.value : NaN)
-                const tier = Number.isInteger(index) && CONTEXT_TIERS[index] !== undefined ? CONTEXT_TIERS[index] : draftValue
-                if (tier !== null && tier !== undefined) {
-                  setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(tier) }))
-                }
-              },
-            }),
+            { className: 'dsh-lm-ctx' },
             h(
-              'span',
-              { className: 'dsh-lm-label dsh-lm-ctx-value', 'data-role': 'ctx-value' },
-              draftValue === null
-                ? '未设'
-                : formatContext(draftValue) + '（' + draftValue + '）',
+              'div',
+              { className: 'dsh-lm-row' },
+              h('label', { className: 'dsh-lm-label', htmlFor: 'local-models-ctx-' + model.key }, '上下文 (-c)'),
+              h(
+                'span',
+                { className: 'dsh-lm-label dsh-lm-ctx-value', 'data-role': 'ctx-value' },
+                draftValue === null
+                  ? '未设'
+                  : formatContext(draftValue) + '（' + draftValue + '）',
+              ),
+              h(
+                'span',
+                { className: 'dsh-lm-muted', 'data-role': 'ctx-native' },
+                nativeContext === null
+                  ? '原生上下文：未知'
+                  : '原生上下文 ' + formatContext(nativeContext) + '（' + nativeContext + '）',
+              ),
+              changed
+                ? uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
+                    variant: 'primary',
+                    disabled: busyAny,
+                    title: '保存上下文长度到配置',
+                  })
+                : null,
+              runtime.contextWindow !== null
+                ? h('span', { className: 'dsh-lm-muted' }, '实际 -c：' + runtime.contextWindow)
+                : null,
             ),
-            ...CONTEXT_QUICK.map((preset) =>
-              uiButton(formatContext(preset), () => {
-                setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(preset) }))
-              }, { small: true, disabled: busyAny, active: draftValue === preset, title: '设为 ' + preset }),
+            h(
+              'div',
+              { className: 'dsh-lm-row' },
+              h('span', { className: 'dsh-lm-muted' }, '快捷档'),
+              ...CONTEXT_QUICK.map((preset) =>
+                uiButton(formatContext(preset), () => {
+                  setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(preset) }))
+                }, { small: true, disabled: busyAny, active: draftValue === preset, title: '设为 ' + preset }),
+              ),
             ),
-            h('span', { className: 'dsh-lm-muted' }, '固定档位 ' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX)),
-            changed
-              ? uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
-                  variant: 'primary',
-                  disabled: busyAny,
-                  title: '保存上下文长度到配置',
-                })
-              : null,
-            runtime.contextWindow !== null
-              ? h('span', { className: 'dsh-lm-muted' }, '实际 -c：' + runtime.contextWindow)
+            h(
+              'div',
+              { className: 'dsh-lm-row' },
+              h('input', {
+                id: 'local-models-ctx-' + model.key,
+                type: 'range',
+                step: 1,
+                min: 0,
+                max: CONTEXT_TIERS.length - 1,
+                value: String(tierIndex),
+                title: '拖动选择档位；固定档位 ' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '（64K 以内档位更密）',
+                'aria-label': '上下文长度档位',
+                'aria-valuetext': draftValue === null ? '' : formatContext(draftValue) + '（' + draftValue + '）',
+                className: 'dsh-lm-range' + (busyAny ? ' is-disabled' : ''),
+                disabled: busyAny,
+                onChange: (event) => {
+                  const index = Number(event && event.target ? event.target.value : NaN)
+                  const tier = Number.isInteger(index) && CONTEXT_TIERS[index] !== undefined ? CONTEXT_TIERS[index] : draftValue
+                  if (tier !== null && tier !== undefined) {
+                    setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(tier) }))
+                  }
+                },
+              }),
+              h('span', { className: 'dsh-lm-muted' }, '固定档位 ' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '，共 ' + CONTEXT_TIERS.length + ' 档'),
+            ),
+            overNative
+              ? h(
+                  'div',
+                  { className: 'dsh-lm-warn-text', 'data-role': 'ctx-native-warn' },
+                  '当前档位 ' + formatContext(draftValue) + ' 超过模型原生上下文 ' + formatContext(nativeContext) +
+                    '；超出部分可能输出质量下降，或模型本身无法生效。',
+                )
               : null,
           ),
           h(ModelAdvancedEditor, {

@@ -237,7 +237,7 @@ function callChange(input, value) {
   input.props.onChange({ target: { value } })
 }
 
-const CONTEXT_TIERS = [2048, 4096, 8192, 16384, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576]
+const CONTEXT_TIERS = [2048, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576]
 function callContextChange(input, tokens) {
   const index = CONTEXT_TIERS.indexOf(Number(tokens))
   if (index < 0) throw new Error('not a context tier: ' + tokens)
@@ -361,6 +361,7 @@ function sampleModel(id, name, extra = {}) {
     gguf: 'C:/models/' + id + '.gguf',
     mmproj: null,
     contextWindow: 32768,
+    nativeContextLength: 262144,
     maxTokens: 4096,
     vision: false,
     thinking: 'toggle',
@@ -2398,3 +2399,39 @@ test('高级设置布局联动：8 格对齐、fit 禁用 -ngl、视觉区块合
   assert.match(clientSource, /THINKING_LABELS\[model\.thinking\]/)
   assert.match(clientSource, /placeholder: '例如：/)
 })
+
+
+test('上下文滑块：更宽、64K 内档位更密、快捷档在滑块上方、原生上下文标注与超原生警告', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const detail = () => cardById(tree(), 'local-models-detail')
+  const input = () => inputById(tree(), 'local-models-ctx-qwen3.5-4b')
+  assert.equal(input().props.max, CONTEXT_TIERS.length - 1)
+  assert.ok(CONTEXT_TIERS.filter((v) => v <= 65536).length >= 9, '64K 以内至少 9 个档位')
+  assert.match(clientSource, /\.dsh-lm-range \{[^}]*width: 360px/)
+  const native = roleText(tree(), 'ctx-native')
+  assert.match(native, /原生上下文 256K（262144）/)
+
+  // 快捷档按钮渲染在滑块之前（DOM 顺序）
+  const ctxBlock = findAll(detail(), (n) => n.props && n.props.className === 'dsh-lm-ctx')[0]
+  const flat = findAll(ctxBlock, () => true)
+  const sliderPos = flat.findIndex((n) => n.props && n.props.id === 'local-models-ctx-qwen3.5-4b')
+  const quickPositions = [4096, 8192, 16384, 32768, 65536, 131072, 262144].map((p) => flat.findIndex((n) => n.type === 'button' && textOf(n) === formatCtx(p)))
+  assert.ok(sliderPos > 0)
+  for (const pos of quickPositions) assert.ok(pos > 0 && pos < sliderPos, '快捷档应在滑块上方')
+
+  // 超过原生上下文时给出警告
+  const bigIndex = CONTEXT_TIERS.indexOf(524288)
+  input().props.onChange({ target: { value: String(bigIndex) } })
+  await flush()
+  const warn = findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-native-warn')[0]
+  assert.ok(warn, '超过原生上下文应显示警告')
+  assert.match(textOf(warn), /超过模型原生上下文 256K/)
+  input().props.onChange({ target: { value: String(CONTEXT_TIERS.indexOf(32768)) } })
+  await flush()
+  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-native-warn').length, 0)
+})
+
+function formatCtx(value) {
+  return value >= 1024 ? Math.round(value / 1024) + 'K' : String(value)
+}
