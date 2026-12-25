@@ -2448,6 +2448,17 @@ test('上下文档位轨道：18 档、锚点刻度、原生上下文徽标、�
   assert.match(clientSource, /\.dsh-lm-ctx-tick-dot \{[^}]*box-shadow/)
   assert.match(clientSource, /\.dsh-lm-ctx-track \{[^}]*inset 0 1px 2px/)
   assert.match(clientSource, /\.dsh-lm-range::-webkit-slider-thumb \{[^}]*box-shadow/)
+  // 可读与可点：轨道 8px、滑块 20px、刻度点 8/12px、标签 13px；刻度按钮位于滑块下方 32px 起，不遮挡拖动
+  assert.match(clientSource, /\.dsh-lm-ctx-track \{[^}]*height: 8px/)
+  assert.match(clientSource, /\.dsh-lm-range::-webkit-slider-thumb \{[^}]*width: 20px; height: 20px/)
+  assert.match(clientSource, /\.dsh-lm-range \{[^}]*height: 32px/)
+  assert.match(clientSource, /\.dsh-lm-ctx-tick \{[^}]*top: 32px[^}]*width: 26px; height: 30px[^}]*font-size: 13px/)
+  assert.match(clientSource, /\.dsh-lm-ctx-tick-dot \{[^}]*top: -20px[^}]*width: 8px; height: 8px/)
+  assert.match(clientSource, /\.dsh-lm-ctx-tick\.is-current \.dsh-lm-ctx-tick-dot \{[^}]*width: 12px; height: 12px/)
+  assert.match(clientSource, /\.dsh-lm-ctx-tick-mini \{[^}]*width: 6px; height: 2px/)
+  // 非锚点档位也有可见短横与可点热区；锚点保留文字标签
+  assert.equal(findAll(ctxBlock, (n) => n.props && n.props.className === 'dsh-lm-ctx-tick-mini').length, 11)
+  assert.equal(findAll(ctxBlock, (n) => n.props && n.props.className === 'dsh-lm-ctx-tick-label').length, 7)
   // 轨道上有蓝色已选段与超出原生区段的琥珀色斜纹
   const fill = findAll(ctxBlock, (n) => n.props && n.props['data-role'] === 'ctx-track-fill')[0]
   const ext = findAll(ctxBlock, (n) => n.props && n.props['data-role'] === 'ctx-ext-zone')[0]
