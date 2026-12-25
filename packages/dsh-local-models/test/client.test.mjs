@@ -814,7 +814,7 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.match(text, /本地模型/)
   assert.match(text, /llama\.cpp 引擎与本地 GGUF 模型/)
   assert.equal(inputById(tree, 'local-models-engine-path').props.value, 'D:/llama-poc/engine/llama-server.exe')
-  assert.match(text, /GPU：Fake GPU · 总计 8188 MiB · 空闲 7412 MiB/)
+  assert.match(text, /设备：Fake GPU · 总计 8188 MiB · 空闲 7412 MiB/)
   // 只有页头一个「刷新」；不再有独立的全局设置卡与「保存引擎设置」按钮
   assert.equal(buttonsByText(tree, '刷新').length, 1)
   assert.equal(buttonsByText(tree, '刷新清单').length, 0)
@@ -842,7 +842,7 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.match(detailText, /显存预算/)
   assert.match(detailText, /可容纳/)
   assert.match(detailText, /预计 5240 MiB \/ 空闲 7412 MiB \/ 总计 8188 MiB/)
-  assert.match(detailText, /权重 3724 MiB · KV 1012 MiB · 安全余量 504 MiB · 8 层占用 KV/)
+  assert.match(detailText, /权重 3724 MiB · KV 1012 MiB · 运行预留 504 MiB · 8 层占用 KV/)
   assert.match(detailText, /上下文 \(-c\)/)
   assert.ok(inputById(tree, 'local-models-ctx-qwen3.5-4b'))
   assert.match(detailText, /启动/)
@@ -1039,7 +1039,7 @@ test('保存上下文：提交去掉 runtime 的 model + 新 contextWindow；非
   buttonIn(detail(), '保存').props.onClick()
   await flush()
   assert.equal(client.controls.requests.filter((req) => req.route === 'save-model').length, 1, '非法值不发请求')
-  assert.match(client.text(), /上下文长度需为正整数/)
+  assert.match(client.text(), /上下文长度需为数字，范围 2048–32768/)
   assert.equal(client.controls.db.models[0].contextWindow, 16384)
 })
 
@@ -1128,7 +1128,8 @@ test('全局设置：空闲卸载保存与非法输入拦截', async () => {
   assert.equal(client.controls.db.idleMinutes, 30)
   assert.equal(client.controls.db.engine.path, 'D:/other/llama-server.exe')
   assert.equal(client.controls.db.autoStartOnRequest, false)
-  assert.match(client.text(), /当前生效：30 分钟/)
+  assert.equal(client.text().includes('当前生效'), false, '不再重复显示当前生效');
+  assert.equal(inputById(client.tree(), 'local-models-idle-minutes').props.disabled, true, '关闭自动启动后空闲卸载置灰')
   assert.equal(inputById(client.tree(), 'local-models-engine-path').props.value, 'D:/other/llama-server.exe')
 
   callChange(input(), '-1')
@@ -1902,7 +1903,8 @@ test('导入向导：检查时后端自动探测同目录 mmproj，确认页显�
 })
 
 test('高级设置：mmproj 绑定与视觉勾选/运行中保存确认（静态契约）', () => {
-  assert.match(clientSource, /视觉投影文件 mmproj（勾选「视觉模型」时必填）/)
+  assert.match(clientSource, /视觉模型（需要 mmproj）/)
+  assert.match(clientSource, /dsh-lm-adv-block/)
   assert.match(clientSource, /已绑定：' \+ mmprojPath/)
   assert.match(clientSource, /!form\.vision && \(mmprojPath\.length === 0 \|\| mmprojInvalid\)/)
   assert.match(clientSource, /data-role': 'mmproj-invalid'/)
@@ -2300,4 +2302,79 @@ test('部分保存失败带错误码时：嵌入文案走共享 formatErrorMessa
   assert.match(text, /部分保存失败/)
   assert.ok(text.includes(formatErrorMessage(ERROR_CODES.VRAM_INSUFFICIENT, params)), '部分失败提示应使用共享模板文案')
   assert.equal(text.includes('raw backend error'), false)
+})
+
+test('上下文对齐：32769 / 100 保存后归一到 32768 / 2048；4K 预设可一键填入', async () => {
+  const client = await bootClient()
+  const detail = () => cardById(client.tree(), 'local-models-detail')
+  const input = () => inputById(client.tree(), 'local-models-ctx-qwen3.5-4b')
+  assert.equal(input().props.step, 1024)
+  assert.equal(input().props.min, 2048)
+  assert.equal(input().props.max, 32768)
+  callChange(input(), '32769')
+  await flush()
+  buttonIn(detail(), '4K').props.onClick()
+  await flush()
+  assert.equal(input().props.value, '4096')
+  callChange(input(), '32769')
+  await flush()
+  buttonIn(detail(), '保存').props.onClick()
+  await flush()
+  assert.equal(client.controls.db.models[0].contextWindow, 32768)
+  assert.equal(input().props.value, '32768')
+  callChange(input(), '100')
+  await flush()
+  buttonIn(detail(), '保存').props.onClick()
+  await flush()
+  assert.equal(client.controls.db.models[0].contextWindow, 2048)
+})
+
+test('模型卡片对齐：标题行只放名称与可容纳/超限徽标，状态与统计各占固定行', async () => {
+  const client = await bootClient()
+  const tiles = findAll(client.tree(), (n) => n.props && n.props['data-model-id'])
+  assert.equal(tiles.length, 3)
+  for (const tile of tiles) {
+    const head = findAll(tile, (n) => n.props && n.props.className === 'dsh-lm-tile-head')[0]
+    const meta = findAll(tile, (n) => n.props && n.props.className === 'dsh-lm-tile-meta')[0]
+    const stat = findAll(tile, (n) => n.props && n.props.className && n.props.className.includes('dsh-lm-tile-stat'))[0]
+    assert.ok(head && meta && stat)
+    assert.equal(findAll(head, (n) => n.props && n.props.className && String(n.props.className).startsWith('dsh-lm-pill')).length, 1, '标题行只有一个显存徽标')
+    assert.equal(findAll(meta, (n) => n.props && n.props.className && String(n.props.className).startsWith('dsh-lm-pill')).length, 1, '状态胶囊固定在第二行')
+    assert.match(textOf(stat), /· 预计 \d+ MiB/)
+  }
+  assert.match(clientSource, /\.dsh-lm-tile-head \{[^}]*height: 22px/)
+  assert.match(clientSource, /\.dsh-lm-model-tile \{[^}]*min-height: 108px/)
+})
+
+test('显存预算条分段堆叠：权重 / KV / 运行预留三段，文案改为运行预留', async () => {
+  const client = await bootClient()
+  const track = findAll(client.tree(), (n) => n.props && n.props.className === 'dsh-lm-track')[0]
+  assert.ok(track)
+  assert.deepEqual(findAll(track, (n) => n.props && n.props.className && n.props.className.includes('dsh-lm-seg')).map((n) => n.props.className),
+    ['dsh-lm-seg weights', 'dsh-lm-seg kv', 'dsh-lm-seg safety'])
+  assert.match(client.text(), /权重 \d+ MiB · KV \d+ MiB · 运行预留 \d+ MiB/)
+  assert.equal(client.text().includes('安全余量'), false)
+})
+
+test('引擎卡标出当前实际生效引擎；自定义路径弱化；刷新 tooltip 说明作用域', () => {
+  assert.match(clientSource, /当前实际生效引擎/)
+  assert.match(clientSource, /自定义引擎路径（可选）/)
+  assert.match(clientSource, /托管 · ' \+ \(activeManaged\.label/)
+  assert.match(clientSource, /工具清单需发送一条本地模型消息后才会更新/)
+  assert.equal(clientSource.includes('未探测到 NVIDIA 显存信息'), false)
+})
+
+test('高级设置布局联动：8 格对齐、fit 禁用 -ngl、视觉区块合并、图片 tokens 与文案统一', () => {
+  assert.match(clientSource, /className: 'dsh-lm-adv-grid'/)
+  assert.match(clientSource, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/)
+  assert.match(clientSource, /numberInput\('ngl', 0, 99, 1, form\.fit/)
+  assert.match(clientSource, /form\.fit \? 'GPU 层数 -ngl（已由 --fit 接管）'/)
+  assert.match(clientSource, /className: 'dsh-lm-adv-block'/)
+  assert.match(clientSource, /form\.vision\s*\?\s*h\(\s*'div',\s*\{\s*className: 'dsh-lm-adv-tokens'/)
+  assert.match(clientSource, /numberInput\('imageMinTokens', 0, 8192, 256/)
+  assert.match(clientSource, /numberInput\('imageMaxTokens', 0, 8192, 256/)
+  assert.match(clientSource, /\[\['on', '开启'\], \['off', '关闭'\], \['auto', '自动'\]\]/)
+  assert.match(clientSource, /selectInput\('thinking', THINKING_OPTIONS\)/)
+  assert.match(clientSource, /THINKING_LABELS\[model\.thinking\]/)
+  assert.match(clientSource, /placeholder: '例如：/)
 })

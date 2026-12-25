@@ -54,6 +54,16 @@ const LOCAL_MODELS_MODULE = {
     const TIMEOUT_IMPORT_MS = 600000
     const TIMEOUT_DEFAULT_MS = 60000
     const PRESET_NAME_MAX = 32
+    // 主界面与高级设置共用思考模式文案，避免「toggle」与「可切换（Qwen）」两套说法。
+    const THINKING_OPTIONS = [
+      ['toggle', '可切换'],
+      ['always', '始终思考'],
+      ['none', '不思考'],
+    ]
+    const THINKING_LABELS = Object.fromEntries(THINKING_OPTIONS)
+    const CONTEXT_MIN = 2048
+    const CONTEXT_MAX = 32768
+    const CONTEXT_STEP = 1024
     const JOB_LABELS = {
       checking: '检查中',
       downloading: '下载中',
@@ -148,10 +158,21 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-check input:checked { background: var(--dsw-alias-link); border-color: var(--dsw-alias-link); }
 .dsh-lm-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .dsh-lm-budget { display: flex; flex-direction: column; gap: 5px; }
-.dsh-lm-track { height: 8px; width: 100%; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent); }
+.dsh-lm-track { height: 8px; width: 100%; display: flex; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent); }
+.dsh-lm-seg { height: 100%; flex: none; }
+.dsh-lm-seg.weights { background: var(--dsw-alias-link); }
+.dsh-lm-seg.kv { background: var(--dsw-static-violet-400); }
+.dsh-lm-seg.safety { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 55%, transparent); }
+.dsh-lm-track.is-over .dsh-lm-seg.weights { background: var(--dsw-alias-state-error-primary); }
 .dsh-lm-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-link); }
 .dsh-lm-fill.danger { background: var(--dsw-alias-state-error-primary); }
 .dsh-lm-fill.neutral { background: var(--dsw-alias-label-secondary); }
+.dsh-lm-adv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 14px; padding: 2px 0 0; }
+.dsh-lm-adv-block { display: flex; flex-direction: column; gap: 8px; grid-column: 1 / -1; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, transparent); }
+.dsh-lm-adv-block-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dsh-lm-adv-tokens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.dsh-lm-input:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 820px) { .dsh-lm-adv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .dsh-lm-details { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; }
 .dsh-lm-details > summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 12px; user-select: none; }
 .dsh-lm-details[open] > summary { margin-bottom: 8px; color: var(--dsw-alias-label-primary); }
@@ -173,11 +194,15 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-empty-hint { font-size: 12px; color: var(--dsw-alias-label-secondary); padding: 6px 10px; border-radius: 8px; border: 1px dashed var(--dsw-alias-border-l2); }
 .dsh-lm-warn-text { font-size: 12px; color: var(--dsw-alias-state-warn-primary); }
 .dsh-lm-models-row { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 8px; }
-.dsh-lm-model-tile { flex: 0 0 auto; min-width: 168px; max-width: 220px; display: flex; flex-direction: column; gap: 6px; align-items: stretch; padding: 10px 12px; text-align: left; font: inherit; color: inherit; border: 1px solid var(--dsw-alias-border-l1); border-radius: 11px; background: var(--dsw-alias-card-fill); cursor: pointer; transition: border-color 140ms, background 140ms, box-shadow 140ms; }
+.dsh-lm-model-tile { flex: 0 0 auto; min-width: 186px; max-width: 220px; min-height: 108px; justify-content: space-between; display: flex; flex-direction: column; gap: 6px; align-items: stretch; padding: 10px 12px; text-align: left; font: inherit; color: inherit; border: 1px solid var(--dsw-alias-border-l1); border-radius: 11px; background: var(--dsw-alias-card-fill); cursor: pointer; transition: border-color 140ms, background 140ms, box-shadow 140ms; }
 .dsh-lm-model-tile:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-card-fill)); }
 .dsh-lm-model-tile.is-active { border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-link) 9%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-link); }
-.dsh-lm-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.dsh-lm-tile-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dsh-lm-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 22px; }
+.dsh-lm-tile-head .dsh-lm-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsh-lm-tile-head .dsh-lm-pill { flex: none; }
+.dsh-lm-tile-meta { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-height: 26px; }
+.dsh-lm-tile-meta .dsh-lm-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-lm-tile-stat { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsh-lm-menu-wrap { position: relative; }
 .dsh-lm-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 45; min-width: 228px; max-height: 340px; overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 1px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
 .dsh-lm-menu-label { padding: 4px 9px 2px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
@@ -247,7 +272,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-settings { border-top: 1px dashed var(--dsw-alias-border-l1); padding-top: 9px; display: flex; flex-direction: column; gap: 8px; }
 .dsh-lm-settings-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dsh-lm-settings-toggle { font: inherit; font-size: 12.5px; color: var(--dsw-alias-label-primary); background: transparent; border: 0; padding: 2px 0; cursor: pointer; }
-.dsh-lm-settings-body { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dsh-lm-settings-body { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
 .dsh-lm-icon-btn { font: inherit; font-size: 14px; line-height: 1; padding: 4px 8px; border-radius: 8px; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .dsh-lm-icon-btn:hover { color: var(--dsw-alias-label-primary); background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
 .dsh-lm-modal-mask { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 28px; background: rgba(0, 0, 0, .55); }
@@ -402,6 +427,14 @@ const LOCAL_MODELS_MODULE = {
       if (num === null) return '未设上下文'
       if (num >= 1024) return Math.round(num / 1024) + 'K'
       return String(num)
+    }
+
+    /** 把上下文长度对齐到 1024 档并限制在 2048–32768，避免 32769 这类值。 */
+    function normalizeContextWindow(value) {
+      const num = Number(String(value ?? '').trim())
+      if (!Number.isFinite(num)) return null
+      const clamped = Math.min(CONTEXT_MAX, Math.max(CONTEXT_MIN, num))
+      return Math.round(clamped / CONTEXT_STEP) * CONTEXT_STEP
     }
 
     function formatClock(value) {
@@ -920,11 +953,13 @@ const LOCAL_MODELS_MODULE = {
       }
       const free = finiteNumber(budget.freeMiB)
       const total = finiteNumber(budget.totalMiB)
-      const pct = free !== null && free > 0
-        ? Math.min(100, Math.max(0, Math.round((budget.estimatedMiB / free) * 100)))
-        : 0
       const tone = budget.fits === false ? 'danger' : budget.fits === true ? 'info' : 'neutral'
-      const fillClass = tone === 'danger' ? 'dsh-lm-fill danger' : tone === 'info' ? 'dsh-lm-fill' : 'dsh-lm-fill neutral'
+      const weights = finiteNumber(budget.weightsMiB) ?? 0
+      const kv = finiteNumber(budget.kvMiB) ?? 0
+      const safety = finiteNumber(budget.safetyMiB) ?? 0
+      const sum = weights + kv + safety
+      const scale = free !== null && free > 0 ? Math.max(free, sum) : (sum > 0 ? sum : 1)
+      const segPct = (part) => Math.min(100, Math.max(0, (part / scale) * 100))
       const canSuggest = budget.fits === false && budget.suggestedContextWindow &&
         budget.suggestedContextWindow !== contextWindow
       const liveFree = finiteNumber(budget.liveFreeMiB)
@@ -954,14 +989,16 @@ const LOCAL_MODELS_MODULE = {
         ),
         h(
           'div',
-          { className: 'dsh-lm-track' },
-          h('div', { className: fillClass, style: { width: pct + '%' } }),
+          { className: 'dsh-lm-track' + (budget.fits === false ? ' is-over' : ''), role: 'img', 'aria-label': '显存构成：权重 / KV / 运行预留' },
+          h('div', { className: 'dsh-lm-seg weights', title: '权重 ' + weights + ' MiB', style: { width: Math.round(segPct(weights)) + '%' } }),
+          h('div', { className: 'dsh-lm-seg kv', title: 'KV 缓存 ' + kv + ' MiB', style: { width: Math.round(segPct(kv)) + '%' } }),
+          h('div', { className: 'dsh-lm-seg safety', title: '运行预留 ' + safety + ' MiB', style: { width: Math.round(segPct(safety)) + '%' } }),
         ),
         h(
           'div',
           { className: 'dsh-lm-muted' },
           '权重 ' + (budget.weightsMiB ?? '?') + ' MiB · KV ' + (budget.kvMiB ?? '?') +
-            ' MiB · 安全余量 ' + (budget.safetyMiB ?? '?') + ' MiB' +
+            ' MiB · 运行预留 ' + (budget.safetyMiB ?? '?') + ' MiB' +
             (budget.architectureNote ? ' · ' + budget.architectureNote : ''),
         ),
         showBasisNote
@@ -992,13 +1029,15 @@ const LOCAL_MODELS_MODULE = {
       const fieldSelect = (label, id, control) =>
         h('div', { key: id, className: 'dsh-lm-field' }, h('span', { className: 'dsh-lm-muted' }, label), control)
       const disabled = (extra) => busyAny || extra === true
-      const numberInput = (key, suffix, min, step, extraDisabled) =>
+      const numberInput = (key, min, max, step, extraDisabled, title) =>
         h('input', {
           id: prefix + key,
           type: 'number',
           min,
+          max,
           step: step === undefined ? 1 : step,
           value: form[key],
+          title,
           disabled: disabled(extraDisabled),
           className: 'dsh-lm-input' + (disabled(extraDisabled) ? ' is-disabled' : ''),
           onChange: (event) => update(key, event && event.target ? event.target.value : ''),
@@ -1070,22 +1109,26 @@ const LOCAL_MODELS_MODULE = {
         h('summary', null, '高级模型设置'),
         h(
           'div',
-          { className: 'dsh-lm-grid' },
+          { className: 'dsh-lm-adv-grid' },
           field('显示名', prefix + 'name', textInput('name')),
-          field('最大输出 tokens', prefix + 'maxTokens', numberInput('maxTokens', '', 256)),
-          field('GPU 层数 -ngl', prefix + 'ngl', numberInput('ngl', '', 0, 1, form.fit)),
-          field('并行槽数 -np', prefix + 'parallel', numberInput('parallel', '', 1)),
-          fieldSelect('思考模式', prefix + 'thinking', selectInput('thinking', [['toggle', '可切换（Qwen）'], ['always', '始终思考（R1）'], ['none', '不思考']])),
-          fieldSelect('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', 'on'], ['off', 'off'], ['auto', 'auto']])),
+          field('最大输出 tokens（256–32768，步进 256）', prefix + 'maxTokens', numberInput('maxTokens', 256, 32768, 256, false, '范围 256–32768，步进 256，默认 4096')),
+          field(form.fit ? 'GPU 层数 -ngl（已由 --fit 接管）' : 'GPU 层数 -ngl（0–99，99=全部）', prefix + 'ngl', numberInput('ngl', 0, 99, 1, form.fit, form.fit ? '已开启自动显存适配 --fit，此项已禁用' : '范围 0–99，默认 99')),
+          field('并行槽数 -np（1–16）', prefix + 'parallel', numberInput('parallel', 1, 16, 1, false, '范围 1–16，默认 1')),
+          fieldSelect('思考模式', prefix + 'thinking', selectInput('thinking', THINKING_OPTIONS)),
+          fieldSelect('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', '开启'], ['off', '关闭'], ['auto', '自动']])),
           fieldSelect('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']])),
+          h('div', { key: prefix + 'fit', className: 'dsh-lm-field' },
+            h('span', { className: 'dsh-lm-muted' }, '显存适配'),
+            checkbox('fit', '自动显存适配 --fit'),
+          ),
           h(
             'div',
-            { className: 'dsh-lm-field wide' },
-            h('span', { className: 'dsh-lm-muted' }, '视觉投影文件 mmproj（勾选「视觉模型」时必填）'),
+            { className: 'dsh-lm-adv-block' },
             h(
               'div',
-              { className: 'dsh-lm-row' },
-              h('span', { className: 'dsh-lm-muted dsh-lm-grow dsh-lm-path', title: mmprojPath || '未绑定' }, mmprojPath ? (mmprojInvalid ? '绑定已失效：' + mmprojPath : '已绑定：' + mmprojPath) : '未绑定：当前模型不能勾选视觉模型'),
+              { className: 'dsh-lm-adv-block-head' },
+              checkbox('vision', '视觉模型（需要 mmproj）', !form.vision && (mmprojPath.length === 0 || mmprojInvalid)),
+              h('span', { className: 'dsh-lm-muted dsh-lm-grow dsh-lm-path', title: mmprojPath || '未绑定' }, mmprojPath ? (mmprojInvalid ? '绑定已失效：' + mmprojPath : '已绑定：' + mmprojPath) : '未绑定：先选择 mmproj 才能勾选视觉模型'),
               h(
                 'label',
                 { className: 'dsh-lm-btn sm dsh-lm-file-btn' + (busyAny ? ' is-disabled' : '') },
@@ -1102,6 +1145,14 @@ const LOCAL_MODELS_MODULE = {
                 ? uiButton('解除绑定', onUnbindMmproj, { small: true, disabled: busyAny, title: '解除失效的 mmproj 绑定并关闭视觉模型，按纯文本使用' })
                 : null,
             ),
+            form.vision
+              ? h(
+                  'div',
+                  { className: 'dsh-lm-adv-tokens' },
+                  field('图片最小 tokens（0–8192，步进 256，默认 0）', prefix + 'imageMinTokens', numberInput('imageMinTokens', 0, 8192, 256, false, '范围 0–8192，步进 256，默认 0（不限制）')),
+                  field('图片最大 tokens（0–8192，步进 256，默认 0）', prefix + 'imageMaxTokens', numberInput('imageMaxTokens', 0, 8192, 256, false, '范围 0–8192，步进 256，默认 0（不限制）')),
+                )
+              : null,
             fileNote ? h('div', { className: 'dsh-lm-error-text' }, fileNote) : null,
             visionActiveInvalid
               ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-invalid' }, mmprojMissingMessage())
@@ -1111,18 +1162,13 @@ const LOCAL_MODELS_MODULE = {
               : null,
             form.vision && !mmprojPath ? h('div', { className: 'dsh-lm-warn-text' }, '视觉模型缺少 mmproj：请先选择文件，或取消勾选视觉模型。') : null,
           ),
-          h('div', { className: 'dsh-lm-row dsh-lm-adv-checks' },
-            checkbox('vision', '视觉模型（需要 mmproj）', !form.vision && (mmprojPath.length === 0 || mmprojInvalid)),
-            checkbox('fit', '自动显存适配 --fit（开启后忽略 -ngl）'),
-          ),
-          form.vision ? field('图片最小 tokens', prefix + 'imageMinTokens', numberInput('imageMinTokens', '', 0)) : null,
-          form.vision ? field('图片最大 tokens', prefix + 'imageMaxTokens', numberInput('imageMaxTokens', '', 0)) : null,
           h(
             'label',
             { key: prefix + 'extraArgs', className: 'dsh-lm-field wide' },
             h('span', { className: 'dsh-lm-muted' }, '额外 llama-server 参数（每行一个，须以 -- 开头）'),
             h('textarea', {
               id: prefix + 'extraArgs',
+              placeholder: '例如：\n--cache-type-k q8_0\n--no-mmap',
               value: form.extraArgs,
               disabled: busyAny,
               className: 'dsh-lm-input dsh-lm-textarea' + (busyAny ? ' is-disabled' : ''),
@@ -1449,9 +1495,8 @@ const LOCAL_MODELS_MODULE = {
           assertMmprojValid(model, advPatch)
           let ctxValue = model.contextWindow
           if (ctxDirty) {
-            const text = ctxDraftText(model).trim()
-            const value = Number(text)
-            if (text === '' || !Number.isInteger(value) || value <= 0) throw new Error('上下文长度需为正整数，无法保存并继续')
+            const value = normalizeContextWindow(ctxDraftText(model))
+            if (value === null) throw new Error('上下文长度需为数字，范围 ' + CONTEXT_MIN + '–' + CONTEXT_MAX + '，无法保存并继续')
             ctxValue = value
           }
           if (ctxDirty || advDirty) {
@@ -1655,9 +1700,9 @@ const LOCAL_MODELS_MODULE = {
         runTask('save:' + model.key, async () => {
           if (!model.id) throw new Error('模型缺少 id，无法保存')
           const text = String(drafts[model.key] === undefined ? '' : drafts[model.key]).trim()
-          const value = Number(text)
-          if (text === '' || !Number.isInteger(value) || value <= 0) {
-            throw new Error('上下文长度需为正整数')
+          const value = normalizeContextWindow(text)
+          if (value === null) {
+            throw new Error('上下文长度需为数字，范围 ' + CONTEXT_MIN + '–' + CONTEXT_MAX)
           }
           await call('save-model', { model: modelForSave(model.raw, model.id, value) })
           if (mountedRef.current) {
@@ -2182,7 +2227,7 @@ const LOCAL_MODELS_MODULE = {
         if (runtime.pid !== null) runtimeBits.push('PID ' + runtime.pid)
         const metaBits = []
         if (model.vision) metaBits.push('支持图片')
-        if (model.thinking) metaBits.push('思考：' + model.thinking)
+        if (model.thinking) metaBits.push('思考：' + (THINKING_LABELS[model.thinking] || model.thinking))
         if (model.maxTokens !== null) metaBits.push('最大输出：' + model.maxTokens)
         const labelFor = (key, idleLabel, busyLabel) => (busy === key ? busyLabel : idleLabel)
         const moreKey = 'more:' + model.key
@@ -2271,9 +2316,11 @@ const LOCAL_MODELS_MODULE = {
             h('input', {
               id: 'local-models-ctx-' + model.key,
               type: 'number',
-              step: 1024,
-              min: 1,
+              step: CONTEXT_STEP,
+              min: CONTEXT_MIN,
+              max: CONTEXT_MAX,
               value: draft,
+              title: '范围 ' + CONTEXT_MIN + '–' + CONTEXT_MAX + '，按 ' + CONTEXT_STEP + ' 对齐；保存时自动校正',
               className: 'dsh-lm-input narrow' + (busyAny ? ' is-disabled' : ''),
               disabled: busyAny,
               onChange: (event) => {
@@ -2281,6 +2328,12 @@ const LOCAL_MODELS_MODULE = {
                 setDrafts((prev) => ({ ...(prev || {}), [model.key]: value }))
               },
             }),
+            ...[4096, 8192, 16384, 32768].map((preset) =>
+              uiButton(formatContext(preset), () => {
+                setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(preset) }))
+              }, { small: true, disabled: busyAny, title: '设为 ' + preset }),
+            ),
+            h('span', { className: 'dsh-lm-muted' }, CONTEXT_MIN + '–' + CONTEXT_MAX + '，步进 ' + CONTEXT_STEP),
             changed
               ? uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
                   variant: 'primary',
@@ -2714,31 +2767,24 @@ const LOCAL_MODELS_MODULE = {
         offline ? h('span', { className: 'dsh-lm-offline' }, '连接中断，正在重试…') : null,
         uiButton(busy === 'reload' ? '刷新中…' : '刷新', onRefresh, {
           disabled: busyAny,
-          title: '立即重新读取本地模型状态',
+          title: '重新读取本地模型状态、显存探测与工具清单；工具清单需发送一条本地模型消息后才会更新',
         }),
       )
 
       const engineCard = engine === null
         ? null
-        : h(
+        : (() => {
+            const normPath = (value) => String(value || '').replace(/\\/g, '/').toLowerCase()
+            const activeManaged = (engine.managed || []).find((item) => normPath(item.exePath) === normPath(engine.path))
+            return h(
             'div',
             { className: 'dsh-lm-card' },
             h(
               'div',
               { className: 'dsh-lm-row' },
-              h('span', { className: 'dsh-lm-label' }, '引擎路径'),
-              h('input', {
-                id: 'local-models-engine-path',
-                type: 'text',
-                value: engineDraft,
-                disabled: busyAny,
-                className: 'dsh-lm-input dsh-lm-engine-path' + (busyAny ? ' is-disabled' : ''),
-                'aria-label': 'llama-server.exe 路径',
-                onChange: (event) => {
-                  engineDirtyRef.current = true
-                  setEngineDraft(event && event.target ? event.target.value : '')
-                },
-              }),
+              h('span', { className: 'dsh-lm-label' }, '当前实际生效引擎'),
+              pill(activeManaged ? '托管 · ' + (activeManaged.label || activeManaged.backend) : '自定义路径', activeManaged ? 'success' : 'info'),
+              h('span', { className: 'dsh-lm-path dsh-lm-grow', title: engine.path || '' }, engine.path || '(未设置)'),
               engine.exists ? pill('正常', 'success') : pill('未找到', 'danger'),
               uiButton(engineJobActive ? '查看下载进度' : '下载引擎', openDownload, {
                 small: true,
@@ -2747,13 +2793,31 @@ const LOCAL_MODELS_MODULE = {
             ),
             h(
               'div',
+              { className: 'dsh-lm-row' },
+              h('span', { className: 'dsh-lm-muted' }, '自定义引擎路径（可选）'),
+              h('input', {
+                id: 'local-models-engine-path',
+                type: 'text',
+                value: engineDraft,
+                disabled: busyAny,
+                className: 'dsh-lm-input dsh-lm-engine-path dsh-lm-grow' + (busyAny ? ' is-disabled' : ''),
+                'aria-label': '自定义 llama-server.exe 路径',
+                title: '普通用户使用托管引擎即可；仅在需要自定义二进制时填写',
+                onChange: (event) => {
+                  engineDirtyRef.current = true
+                  setEngineDraft(event && event.target ? event.target.value : '')
+                },
+              }),
+            ),
+            h(
+              'div',
               { className: 'dsh-lm-muted' },
               data.gpu
-                ? 'GPU：' + (data.gpu.name || '未知设备') +
+                ? '设备：' + (data.gpu.name || '未知设备') +
                   (data.gpu.totalMiB !== null ? ' · 总计 ' + data.gpu.totalMiB + ' MiB' : '') +
                   (data.gpu.freeMiB !== null ? ' · 空闲 ' + data.gpu.freeMiB + ' MiB' : '') +
                   (engine.runningModelId ? ' · 当前接管：' + engine.runningModelId : '')
-                : 'GPU：未探测到 NVIDIA 显存信息' + (engine.runningModelId ? ' · 当前接管：' + engine.runningModelId : ''),
+                : '设备：未探测到显存信息' + (engine.runningModelId ? ' · 当前接管：' + engine.runningModelId : ''),
             ),
             h(
               'div',
@@ -2801,46 +2865,50 @@ const LOCAL_MODELS_MODULE = {
                     'div',
                     { className: 'dsh-lm-settings-body' },
                     h(
-                      'label',
-                      { className: 'dsh-lm-check' },
+                      'div',
+                      { className: 'dsh-lm-row' },
+                      h(
+                        'label',
+                        { className: 'dsh-lm-check' },
+                        h('input', {
+                          id: 'local-models-auto-start',
+                          type: 'checkbox',
+                          checked: autoStartDraft,
+                          disabled: busyAny,
+                          onChange: (event) => {
+                            autoStartDirtyRef.current = true
+                            setAutoStartDraft(!!(event && event.target && event.target.checked))
+                          },
+                        }),
+                        h('span', null, '首条消息自动启动模型'),
+                      ),
+                    ),
+                    h(
+                      'div',
+                      { className: 'dsh-lm-row' },
+                      h('label', { className: 'dsh-lm-label', htmlFor: 'local-models-idle-minutes' }, '空闲卸载'),
                       h('input', {
-                        id: 'local-models-auto-start',
-                        type: 'checkbox',
-                        checked: autoStartDraft,
-                        disabled: busyAny,
+                        id: 'local-models-idle-minutes',
+                        type: 'number',
+                        step: 1,
+                        min: 0,
+                        value: idleDraft,
+                        title: '空闲超过该时长后自动停止引擎进程；0 表示不自动卸载',
+                        className: 'dsh-lm-input narrow' + (busyAny || !autoStartDraft ? ' is-disabled' : ''),
+                        disabled: busyAny || !autoStartDraft,
                         onChange: (event) => {
-                          autoStartDirtyRef.current = true
-                          setAutoStartDraft(!!(event && event.target && event.target.checked))
+                          idleDirtyRef.current = true
+                          setIdleDraft(event && event.target ? event.target.value : '')
                         },
                       }),
-                      h('span', null, '首条消息自动启动模型'),
-                    ),
-                    h('label', { className: 'dsh-lm-label', htmlFor: 'local-models-idle-minutes' }, '空闲卸载'),
-                    h('input', {
-                      id: 'local-models-idle-minutes',
-                      type: 'number',
-                      step: 1,
-                      min: 0,
-                      value: idleDraft,
-                      className: 'dsh-lm-input narrow' + (busyAny ? ' is-disabled' : ''),
-                      disabled: busyAny,
-                      onChange: (event) => {
-                        idleDirtyRef.current = true
-                        setIdleDraft(event && event.target ? event.target.value : '')
-                      },
-                    }),
-                    h('span', { className: 'dsh-lm-muted' }, '分钟'),
-                    h(
-                      'span',
-                      { className: 'dsh-lm-muted' },
-                      data.idleMinutes === null
-                        ? '空闲超过该时长后自动停止引擎进程'
-                        : '当前生效：' + data.idleMinutes + ' 分钟',
+                      h('span', { className: 'dsh-lm-muted' }, '分钟'),
+                      h('span', { className: 'dsh-lm-muted' }, autoStartDraft ? '空闲超过该时长后自动停止引擎进程' : '关闭自动启动后无需空闲卸载'),
                     ),
                   )
                 : null,
             ),
           )
+          })()
 
       const messageBar = message === null
         ? null
@@ -2879,7 +2947,7 @@ const LOCAL_MODELS_MODULE = {
             }),
             uiButton(busy === 'reload' ? '刷新中…' : '刷新', onRefresh, {
               disabled: busyAny,
-              title: '重新读取本地模型状态',
+              title: '重新读取本地模型状态、显存探测与工具清单；工具清单需发送一条本地模型消息后才会更新',
             }),
           )
         : null
@@ -2916,8 +2984,7 @@ const LOCAL_MODELS_MODULE = {
                 h(
                   'span',
                   { className: 'dsh-lm-tile-head' },
-                  h('span', { className: 'dsh-lm-name' }, model.name),
-                  pill(stateLabel, stateTone),
+                  h('span', { className: 'dsh-lm-name', title: model.name }, model.name),
                   fits === false
                     ? pill('超限', 'danger')
                     : fits === true
@@ -2927,9 +2994,10 @@ const LOCAL_MODELS_MODULE = {
                 h(
                   'span',
                   { className: 'dsh-lm-tile-meta' },
+                  pill(stateLabel, stateTone),
                   model.id ? h('code', { className: 'dsh-lm-id' }, model.id) : null,
-                  h('span', { className: 'dsh-lm-muted' }, formatContext(model.contextWindow) + ' · ' + budgetLabel),
                 ),
+                h('span', { className: 'dsh-lm-muted dsh-lm-tile-stat', title: formatContext(model.contextWindow) + ' · ' + budgetLabel }, formatContext(model.contextWindow) + ' · ' + budgetLabel),
               )
             }),
             h(
