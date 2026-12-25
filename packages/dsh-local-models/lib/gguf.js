@@ -240,6 +240,11 @@ const WDDM_MIN_MIB = 500
 const WDDM_MAX_MIB = 800
 const WDDM_RATIO = 0.08
 const WDDM_FALLBACK_MIB = 640
+// 未实测校准时，静态估算的驱动/计算缓冲与瞬时显存波动存在误差；启动判定放宽约 2.5% 总显存（128–384 MiB）。
+// 一旦有 llama-server 日志实测校准，容差归零，严格按实测值拦截。
+const UNCALIBRATED_TOLERANCE_RATIO = 0.025
+const UNCALIBRATED_TOLERANCE_MIN_MIB = 128
+const UNCALIBRATED_TOLERANCE_MAX_MIB = 384
 // 不同后端的基础驱动/运行时开销（多硬件预留：不写死 NVIDIA/CUDA，未知后端走保守值）。
 const DRIVER_PROFILES_MIB = { cuda: 224, rocm: 300, vulkan: 220, metal: 180, cpu: 0, unknown: 224 }
 const COMPUTE_MIN_MIB = 500
@@ -280,6 +285,14 @@ export function wddmSafetyMiB(gpu) {
   const total = finitePositive(gpu?.totalMiB)
   if (total === null) return WDDM_FALLBACK_MIB
   return Math.round(clamp(total * WDDM_RATIO, WDDM_MIN_MIB, WDDM_MAX_MIB))
+}
+
+/** 未校准时的启动判定容差；校准后为 0。 */
+export function toleranceMiB(gpu, calibrated = false) {
+  if (calibrated) return 0
+  const total = finitePositive(gpu?.totalMiB)
+  if (total === null) return UNCALIBRATED_TOLERANCE_MIN_MIB
+  return Math.round(clamp(total * UNCALIBRATED_TOLERANCE_RATIO, UNCALIBRATED_TOLERANCE_MIN_MIB, UNCALIBRATED_TOLERANCE_MAX_MIB))
 }
 
 /** 从 extraArgs 读取 `-b 4096` / `--batch-size=4096` 这类数值参数。 */
@@ -475,6 +488,8 @@ export function estimateModelVram(model, gpu = null, options = {}) {
       freeMiB: gpu?.freeMiB ?? null,
       totalMiB: gpu?.totalMiB ?? null,
       fits: null,
+      strictFits: null,
+      toleranceMiB: toleranceMiB(gpu, false),
       headroomMiB: null,
       fitContextWindow: null,
       suggestedContextWindow: null,
@@ -524,7 +539,9 @@ export function estimateModelVram(model, gpu = null, options = {}) {
   const fixedMiB = weightsMiB + runtimeMiB + safetyMiB
   const estimatedMiB = fixedMiB + kvMiB
   const freeMiB = Number.isFinite(Number(gpu?.freeMiB)) ? Number(gpu.freeMiB) : null
-  const fits = freeMiB === null ? null : estimatedMiB <= freeMiB
+  const tolerance = toleranceMiB(gpu, calibrated)
+  const strictFits = freeMiB === null ? null : estimatedMiB <= freeMiB
+  const fits = freeMiB === null ? null : estimatedMiB <= freeMiB + tolerance
   const headroomMiB = freeMiB === null ? null : freeMiB - estimatedMiB
 
   // 按当前 KV 单 token 成本反推可容纳上下文（向下对齐 1024；极小值退化为 256 对齐）。
@@ -548,6 +565,12 @@ export function estimateModelVram(model, gpu = null, options = {}) {
     ? `Qwen3.5 混合注意力：${metadata.blockCount} 层中 ${fullAttentionLayers} 层占用 KV`
     : `${fullAttentionLayers} 层 KV`
 
+  const note = fits === false
+    ? `预计超出空闲显存 ${Math.abs(headroomMiB)} MiB` + (tolerance > 0 ? `（含未校准容差 ${tolerance} MiB）` : '')
+    : strictFits === false
+      ? `未校准估算接近上限（预计超出 ${Math.abs(headroomMiB)} MiB，容差 ${tolerance} MiB）；首次启动后按日志实测校准。`
+      : undefined
+
   return {
     estimatedMiB,
     weightsMiB,
@@ -562,6 +585,8 @@ export function estimateModelVram(model, gpu = null, options = {}) {
     freeMiB,
     totalMiB: gpu?.totalMiB ?? null,
     fits,
+    strictFits,
+    toleranceMiB: tolerance,
     headroomMiB,
     fitContextWindow,
     suggestedContextWindow,
@@ -571,6 +596,6 @@ export function estimateModelVram(model, gpu = null, options = {}) {
     confidence: calibrated ? 'calibrated' : metadata.blockCount && headCountKv && headDim ? 'high' : 'low',
     hardware: hardwareSummary(gpu, overhead.backend),
     architectureNote,
-    ...(fits === false ? { note: `预计超出空闲显存 ${Math.abs(headroomMiB)} MiB` } : {}),
+    ...(note ? { note } : {}),
   }
 }

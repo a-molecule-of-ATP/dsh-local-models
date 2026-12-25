@@ -1138,7 +1138,12 @@ const LOCAL_MODELS_MODULE = {
       }
       const free = finiteNumber(budget.freeMiB)
       const total = finiteNumber(budget.totalMiB)
-      const tone = budget.fits === false ? 'danger' : budget.fits === true ? 'info' : 'neutral'
+      const tone = budget.fits === false ? 'danger' : (budget.fits === true && budget.strictFits === false) ? 'warning' : budget.fits === true ? 'info' : 'neutral'
+      const statusLabel = budget.fits === false
+        ? '超出空闲显存'
+        : (budget.fits === true && budget.strictFits === false)
+          ? '接近上限（未校准）'
+          : budget.fits === true ? '可容纳' : '未探测到 GPU'
       const weights = finiteNumber(budget.weightsMiB) ?? 0
       const kv = finiteNumber(budget.kvMiB) ?? 0
       const runtime = finiteNumber(budget.runtimeMiB) ?? 0
@@ -1169,10 +1174,10 @@ const LOCAL_MODELS_MODULE = {
           h('button', {
             type: 'button',
             className: 'dsh-lm-hint',
-            title: '按没有本地模型运行时的空闲显存估算：权重 + KV + 计算与运行开销（驱动 / 计算缓冲 / 视觉）+ 安全余量（WDDM 约 8%）。切换模型时会先停止当前模型，再启动新模型。',
+            title: '按没有本地模型运行时的空闲显存估算：权重 + KV + 计算与运行开销（驱动 / 计算缓冲 / 视觉）+ 安全余量（WDDM 约 8%）。未实测校准时启动判定含约 2.5% 显存容差，首次启动后按 llama-server 日志实测校准。切换模型时会先停止当前模型，再启动新模型。',
             'aria-label': '显存预算按空闲显存基线估算',
           }, 'i'),
-          pill(budget.fits === false ? '超出空闲显存' : budget.fits === true ? '可容纳' : '未探测到 GPU', tone),
+          pill(statusLabel, tone),
           budget.calibrated === true ? pill('实测校准', 'info') : null,
           h(
             'span',
@@ -1201,7 +1206,9 @@ const LOCAL_MODELS_MODULE = {
         showBasisNote
           ? h('div', { className: 'dsh-lm-muted' }, '实时空闲 ' + liveFree + ' MiB，已加回当前运行模型占用 ' + (basisFree - liveFree) + ' MiB')
           : null,
-        budget.note ? h('div', { className: 'dsh-lm-error-text' }, budget.note) : null,
+        budget.note
+          ? h('div', { className: budget.fits === false ? 'dsh-lm-error-text' : 'dsh-lm-warn-text' }, budget.note)
+          : null,
         canSuggest
           ? uiButton('应用建议上下文 ' + budget.suggestedContextWindow, onApplySuggestion, {
               title: '把建议值填入上面的上下文输入框，再点保存',
@@ -2520,15 +2527,17 @@ const LOCAL_MODELS_MODULE = {
           if (budgetInfo.freeMiB === null || budgetInfo.freeMiB === undefined) return budgetInfo
           const kvMiB = Math.ceil(kvPerToken * draftValue)
           const weightsMiB = finiteNumber(budgetInfo.weightsMiB) ?? 0
+          const tolerance = finiteNumber(budgetInfo.toleranceMiB) ?? 0
           const estimatedMiB = weightsMiB + kvMiB + baseRuntimeMiB + baseSafetyMiB
           const freeMiB = budgetInfo.freeMiB
-          const fits = estimatedMiB <= freeMiB
+          const fits = estimatedMiB <= freeMiB + tolerance
           const headroomMiB = freeMiB - estimatedMiB
           return {
             ...budgetInfo,
             kvMiB,
             estimatedMiB,
             fits,
+            strictFits: estimatedMiB <= freeMiB,
             headroomMiB,
             note: fits ? undefined : '预计超出空闲显存 ' + Math.abs(headroomMiB) + ' MiB',
           }

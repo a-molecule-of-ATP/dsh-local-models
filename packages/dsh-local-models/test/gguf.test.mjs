@@ -175,8 +175,14 @@ test('fit_max 反推：R1-8B + 8GB 场景 fit≈20K，24K 超限不可直接启�
   const at24k = estimateModelVram({ ...base, contextWindow: 24576 }, gpu)
   assert.equal(at24k.kvMiB, 1728)
   assert.equal(at24k.fits, false, '24K 超出可用显存，应被启动拦截')
+  assert.equal(at24k.toleranceMiB, 205, '8GB 卡未校准容差 = round(8192*2.5%)')
+  assert.equal(at24k.strictFits, false)
   assert.equal(at24k.fitContextWindow, 20480)
   assert.equal(at24k.suggestedContextWindow, 20480)
+  const at22k = estimateModelVram({ ...base, contextWindow: 22528 }, gpu)
+  assert.equal(at22k.strictFits, false)
+  assert.equal(at22k.fits, true, '未校准容差内允许启动，但标为接近上限')
+  assert.match(at22k.note, /未校准估算接近上限/)
 })
 
 test('计算缓冲随 -np / FA / batch / ubatch 变化，并限制在 500–1000', () => {
@@ -236,6 +242,7 @@ test('estimateModelVram：实测校准优先覆盖 weights/KV/compute，签名�
   }
   const calibrated = estimateModelVram(model, gpu, { calibration })
   assert.equal(calibrated.calibrated, true)
+  assert.equal(calibrated.toleranceMiB, 0, '有实测校准后容差归零，严格按实测判定')
   assert.equal(calibrated.confidence, 'calibrated')
   assert.equal(calibrated.weightsMiB, 1234)
   assert.equal(calibrated.kvMiB, 801)
@@ -246,6 +253,7 @@ test('estimateModelVram：实测校准优先覆盖 weights/KV/compute，签名�
   // 参数变化（-np 2 → 签名不同）后不命中校准
   const changed = estimateModelVram({ ...model, parallel: 2 }, gpu, { calibration })
   assert.equal(changed.calibrated, false)
+  assert.equal(changed.toleranceMiB, 205)
   assert.equal(changed.weightsMiB, 100)
   // contextWindow 不同的校准条目也不复用 KV
   const otherCtx = estimateModelVram({ ...model, contextWindow: 16384 }, gpu, { calibration })

@@ -2649,6 +2649,8 @@ test('R1-8B + 8GB 场景：动态档位含 18K/20K/22K，推荐最大 20K，24K 
         liveFreeMiB: 7900,
         totalMiB: 8192,
         fits: true,
+        strictFits: true,
+        toleranceMiB: 204,
         fitContextWindow: 20480,
         suggestedContextWindow: 20480,
         kvBytesPerToken: 73728,
@@ -2669,9 +2671,13 @@ test('R1-8B + 8GB 场景：动态档位含 18K/20K/22K，推荐最大 20K，24K 
   assert.equal(overDots.length, 1, '24K 标为超限')
   const tightDots = findAll(detail(), (n) => n.props && n.props.className && String(n.props.className).includes('is-over') && !String(n.props.className).includes('is-hard-over'))
   assert.equal(tightDots.length, 1, '22K 标为紧张')
+  callContextChange(input(), 22528)
+  await flush()
+  assert.ok(textOf(detail()).includes('接近上限（未校准）'), '未校准容差内标为接近上限，仍可启动')
   callContextChange(input(), 24576)
   await flush()
   assert.match(roleText(tree(), 'ctx-fit-warn'), /超出可用显存反推上限 20K/)
+  assert.ok(textOf(detail()).includes('超出空闲显存'))
   assert.match(textOf(detail()), /预计超出空闲显存/)
   buttonByText(detail(), '保存').props.onClick()
   await flush()
