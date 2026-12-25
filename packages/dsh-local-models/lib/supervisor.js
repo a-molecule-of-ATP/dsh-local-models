@@ -3,6 +3,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { rotateIfLarge } from './logrotate.js'
+import { parseLlamaServerLog } from './gguf.js'
 import { logPath, stateDir } from './store.js'
 
 function freePort() {
@@ -83,7 +84,7 @@ export function buildLaunchArgs(model, port) {
   return args
 }
 
-export function createSupervisor({ getEnginePath }) {
+export function createSupervisor({ getEnginePath, onCalibration }) {
   /** @type {Map<string, any>} */
   const runtimes = new Map()
 
@@ -153,6 +154,7 @@ export function createSupervisor({ getEnginePath }) {
 
     const rt = {
       id: model.id,
+      model,
       state: 'starting',
       pid: null,
       port,
@@ -222,6 +224,15 @@ export function createSupervisor({ getEnginePath }) {
         if (rt.state !== 'starting') throw new Error(rt.lastError ?? 'llama-server 启动被中断')
         rt.state = 'running'
         rt.startedAt = Date.now()
+        // 启动日志实测校准（model / KV / compute buffer），失败不影响启动。
+        try {
+          const parsed = parseLlamaServerLog(tailFile(rt.logFile, 64 * 1024))
+          if (parsed && typeof onCalibration === 'function') {
+            await onCalibration({ model: rt.model, calibration: parsed, logFile: rt.logFile })
+          }
+        } catch {
+          /* calibration is best-effort */
+        }
       } catch (error) {
         rt.state = 'error'
         rt.lastError = String(error?.message ?? error)

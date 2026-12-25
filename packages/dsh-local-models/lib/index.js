@@ -5,7 +5,7 @@ import { createAdapter, PROVIDER_ID } from './adapter.js'
 import { createBridgeRoutes } from './bridge.js'
 import { readCatalog } from './catalog.js'
 import { detectGpu } from './gpu.js'
-import { budgetBasis, estimateModelVram, readGgufMetadata } from './gguf.js'
+import { budgetBasis, calibrationKey, estimateModelVram, readGgufMetadata } from './gguf.js'
 import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
 import { listEngineBackends } from './engine-plans.js'
@@ -55,7 +55,34 @@ export function apply(ctx, config) {
     return live.enginePath.length > 0 || live.models.length > 0 ? live : loadConfig()
   }
 
-  const supervisor = createSupervisor({ getEnginePath: () => getConfig().enginePath })
+  // llama-server 启动日志实测校准：按「模型 + 参数签名」存到 stateDir/calibration.json，预算优先用实测值。
+  const calibrationPath = () => path.join(stateDir(), 'calibration.json')
+  const readCalibration = () => {
+    try {
+      const raw = JSON.parse(fs.readFileSync(calibrationPath(), 'utf8'))
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+    } catch {
+      return {}
+    }
+  }
+  const saveCalibration = ({ model, calibration }) => {
+    if (!model || !calibration || typeof calibration !== 'object') return
+    try {
+      const entry = {
+        ...calibration,
+        contextWindow: Math.trunc(Number(model.contextWindow) || 0),
+        recordedAt: new Date().toISOString(),
+      }
+      const all = readCalibration()
+      all[calibrationKey(model)] = entry
+      fs.mkdirSync(stateDir(), { recursive: true })
+      fs.writeFileSync(calibrationPath(), JSON.stringify(all, null, 2), 'utf8')
+      log(`vram calibration saved: ${calibrationKey(model)} ${JSON.stringify(entry)}`)
+    } catch (error) {
+      log(`vram calibration save failed: ${error?.message ?? error}`)
+    }
+  }
+  const supervisor = createSupervisor({ getEnginePath: () => getConfig().enginePath, onCalibration: saveCalibration })
   const lastUsed = new Map()
   let disposed = false
 
@@ -120,7 +147,8 @@ export function apply(ctx, config) {
       // 预算按“没有本地模型运行时的空闲显存”估算：切换模型会先停旧再起新。
       // 只把本插件正在运行的模型占用加回；gpu 顶层仍保留实时值供引擎卡展示。
       const runningModel = runningModelId ? cfg.models.find((model) => model.id === runningModelId) : undefined
-      const basis = budgetBasis(gpu, runningModel ?? null)
+      const calibration = readCalibration()
+      const basis = budgetBasis(gpu, runningModel ?? null, { calibration })
       return {
         version: 1,
         errorCodes: ERROR_CODES,
@@ -149,7 +177,7 @@ export function apply(ctx, config) {
           mmprojExists: fileExists(model.mmproj),
           nativeContextLength: nativeContextLengthOf(model),
           budget: {
-            ...estimateModelVram(model, basis.gpu),
+            ...estimateModelVram(model, basis.gpu, { calibration }),
             basisFreeMiB: basis.basisFreeMiB,
             liveFreeMiB: basis.liveFreeMiB,
           },
@@ -171,8 +199,9 @@ export function apply(ctx, config) {
         if (!exists) throw localModelsError(ERROR_CODES.MMPROJ_MISSING)
       }
       // 显存不足时直接拒绝启动，提示先降配；避免进程起来后刚加载权重就 OOM。
-      const basis = budgetBasis(await detectGpu({ force: true }), null)
-      const estimate = estimateModelVram(model, basis.gpu)
+      const calibration = readCalibration()
+      const basis = budgetBasis(await detectGpu({ force: true }), null, { calibration })
+      const estimate = estimateModelVram(model, basis.gpu, { calibration })
       if (estimate.fits === false) {
         throw localModelsError(ERROR_CODES.VRAM_INSUFFICIENT, {
           estimatedMiB: estimate.estimatedMiB,
@@ -195,6 +224,16 @@ export function apply(ctx, config) {
 
     async saveModel(input) {
       const model = validateModel(input)
+      // mmproj 已绑定但文件被删/移动：保存与启动都拦截，要求重选或解除绑定。
+      if (model.vision === true && typeof model.mmproj === 'string' && model.mmproj.trim().length > 0) {
+        let exists = false
+        try {
+          exists = fs.existsSync(model.mmproj)
+        } catch {
+          exists = false
+        }
+        if (!exists) throw localModelsError(ERROR_CODES.MMPROJ_MISSING)
+      }
       const cfg = getConfig()
       const rt = supervisor.snapshot(model.id)
       if (rt.state !== 'stopped' && rt.state !== 'error') await supervisor.stop(model.id)

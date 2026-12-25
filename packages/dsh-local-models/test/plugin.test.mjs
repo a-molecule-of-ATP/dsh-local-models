@@ -2,6 +2,7 @@
 // Uses a temp DSH_LOCAL_MODELS_STATE_DIR so the user's profile is never read or written.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { loadLib, makeTempDir, removeDir } from './helpers.mjs'
 
 const plugin = await loadLib('index.js')
@@ -114,6 +115,86 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
         /* best-effort teardown */
       }
     }
+    if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
+    removeDir(tempDir)
+  }
+})
+
+test('实测校准优先用于 /state 预算；save-model 拒绝失效 mmproj 文件', async () => {
+  const previous = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  const tempDir = makeTempDir('dsh-local-models-calibration-')
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = tempDir
+  const cleanups = []
+  try {
+    const { calibrationSignature } = await import('../lib/gguf.js')
+    const { validateModel } = await import('../lib/store.js')
+    const { ERROR_CODES } = await import('../lib/error-codes.js')
+    const gguf = `${tempDir}/fake.gguf`
+    const header = Buffer.alloc(24)
+    header.write('GGUF', 0)
+    header.writeUInt32LE(3, 4)
+    header.writeBigUInt64LE(0n, 8)
+    header.writeBigUInt64LE(0n, 16)
+    fs.writeFileSync(gguf, header)
+    const model = {
+      id: 'cal-model',
+      name: 'Cal Model',
+      gguf,
+      mmproj: null,
+      contextWindow: 32768,
+      maxTokens: 4096,
+      vision: false,
+      thinking: 'toggle',
+      extraArgs: [],
+    }
+    const key = calibrationSignature(validateModel(model))
+    fs.writeFileSync(`${tempDir}/calibration.json`, JSON.stringify({
+      [`cal-model@${key}`]: { contextWindow: 32768, weightsMiB: 100, kvMiB: 500, computeMiB: 300 },
+    }))
+    const routes = []
+    const ctx = {
+      llm: { registerAdapter() { return () => {} } },
+      inject(deps, callback) {
+        callback({
+          webServer: { register(route) { routes.push(route) } },
+          effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
+        })
+      },
+      effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
+      get() { return undefined },
+      emit() {},
+    }
+    plugin.apply(ctx, { models: [model] })
+    const post = (name, payload) => new Promise((resolve) => {
+      const route = routes.find((r) => r.path === `/api/dsh-local-models/${name}`)
+      const req = {
+        method: 'POST',
+        socket: { remoteAddress: '127.0.0.1' },
+        headers: { host: '127.0.0.1' },
+        on(event, fn) {
+          if (event === 'data') queueMicrotask(() => fn(Buffer.from(JSON.stringify(payload))))
+          if (event === 'end') queueMicrotask(() => fn())
+        },
+      }
+      const res = { statusCode: 0, setHeader() {}, end(text) { resolve(JSON.parse(text)) } }
+      route.handler(req, res)
+    })
+    const state = await post('state', {})
+    assert.equal(state.ok, true)
+    const budget = state.state.models[0].budget
+    assert.equal(budget.calibrated, true)
+    assert.equal(budget.weightsMiB, 100)
+    assert.equal(budget.kvMiB, 500)
+    assert.equal(budget.computeMiB, 300)
+    assert.equal(budget.runtimeMiB, 256 + 300)
+    assert.equal(budget.fitContextWindow !== null, true)
+
+    const bad = await post('save-model', { model: { ...model, vision: true, mmproj: `${tempDir}/deleted-mmproj.gguf` } })
+    assert.equal(bad.ok, false)
+    assert.equal(bad.code, ERROR_CODES.MMPROJ_MISSING, 'mmproj 被删/移动时保存拦截')
+  } finally {
+    for (const dispose of cleanups) { try { dispose() } catch { /* ignore */ } }
     if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
     else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
     removeDir(tempDir)

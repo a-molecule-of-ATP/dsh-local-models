@@ -238,8 +238,11 @@ function callChange(input, value) {
 }
 
 const CONTEXT_TIERS = [4096, 8192, 12288, 16384, 24576, 32768, 40960, 49152, 65536, 81920, 98304, 131072, 163840, 196608, 262144, 393216, 524288, 1048576]
+const R1_NATIVE_CONTEXT = 131072
 function callContextChange(input, tokens) {
-  const index = CONTEXT_TIERS.indexOf(Number(tokens))
+  const tiers = String(input.props['data-tiers'] ?? '').split(',').map(Number).filter(Number.isFinite)
+  const list = tiers.length > 0 ? tiers : CONTEXT_TIERS
+  const index = list.indexOf(Number(tokens))
   if (index < 0) throw new Error('not a context tier: ' + tokens)
   input.props.onChange({ target: { value: String(index) } })
 }
@@ -294,8 +297,8 @@ function checkInlineStyles(tree) {
   for (const node of nodes) {
     for (const [key, value] of Object.entries(node.props.style)) {
       if (value === null || value === undefined) continue
-      assert.equal(key, 'width', `内联样式只允许动态宽度，发现 ${key}=${String(value)}`)
-      assert.match(String(value), /^\d+%$/, `内联宽度应为百分比：${String(value)}`)
+      assert.ok(key === 'width' || key === 'left', `内联样式只允许动态百分比几何（width/left），发现 ${key}=${String(value)}`)
+      assert.match(String(value), /^\d+(\.\d+)?%$/, `内联几何应为百分比：${String(value)}`)
     }
   }
 }
@@ -375,16 +378,24 @@ function sampleModel(id, name, extra = {}) {
     extraArgs: [],
     runtime: stoppedRuntime(),
     budget: {
-      estimatedMiB: 5240,
+      estimatedMiB: 6671,
       weightsMiB: 3724,
       kvMiB: 1012,
-      safetyMiB: 504,
+      runtimeMiB: 1280,
+      computeMiB: 640,
+      driverMiB: 256,
+      visionMiB: 384,
+      safetyMiB: 655,
+      wddmMiB: 655,
       freeMiB: 7412,
       basisFreeMiB: 7412,
       liveFreeMiB: 7412,
       totalMiB: 8188,
       fits: true,
+      fitContextWindow: 262144,
       suggestedContextWindow: 32768,
+      kvBytesPerToken: 32384,
+      calibrated: false,
       architectureNote: '8 层占用 KV',
     },
     ...extra,
@@ -844,7 +855,7 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.equal(tiles[0].props['aria-pressed'], true)
   assert.equal(tiles[1].props.className.includes('is-active'), false)
   assert.match(textOf(tiles[0]), /Qwen3\.5 4B 视觉/)
-  assert.match(textOf(tiles[0]), /32K · 预计 5240 MiB/)
+  assert.match(textOf(tiles[0]), /32K · 预计 6671 MiB/)
 
   // 详情卡展示选中模型与预算
   const detail = cardById(tree, 'local-models-detail')
@@ -854,8 +865,8 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.match(detailText, /GGUF：C:\/models\/qwen3\.5-4b\.gguf/)
   assert.match(detailText, /显存预算/)
   assert.match(detailText, /可容纳/)
-  assert.match(detailText, /预计 5240 MiB \/ 空闲 7412 MiB \/ 总计 8188 MiB/)
-  assert.match(detailText, /权重 3724 MiB · KV 1012 MiB · 运行预留 504 MiB · 8 层占用 KV/)
+  assert.match(detailText, /预计 6671 MiB \/ 空闲 7412 MiB \/ 总计 8188 MiB/)
+  assert.match(detailText, /权重 3724 MiB · KV 1012 MiB · 计算与运行 1280 MiB（驱动 256 \+ 计算 640 \+ 视觉 384） · 安全余量 655 MiB · 8 层占用 KV/)
   assert.match(detailText, /上下文长度/)
   assert.ok(inputById(tree, 'local-models-ctx-qwen3.5-4b'))
   assert.match(detailText, /启动/)
@@ -1446,12 +1457,12 @@ test('显存预算：展示空闲基线与实时空闲差异说明', async () =>
         basisFreeMiB: 9000,
         liveFreeMiB: 3000,
         fits: true,
-        estimatedMiB: 5240,
+        estimatedMiB: 6671,
       }
     },
   })
   const detail = textOf(cardById(client.tree(), 'local-models-detail'))
-  assert.match(detail, /预计 5240 MiB \/ 空闲 9000 MiB \/ 总计 8188 MiB/)
+  assert.match(detail, /预计 6671 MiB \/ 空闲 9000 MiB \/ 总计 8188 MiB/)
   assert.match(detail, /实时空闲 3000 MiB，已加回当前运行模型占用 6000 MiB/)
 })
 
@@ -2313,40 +2324,46 @@ test('部分保存失败带错误码时：嵌入文案走共享 formatErrorMessa
   assert.equal(text.includes('raw backend error'), false)
 })
 
-test('上下文固定档位：4K–1M 18 档离散滑块、锚点与保存生效', async () => {
+test('上下文动态档位：按 fit_max / native_max 生成，自定义不吸附且保存生效', async () => {
   const client = await bootClient()
-  const detail = () => cardById(client.tree(), 'local-models-detail')
-  const input = () => inputById(client.tree(), 'local-models-ctx-qwen3.5-4b')
+  const tree = () => client.tree()
+  const detail = () => cardById(tree(), 'local-models-detail')
+  const input = () => inputById(tree(), 'local-models-ctx-qwen3.5-4b')
+  const custom = () => inputById(tree(), 'local-models-ctx-custom-qwen3.5-4b')
+  const tiers = () => String(input().props['data-tiers']).split(',').map(Number)
   assert.equal(input().props.type, 'range')
   assert.equal(input().props.min, 0)
-  assert.equal(input().props.max, CONTEXT_TIERS.length - 1)
-  assert.equal(Number(input().props.value), CONTEXT_TIERS.indexOf(32768))
-  assert.match(roleText(client.tree(), 'ctx-value'), /32K（32,768）/)
+  assert.equal(Number(input().props.max), tiers().length - 1)
+  assert.ok(tiers().length >= 10 && tiers().length <= 18, '动态档位控制在 10–18 档')
+  assert.equal(tiers()[0], 4096)
+  assert.equal(tiers().at(-1), 327680, '原生 256K 之后保留一档扩展展示')
+  assert.ok(tiers().includes(16384) && tiers().includes(32768) && tiers().includes(262144))
+  assert.equal(Number(input().props.value), tiers().indexOf(32768))
+  assert.match(roleText(tree(), 'ctx-value'), /32K（32,768）/)
+  // 自定义输入 32769 按 256 归一到 32768，不产生 off-by-one 脏值
+  callChange(custom(), '32769')
+  await flush()
+  assert.equal(custom().props.value, '32768')
+  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-dirty').length, 0)
 
   buttonIn(detail(), '4K').props.onClick()
   await flush()
-  assert.equal(Number(input().props.value), CONTEXT_TIERS.indexOf(4096))
-  assert.equal(ctxTokens(client.tree()), 4096)
+  assert.equal(Number(input().props.value), tiers().indexOf(4096))
+  assert.equal(ctxTokens(tree()), 4096)
 
-  callContextChange(input(), 262144)
+  callChange(custom(), '262144')
   await flush()
-  assert.match(roleText(client.tree(), 'ctx-value'), /256K（262,144）/)
+  assert.match(roleText(tree(), 'ctx-value'), /256K（262,144）/)
   buttonIn(detail(), '保存').props.onClick()
   await flush()
   assert.equal(client.controls.db.models[0].contextWindow, 262144)
 
-  callContextChange(input(), 1048576)
+  callChange(custom(), '1048576')
   await flush()
-  assert.match(roleText(client.tree(), 'ctx-value'), /1M（1,048,576）/)
+  assert.match(roleText(tree(), 'ctx-value'), /1M（1,048,576）/)
   buttonIn(detail(), '保存').props.onClick()
   await flush()
   assert.equal(client.controls.db.models[0].contextWindow, 1048576)
-
-  callContextChange(input(), 4096)
-  await flush()
-  buttonIn(detail(), '保存').props.onClick()
-  await flush()
-  assert.equal(client.controls.db.models[0].contextWindow, 4096)
 })
 
 test('模型卡片对齐：标题行只放名称与可容纳/超限徽标，状态与统计各占固定行', async () => {
@@ -2366,14 +2383,13 @@ test('模型卡片对齐：标题行只放名称与可容纳/超限徽标，状�
   assert.match(clientSource, /\.dsh-lm-model-tile \{[^}]*min-height: 108px/)
 })
 
-test('显存预算条分段堆叠：权重 / KV / 运行预留三段，文案改为运行预留', async () => {
+test('显存预算条分段堆叠：权重 / KV / 计算与运行 / 安全余量四段', async () => {
   const client = await bootClient()
   const track = findAll(client.tree(), (n) => n.props && n.props.className === 'dsh-lm-track')[0]
   assert.ok(track)
   assert.deepEqual(findAll(track, (n) => n.props && n.props.className && n.props.className.includes('dsh-lm-seg')).map((n) => n.props.className),
-    ['dsh-lm-seg weights', 'dsh-lm-seg kv', 'dsh-lm-seg safety'])
-  assert.match(client.text(), /权重 \d+ MiB · KV \d+ MiB · 运行预留 \d+ MiB/)
-  assert.equal(client.text().includes('安全余量'), false)
+    ['dsh-lm-seg weights', 'dsh-lm-seg kv', 'dsh-lm-seg runtime', 'dsh-lm-seg safety'])
+  assert.match(client.text(), /权重 \d+ MiB · KV \d+ MiB · 计算与运行 \d+ MiB（驱动 \d+ \+ 计算 \d+ \+ 视觉 \d+） · 安全余量 \d+ MiB/)
 })
 
 test('引擎卡标出当前实际生效引擎；自定义路径弱化；刷新 tooltip 说明作用域', () => {
@@ -2411,44 +2427,33 @@ test('高级设置布局联动：8 格对齐、fit 禁用 -ngl、视觉区块合
 })
 
 
-test('上下文档位轨道：18 档、锚点刻度、原生上下文徽标、推荐最大与超原生警告', async () => {
+test('上下文档位轨道：动态档位、锚点刻度、原生徽标、推荐最大与扩展区', async () => {
   const client = await bootClient()
   const tree = () => client.tree()
   const detail = () => cardById(tree(), 'local-models-detail')
   const input = () => inputById(tree(), 'local-models-ctx-qwen3.5-4b')
-  assert.equal(input().props.max, CONTEXT_TIERS.length - 1)
-  assert.equal(CONTEXT_TIERS[0], 4096, '最低档为 4K')
-  assert.equal(CONTEXT_TIERS.length, 18)
-  assert.ok(CONTEXT_TIERS.filter((v) => v <= 65536).length >= 9, '64K 以内至少 9 个档位')
-  assert.match(clientSource, /\.dsh-lm-range \{[^}]*width: 100%/)
+  const custom = () => inputById(tree(), 'local-models-ctx-custom-qwen3.5-4b')
+  const tiers = () => String(input().props['data-tiers']).split(',').map(Number)
+  const ctxBlock = () => findAll(detail(), (n) => n.props && n.props.className === 'dsh-lm-ctx')[0]
   assert.ok(textOf(detail()).includes('原生 256K'), '标题行显示原生上下文徽标')
-  assert.match(roleText(tree(), 'ctx-range-note'), /档位 6\/18（4K–1M）/)
-  assert.ok(textOf(detail()).includes('推荐最大'))
-  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note').length, 0, '未改动时不重复显示 KV 预估（上方预算条已展示）')
-  assert.match(roleText(tree(), 'ctx-recommend-note'), /按空闲显存推荐最大/)
+  assert.match(roleText(tree(), 'ctx-range-note'), /档位 \d+\/\d+（4K–320K）/)
+  assert.match(roleText(tree(), 'ctx-recommend-note'), /推荐最大 256K/)
+  assert.ok(textOf(detail()).includes('推荐最大 256K'), '推荐按钮直接显示结果')
+  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note').length, 0, '静止时不显示 KV 预估，只留档位与推荐最大')
 
-  // 不再有独立快捷按钮行；轨道下锚点刻度可点击跳档
-  const ctxBlock = findAll(detail(), (n) => n.props && n.props.className === 'dsh-lm-ctx')[0]
-  assert.equal(textOf(detail()).includes('常用档位'), false)
-  assert.equal(textOf(detail()).includes('快捷档'), false)
-  const anchors = findAll(ctxBlock, (n) => n.props && n.props['data-role'] === 'ctx-anchor')
-  assert.deepEqual(anchors.map((n) => n.props['data-tokens']), [4096, 16384, 32768, 65536, 131072, 262144, 1048576])
-  buttonIn(ctxBlock, '16K').props.onClick()
-  await flush()
-  assert.equal(ctxTokens(tree()), 16384)
-  assert.equal(Number(input().props.value), CONTEXT_TIERS.indexOf(16384))
-  assert.match(roleText(tree(), 'ctx-preview-note'), /未保存预估：按未保存的上下文 16K（16,384）计算，KV 约 506 MiB/)
-
-  // 18 个刻度点落在轨道上（点与标签同一元素，避免错位），超出原生范围的标 is-ext
-  const dots = findAll(ctxBlock, (n) => n.props && n.props.className && String(n.props.className).split(' ').includes('dsh-lm-ctx-tick'))
-  assert.equal(dots.length, 18)
-  assert.equal(dots.filter((d) => String(d.props.className).includes('is-ext')).length, 3, '超出原生 256K 的 384K/512K/1M 标为扩展档')
-  assert.equal(findAll(ctxBlock, (n) => n.props && n.props.className === 'dsh-lm-ctx-rail').length, 1, '刻度与滑块在同一轨道容器内')
+  const anchors = findAll(ctxBlock(), (n) => n.props && n.props['data-role'] === 'ctx-anchor')
+  assert.deepEqual(anchors.map((n) => n.props['data-tokens']), [4096, 8192, 16384, 32768, 65536, 131072, 262144])
+  const dots = findAll(ctxBlock(), (n) => n.props && n.props.className && String(n.props.className).split(' ').includes('dsh-lm-ctx-tick'))
+  assert.equal(dots.length, tiers().length)
+  assert.equal(dots.filter((d) => String(d.props.className).includes('is-ext')).length, 1, '原生 256K 之后仅 320K 标为扩展档')
+  assert.equal(findAll(ctxBlock(), (n) => n.props && n.props.className === 'dsh-lm-ctx-rail').length, 1)
+  assert.equal(dots[0].props.style.left, '0%')
+  assert.equal(dots.at(-1).props.style.left, '100%')
+  assert.equal(dots[3].props.style.left, Math.round((3 / (tiers().length - 1)) * 10000) / 100 + '%', '刻度按动态档位数等距定位')
   assert.match(clientSource, /\.dsh-lm-ctx-tick \{[^}]*position: absolute/)
   assert.match(clientSource, /\.dsh-lm-ctx-tick-dot \{[^}]*box-shadow/)
   assert.match(clientSource, /\.dsh-lm-ctx-track \{[^}]*inset 0 1px 2px/)
   assert.match(clientSource, /\.dsh-lm-range::-webkit-slider-thumb \{[^}]*box-shadow/)
-  // 可读与可点：轨道 8px、滑块 20px、刻度点 8/12px、标签 13px；刻度按钮位于滑块下方 32px 起，不遮挡拖动
   assert.match(clientSource, /\.dsh-lm-ctx-track \{[^}]*height: 8px/)
   assert.match(clientSource, /\.dsh-lm-range::-webkit-slider-thumb \{[^}]*width: 20px; height: 20px/)
   assert.match(clientSource, /\.dsh-lm-range \{[^}]*height: 32px/)
@@ -2456,33 +2461,41 @@ test('上下文档位轨道：18 档、锚点刻度、原生上下文徽标、�
   assert.match(clientSource, /\.dsh-lm-ctx-tick-dot \{[^}]*top: -20px[^}]*width: 8px; height: 8px/)
   assert.match(clientSource, /\.dsh-lm-ctx-tick\.is-current \.dsh-lm-ctx-tick-dot \{[^}]*width: 12px; height: 12px/)
   assert.match(clientSource, /\.dsh-lm-ctx-tick-mini \{[^}]*width: 6px; height: 2px/)
-  // 非锚点档位也有可见短横与可点热区；锚点保留文字标签
-  assert.equal(findAll(ctxBlock, (n) => n.props && n.props.className === 'dsh-lm-ctx-tick-mini').length, 11)
-  assert.equal(findAll(ctxBlock, (n) => n.props && n.props.className === 'dsh-lm-ctx-tick-label').length, 7)
-  // 轨道上有蓝色已选段与超出原生区段的琥珀色斜纹
-  const fill = findAll(ctxBlock, (n) => n.props && n.props['data-role'] === 'ctx-track-fill')[0]
-  const ext = findAll(ctxBlock, (n) => n.props && n.props['data-role'] === 'ctx-ext-zone')[0]
+  assert.equal(findAll(ctxBlock(), (n) => n.props && n.props.className === 'dsh-lm-ctx-tick-mini').length, tiers().length - findAll(ctxBlock(), (n) => n.props && n.props.className === 'dsh-lm-ctx-tick-label').length)
+  assert.ok(findAll(ctxBlock(), (n) => n.props && n.props.className === 'dsh-lm-ctx-tick-label').length >= 5)
+  const fill = findAll(ctxBlock(), (n) => n.props && n.props['data-role'] === 'ctx-track-fill')[0]
+  const ext = findAll(ctxBlock(), (n) => n.props && n.props['data-role'] === 'ctx-ext-zone')[0]
   assert.ok(fill && fill.props.style.width.endsWith('%'))
-  assert.ok(ext && ext.props.style.width.endsWith('%'))
-  assert.equal(fill.props.style.width, Math.round((CONTEXT_TIERS.indexOf(32768) / 17) * 100) + '%')
-  assert.equal(ext.props.style.width, Math.round((1 - 14 / 17) * 100) + '%', '原生 256K 之后 3 档为扩展区')
+  assert.ok(ext && ext.props.style.left.endsWith('%') && ext.props.style.width.endsWith('%'))
+  assert.equal(ext.props.style.width, Math.round((100 - (tiers().indexOf(262144) / (tiers().length - 1)) * 100) * 10) / 10 + '%', '原生上限之后为扩展斜纹区')
   assert.match(clientSource, /\.dsh-lm-ctx-ext \{[^}]*repeating-linear-gradient/)
 
-  // 推荐最大：按空闲显存 7412、权重 3724、KV 1012@32K、预留 504 反推 → 96K
-  buttonByText(detail(), '推荐最大').props.onClick()
+  // 悬停/拖动才显示未保存预估（固定槽位，不挤滑块）
+  input().props.onMouseEnter()
+  buttonIn(ctxBlock(), '16K').props.onClick()
   await flush()
-  assert.equal(ctxTokens(tree()), 98304)
-  const fillAfter = findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-track-fill')[0]
-  assert.equal(fillAfter.props.style.width, Math.round((CONTEXT_TIERS.indexOf(98304) / 17) * 100) + '%')
+  assert.equal(ctxTokens(tree()), 16384)
+  assert.equal(Number(input().props.value), tiers().indexOf(16384))
+  assert.match(roleText(tree(), 'ctx-preview-note'), /未保存预估：按 16K（16,384）计算，KV 约 506 MiB/)
+  // 自定义值不在档位时显示独立标记
+  callChange(custom(), '19968')
+  await flush()
+  assert.equal(findAll(ctxBlock(), (n) => n.props && n.props['data-role'] === 'ctx-custom-mark').length, 1)
 
-  // 超过原生上下文时给出警告
-  callContextChange(input(), 524288)
+  // 推荐最大 256K（fit 充足时受原生上限约束）
+  buttonByText(detail(), '推荐最大 256K').props.onClick()
+  await flush()
+  assert.equal(ctxTokens(tree()), 262144)
+  assert.equal(findAll(ctxBlock(), (n) => n.props && n.props['data-role'] === 'ctx-custom-mark').length, 0)
+
+  // 超过原生上下文时给出警告（自定义允许输入到 1M）
+  callChange(custom(), '524288')
   await flush()
   const warn = findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-native-warn')[0]
   assert.ok(warn, '超过原生上下文应显示警告')
   assert.match(textOf(warn), /超过模型原生上下文 256K/)
   assert.ok(textOf(detail()).includes('扩展模式'))
-  callContextChange(input(), 32768)
+  callChange(custom(), '32768')
   await flush()
   assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-native-warn').length, 0)
 })
@@ -2583,31 +2596,84 @@ test('导入确认页：显示原生上下文，填写超过原生值时给出�
 })
 
 
-test('上下文拖动时显存预算条实时更新（未保存也按新档位预估，并标注为预估）', async () => {
+test('上下文悬停/拖动时显存预算条实时更新（固定槽位、静止不显示预估）', async () => {
   const client = await bootClient()
   const tree = () => client.tree()
   const detail = () => cardById(tree(), 'local-models-detail')
-  assert.match(textOf(detail()), /预计 5240 MiB/)
-  callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), 65536)
+  const input = () => inputById(tree(), 'local-models-ctx-qwen3.5-4b')
+  assert.match(textOf(detail()), /预计 6671 MiB/)
+  input().props.onMouseEnter()
   await flush()
-  // KV 1012 MiB @32K → 2024 MiB @64K；预计 3724 + 2024 + 504 = 6252
-  assert.match(textOf(detail()), /预计 6252 MiB/)
+  callContextChange(input(), 65536)
+  await flush()
+  // KV 1012 @32K → 2024 @64K；预计 3724 + 2024 + 1280 + 655 = 7683
+  assert.match(textOf(detail()), /预计 7683 MiB/)
   assert.match(roleText(tree(), 'ctx-preview-note'), /KV 约 2024 MiB/)
-  const note = findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note')[0]
-  assert.match(textOf(note), /按未保存的上下文 64K（65,536）/)
-  // 拖动时不得在滑块上方新增行推动滑块：预估说明放在轨道下方固定槽位，标题行不换行
+  assert.match(textOf(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note')[0]), /按 64K（65,536）/)
   assert.match(clientSource, /\.dsh-lm-ctx-head \{[^}]*flex-wrap: nowrap[^}]*min-height: 24px/)
   assert.match(clientSource, /\.dsh-lm-ctx-preview \{[^}]*min-height: 17px/)
   assert.equal(clientSource.includes('budget-preview-note'), false, '不再在预算与滑块之间插入额外行')
 
-  // 拖到超限档位：预算块即时变红并提示超出空闲
-  callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), 1048576)
+  // 自定义超限：预算条即时变红并提示超出空闲
+  callChange(inputById(tree(), 'local-models-ctx-custom-qwen3.5-4b'), '1048576')
   await flush()
   assert.ok(textOf(detail()).includes('超出空闲显存'))
   assert.match(textOf(detail()), /预计超出空闲显存/)
 
-  // 保存后标注消失（预算已按新值落盘）
+  // 保存并移开鼠标后预估标注消失
   buttonByText(detail(), '保存').props.onClick()
   await flush()
+  input().props.onMouseLeave()
+  await flush()
   assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note').length, 0)
+})
+
+test('R1-8B + 8GB 场景：动态档位含 18K/20K/22K，推荐最大 20K，24K 标超限且不可直接启动', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      const r1 = controls.db.models[1]
+      r1.nativeContextLength = R1_NATIVE_CONTEXT
+      r1.contextWindow = 20480
+      r1.budget = {
+        ...r1.budget,
+        weightsMiB: 4900,
+        kvMiB: 1440,
+        runtimeMiB: 896,
+        computeMiB: 640,
+        driverMiB: 256,
+        visionMiB: 0,
+        safetyMiB: 655,
+        estimatedMiB: 7891,
+        freeMiB: 7900,
+        basisFreeMiB: 7900,
+        liveFreeMiB: 7900,
+        totalMiB: 8192,
+        fits: true,
+        fitContextWindow: 20480,
+        suggestedContextWindow: 20480,
+        kvBytesPerToken: 73728,
+      }
+    },
+  })
+  const tree = () => client.tree()
+  findAll(tree(), (n) => n.props && n.props['data-model-id'] === 'deepseek-r1-8b')[0].props.onClick()
+  await flush()
+  const detail = () => cardById(tree(), 'local-models-detail')
+  const input = () => inputById(tree(), 'local-models-ctx-deepseek-r1-8b')
+  const tiers = () => String(input().props['data-tiers']).split(',').map(Number)
+  assert.deepEqual(tiers(), [4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576], '16–24K 含 18K/20K/22K 细档')
+  assert.match(roleText(tree(), 'ctx-recommend-note'), /推荐最大 20K/)
+  assert.ok(textOf(detail()).includes('推荐最大 20K'))
+  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-over-zone').length, 1, '超过 fit 的区段有红斜纹')
+  const overDots = findAll(detail(), (n) => n.props && n.props.className && String(n.props.className).includes('is-hard-over'))
+  assert.equal(overDots.length, 1, '24K 标为超限')
+  const tightDots = findAll(detail(), (n) => n.props && n.props.className && String(n.props.className).includes('is-over') && !String(n.props.className).includes('is-hard-over'))
+  assert.equal(tightDots.length, 1, '22K 标为紧张')
+  callContextChange(input(), 24576)
+  await flush()
+  assert.match(roleText(tree(), 'ctx-fit-warn'), /超出可用显存反推上限 20K/)
+  assert.match(textOf(detail()), /预计超出空闲显存/)
+  buttonByText(detail(), '保存').props.onClick()
+  await flush()
+  assert.equal(client.controls.db.models[1].contextWindow, 24576)
 })
