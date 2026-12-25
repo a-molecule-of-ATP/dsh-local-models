@@ -3,7 +3,8 @@ import net from 'node:net'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { rotateIfLarge } from './logrotate.js'
-import { parseLlamaServerLog } from './gguf.js'
+import { parseLlamaServerLog, parseLlamaServerRuntime } from './gguf.js'
+import { detectGpuProcesses, gpuProcessMemoryMiB } from './gpu.js'
 import { logPath, stateDir } from './store.js'
 
 function freePort() {
@@ -224,11 +225,38 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
         if (rt.state !== 'starting') throw new Error(rt.lastError ?? 'llama-server 启动被中断')
         rt.state = 'running'
         rt.startedAt = Date.now()
-        // 启动日志实测校准（model / KV / compute buffer），失败不影响启动。
+        // 实测校准：优先解析日志 model/KV/compute buffer；新构建无这些行时，
+        // 用 nvidia-smi 按 PID 读运行中 llama-server 的真实显存占用 + 日志运行态标记。
         try {
-          const parsed = parseLlamaServerLog(tailFile(rt.logFile, 64 * 1024))
-          if (parsed && typeof onCalibration === 'function') {
-            await onCalibration({ model: rt.model, calibration: parsed, logFile: rt.logFile })
+          const logText = tailFile(rt.logFile, 64 * 1024)
+          const parsed = parseLlamaServerLog(logText) || {}
+          const runtime = parseLlamaServerRuntime(logText) || {}
+          const hasBufferCalibration = parsed.weightsMiB !== undefined ||
+            parsed.kvMiB !== undefined || parsed.computeMiB !== undefined
+          let calibration = null
+          if (hasBufferCalibration) {
+            calibration = {
+              ...parsed,
+              contextWindow: rt.model.contextWindow,
+              ...(runtime.fitFailed ? { fitFailed: true } : {}),
+              source: 'log',
+            }
+          } else {
+            const processes = await detectGpuProcesses({ force: true })
+            const measuredMiB = gpuProcessMemoryMiB(rt.pid, processes)
+            if (measuredMiB !== null) {
+              calibration = {
+                totalMiB: measuredMiB,
+                contextWindow: rt.model.contextWindow,
+                ...(runtime.nCtxSlot !== undefined ? { nCtxSlot: runtime.nCtxSlot } : {}),
+                ...(runtime.fitFailed ? { fitFailed: true } : {}),
+                ...(runtime.offloadedLayers !== undefined ? { offloadedLayers: runtime.offloadedLayers } : {}),
+                source: 'gpu-process',
+              }
+            }
+          }
+          if (calibration && typeof onCalibration === 'function') {
+            await onCalibration({ model: rt.model, calibration, logFile: rt.logFile, pid: rt.pid })
           }
         } catch {
           /* calibration is best-effort */

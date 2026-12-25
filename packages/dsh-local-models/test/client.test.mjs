@@ -1886,13 +1886,14 @@ test('显存超限：模型卡片有「超限」标识，详情显示警告且�
   assert.equal(buttonIn(detail, '启动').props.disabled, true)
 })
 
-test('运行中模型不做显存预算判定：无预计/超限/建议上下文，卡片标「运行中 · 不做预计」', async () => {
+test('运行中模型不做显存预算判定：显示按 PID 实测占用，无预计/超限/建议上下文', async () => {
   const client = await bootClient({
     beforeLoad({ controls }) {
       controls.db.models[0].runtime = { state: 'running', pid: 6648, port: 14972, contextWindow: 20480, startedAt: '2026-12-25T10:00:00Z', lastError: null }
       controls.db.engine.runningModelId = 'qwen3.5-4b'
       controls.db.models[0].budget = {
         running: true,
+        measuredTotalMiB: 2210,
         estimatedMiB: null,
         fits: null,
         strictFits: null,
@@ -1909,12 +1910,12 @@ test('运行中模型不做显存预算判定：无预计/超限/建议上下文
   const tile = findAll(tree(), (n) => n.type === 'button' && n.props['data-model-id'] === 'qwen3.5-4b')[0]
   const detail = cardById(tree(), 'local-models-detail')
   const detailText = textOf(detail)
-  assert.match(textOf(tile), /运行中 · 不做预计/)
+  assert.match(textOf(tile), /实测占用 2210 MiB/)
   assert.equal(textOf(tile).includes('超限'), false)
   assert.equal(tile.props.className.includes('is-over'), false)
   assert.equal(findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-running').length, 1)
-  assert.match(detailText, /运行中 · 不做预计/)
-  assert.match(detailText, /模型运行中，显存由 llama-server 实际占用/)
+  assert.match(detailText, /运行中 · 实测占用 2210 MiB/)
+  assert.match(detailText, /按 llama-server 进程实测显存/)
   assert.equal(detailText.includes('预计 '), false, '运行中不再显示静态预计显存')
   assert.equal(detailText.includes('应用建议上下文'), false)
   assert.equal(findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-over').length, 0)

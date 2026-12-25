@@ -1021,8 +1021,11 @@ const LOCAL_MODELS_MODULE = {
       return groups
     }
 
-    function pill(text, tone) {
-      return h('span', { className: 'dsh-lm-pill' + (tone && tone !== 'neutral' ? ' ' + tone : '') }, text)
+    function pill(text, tone, title) {
+      return h('span', {
+        className: 'dsh-lm-pill' + (tone && tone !== 'neutral' ? ' ' + tone : ''),
+        ...(title ? { title } : {}),
+      }, text)
     }
 
     function lockIcon() {
@@ -1133,6 +1136,7 @@ const LOCAL_MODELS_MODULE = {
     /** 显存预算块（纯渲染函数，直接调用而非组件）。四段：权重 / KV / 计算与运行 / 安全余量。 */
     function renderBudget(budget, contextWindow, onApplySuggestion) {
       if (budget && budget.running === true) {
+        const measured = finiteNumber(budget.measuredTotalMiB)
         return h(
           'div',
           { className: 'dsh-lm-budget', 'data-role': 'budget-running' },
@@ -1140,9 +1144,15 @@ const LOCAL_MODELS_MODULE = {
             'div',
             { className: 'dsh-lm-row' },
             h('span', { className: 'dsh-lm-label' }, '显存预算'),
-            pill('运行中 · 不做预计', 'neutral'),
+            pill(measured !== null ? '运行中 · 实测占用 ' + measured + ' MiB' : '运行中 · 不做预计', measured !== null ? 'info' : 'neutral'),
           ),
-          h('div', { className: 'dsh-lm-muted' }, budget.note || '模型已在运行，显存由 llama-server 实际占用；停止后再估算启动预算。'),
+          h(
+            'div',
+            { className: 'dsh-lm-muted' },
+            measured !== null
+              ? '按 llama-server 进程实测显存（含部分层 offload 到 CPU 的实际结果）；停止后再按实时空闲估算启动预算。'
+              : (budget.note || '模型已在运行，显存由 llama-server 实际占用；停止后再估算启动预算。'),
+          ),
         )
       }
       if (!budget || budget.estimatedMiB === null || budget.estimatedMiB === undefined) {
@@ -1188,7 +1198,11 @@ const LOCAL_MODELS_MODULE = {
             'aria-label': '显存预算按空闲显存基线估算',
           }, 'i'),
           pill(statusLabel, tone),
-          budget.calibrated === true ? pill('实测校准', 'info') : null,
+          budget.calibrated === true
+            ? pill('实测校准', 'info', budget.calibrationSource === 'gpu-process'
+                ? '已按运行中 llama-server 进程实测显存校准'
+                : '已按 llama-server 启动日志实测 buffer 校准')
+            : null,
           h(
             'span',
             { className: 'dsh-lm-muted' },
@@ -3564,8 +3578,11 @@ const LOCAL_MODELS_MODULE = {
               const stateLabel = RUNTIME_LABELS[model.runtime.state] || (model.runtime.state ? model.runtime.state : '未知')
               const stateTone = RUNTIME_TONES[model.runtime.state] || 'neutral'
               const estimated = model.budget ? finiteNumber(model.budget.estimatedMiB) : null
+              const measured = model.budget && model.budget.running === true
+                ? finiteNumber(model.budget.measuredTotalMiB)
+                : null
               const budgetLabel = model.budget && model.budget.running === true
-                ? '运行中 · 不做预计'
+                ? (measured !== null ? '实测占用 ' + measured + ' MiB' : '运行中 · 不做预计')
                 : (estimated !== null ? '预计 ' + estimated + ' MiB' : '显存未知')
               const fits = model.budget ? model.budget.fits : null
               return h(

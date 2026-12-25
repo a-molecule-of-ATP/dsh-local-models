@@ -4,7 +4,7 @@ import { Config, resolveConfig } from './config.js'
 import { createAdapter, PROVIDER_ID } from './adapter.js'
 import { createBridgeRoutes } from './bridge.js'
 import { readCatalog } from './catalog.js'
-import { detectGpu } from './gpu.js'
+import { detectGpu, gpuProcessMemoryMiB } from './gpu.js'
 import { budgetBasis, calibrationKey, estimateModelVram, readGgufMetadata } from './gguf.js'
 import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
@@ -176,10 +176,15 @@ export function apply(ctx, config) {
           const isActive = runningModelId === model.id ||
             runtime.state === 'running' || runtime.state === 'starting' || runtime.state === 'stopping'
           // 运行中模型已由 llama-server 实际占用显存（已在 nvidia-smi 实时空闲里扣除），
-          // 不再套用「全量 offload 静态估算 vs 实时空闲」的启动预算判定，避免假超限。
+          // 不再套用「全量 offload 静态估算 vs 实时空闲」的启动预算判定，避免假超限；
+          // 只展示按 PID 查询的进程实测占用。
+          const measuredTotalMiB = runtime.pid !== null && runtime.pid !== undefined
+            ? gpuProcessMemoryMiB(runtime.pid, gpu?.processes)
+            : null
           const budget = isActive
             ? {
                 running: true,
+                measuredTotalMiB,
                 estimatedMiB: null,
                 fits: null,
                 strictFits: null,

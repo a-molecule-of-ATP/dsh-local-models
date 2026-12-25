@@ -411,6 +411,30 @@ export function parseLlamaServerLog(text) {
 }
 
 /**
+ * 解析 llama-server 运行态标记（b13526 等新构建默认不打印 model/KV/compute buffer 行）：
+ *   srv load_model: initializing, n_slots = 1, n_ctx_slot = 20480, kv_unified = 'false'
+ *   common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort
+ *   offloaded 12/36 layers to GPU
+ * 用于识别实际上下文、是否部分 offload，配合 nvidia-smi 进程显存做实测校准。
+ */
+export function parseLlamaServerRuntime(text) {
+  const source = String(text ?? '')
+  if (source.length === 0) return null
+  const out = {}
+  const slots = source.match(/n_slots\s*=\s*(\d+)/i)
+  const ctxSlot = source.match(/n_ctx_slot\s*=\s*(\d+)/i)
+  if (slots) out.nSlots = Number(slots[1])
+  if (ctxSlot) out.nCtxSlot = Number(ctxSlot[1])
+  if (/failed to fit params to free device memory/i.test(source)) out.fitFailed = true
+  const offloaded = source.match(/offloaded\s+(\d+)\s*\/\s*(\d+)\s+layers\s+to\s+GPU/i)
+  if (offloaded) {
+    out.offloadedLayers = Number(offloaded[1])
+    out.totalLayers = Number(offloaded[2])
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
+/**
  * 预算基准一律取实时空闲显存：运行中 llama-server 的占用已经反映在 nvidia-smi 的 free 里，
  * 绝不再把运行中模型的估算占用加回（否则会出现「计算两份」并虚增空闲）。
  * 切换模型时先停旧模型，停完后再强制重探测实时空闲并校验，保证面板与启动同口径。
@@ -485,8 +509,10 @@ export function estimateModelVram(model, gpu = null, options = {}) {
   let computeMiB = overhead.computeMiB
   let effectiveKvBytesPerToken = rawKvBytesPerToken
   let calibrated = false
+  let measuredTotalMiB = null
+  let calibrationSource = null
 
-  // 启动日志实测校准：同模型同参数签名下优先使用日志里的 model/KV/compute buffer。
+  // 实测校准：同模型同参数签名下优先使用日志 model/KV/compute buffer 或 nvidia-smi 进程实测总显存。
   const calibration = options && typeof options === 'object' ? options.calibration : null
   const cal = calibration && typeof calibration === 'object' ? calibration[calibrationKey(model)] : null
   if (cal && Number(cal.contextWindow) === contextWindow) {
@@ -500,6 +526,25 @@ export function estimateModelVram(model, gpu = null, options = {}) {
     }
     if (calCompute !== null) computeMiB = Math.round(calCompute)
     calibrated = calWeights !== null || calKv !== null || calCompute !== null
+    if (calibrated) calibrationSource = cal.source ?? 'log'
+    // 进程实测总显存（nvidia-smi used_gpu_memory，不含系统 WDDM 预留）：
+    // 按静态每 token KV 成本扣除 KV 后，按比例缩放权重与计算缓冲，
+    // 使「权重 + 计算与运行 + KV」对齐实测进程占用；estimatedMiB 仍叠加安全余量用于启动判定。
+    const calTotal = finitePositive(cal.totalMiB)
+    if (calTotal !== null) {
+      const fixedTarget = Math.max(0, calTotal - kvMiB)
+      const keepFixed = overhead.driverMiB + overhead.visionMiB
+      const splitPool = Math.max(0, fixedTarget - keepFixed)
+      const staticPool = weightsMiB + computeMiB
+      if (staticPool > 0) {
+        const scale = splitPool / staticPool
+        weightsMiB = Math.round(weightsMiB * scale)
+        computeMiB = Math.round(computeMiB * scale)
+      }
+      measuredTotalMiB = calTotal
+      calibrated = true
+      calibrationSource = cal.source ?? 'gpu-process'
+    }
   }
 
   const runtimeMiB = overhead.driverMiB + computeMiB + overhead.visionMiB
@@ -561,6 +606,8 @@ export function estimateModelVram(model, gpu = null, options = {}) {
     kvBytesPerToken: Math.round(effectiveKvBytesPerToken * 100) / 100,
     kvType,
     calibrated,
+    calibrationSource,
+    measuredTotalMiB,
     confidence: calibrated ? 'calibrated' : metadata.blockCount && headCountKv && headDim ? 'high' : 'low',
     hardware: hardwareSummary(gpu, overhead.backend),
     architectureNote,

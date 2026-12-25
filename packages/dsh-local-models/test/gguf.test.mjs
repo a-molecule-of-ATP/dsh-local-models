@@ -10,9 +10,11 @@ import {
   estimateModelVram,
   inferGpuBackend,
   parseLlamaServerLog,
+  parseLlamaServerRuntime,
   readGgufMetadata,
   wddmSafetyMiB,
 } from '../lib/gguf.js'
+import { gpuProcessMemoryMiB, parseGpuProcesses } from '../lib/gpu.js'
 
 const MIB = 1024 * 1024
 
@@ -224,6 +226,32 @@ test('parseLlamaServerLog：解析 model/KV/compute buffer，多卡求和且不�
   assert.deepEqual(parseLlamaServerLog('llama_model_load: model size = 123.5 MiB'), { weightsMiB: 123.5 })
 })
 
+test('parseLlamaServerRuntime：解析实机 b13526 日志的 n_ctx_slot 与 fit 失败标记', () => {
+  const log = [
+    '0.00.450.073 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort',
+    '0.06.757.153 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 20480, kv_unified = \'false\'',
+    '0.06.770.000 I llama   offloaded 14/36 layers to GPU',
+  ].join('\n')
+  assert.deepEqual(parseLlamaServerRuntime(log), {
+    nSlots: 1,
+    nCtxSlot: 20480,
+    fitFailed: true,
+    offloadedLayers: 14,
+    totalLayers: 36,
+  })
+  assert.equal(parseLlamaServerRuntime('no runtime markers'), null)
+  assert.equal(parseLlamaServerLog(log), null, '无 buffer 行时仍不伪造显存分项')
+})
+
+test('parseGpuProcesses / gpuProcessMemoryMiB：按 PID 取进程实测显存', () => {
+  const processes = parseGpuProcesses('6648, 2210.5\r\n1234, 512\r\n')
+  assert.deepEqual(processes, [{ pid: 6648, usedMiB: 2210.5 }, { pid: 1234, usedMiB: 512 }])
+  assert.equal(gpuProcessMemoryMiB(6648, processes), 2210.5)
+  assert.equal(gpuProcessMemoryMiB(9999, processes), null)
+  assert.equal(gpuProcessMemoryMiB(null, processes), null)
+  assert.deepEqual(parseGpuProcesses('pid, used_gpu_memory\n'), [])
+})
+
 test('estimateModelVram：实测校准优先覆盖 weights/KV/compute，签名不匹配则不使用', (t) => {
   const dir = tempDir(t)
   const gguf = path.join(dir, 'cal.gguf')
@@ -256,6 +284,39 @@ test('estimateModelVram：实测校准优先覆盖 weights/KV/compute，签名�
   assert.equal(changed.weightsMiB, 100)
   // contextWindow 不同的校准条目也不复用 KV
   const otherCtx = estimateModelVram({ ...model, contextWindow: 16384 }, gpu, { calibration })
+  assert.equal(otherCtx.calibrated, false)
+})
+
+test('estimateModelVram：进程实测总显存校准（部分 offload）对齐同签名预计值', (t) => {
+  const dir = tempDir(t)
+  const gguf = path.join(dir, 'r1.gguf')
+  writeGguf(gguf, [
+    metaString('general.architecture', 'qwen3'),
+    metaU32('qwen3.block_count', 36),
+    metaU32('qwen3.attention.head_count_kv', 8),
+    metaU32('qwen3.attention.key_length', 128),
+    metaU32('qwen3.attention.value_length', 128),
+  ], 4900 * MIB)
+  const gpu = { name: 'NVIDIA RTX 5060 Laptop', totalMiB: 8151, freeMiB: 7899, backend: 'cuda' }
+  const model = { id: 'r1-8b', gguf, mmproj: null, vision: false, contextWindow: 20480, kvType: 'q8_0', parallel: 1, flashAttention: 'on', ngl: 99, fit: false }
+  const staticBudget = estimateModelVram(model, gpu)
+  assert.equal(staticBudget.kvMiB, 1440)
+  assert.equal(staticBudget.calibrated, false)
+  const measured = 2210
+  const calibration = {
+    [calibrationKey(model)]: { contextWindow: 20480, totalMiB: measured, fitFailed: true, source: 'gpu-process' },
+  }
+  const calibrated = estimateModelVram(model, gpu, { calibration })
+  assert.equal(calibrated.calibrated, true)
+  assert.equal(calibrated.calibrationSource, 'gpu-process')
+  assert.equal(calibrated.measuredTotalMiB, measured)
+  assert.equal(calibrated.toleranceMiB, 0, '校准后容差归零')
+  assert.equal(calibrated.weightsMiB + calibrated.runtimeMiB + calibrated.kvMiB, measured, '同签名同上下文进程占用对齐实测')
+  assert.equal(calibrated.estimatedMiB, measured + calibrated.safetyMiB, '启动预计仍叠加安全余量')
+  assert.equal(calibrated.kvMiB, 1440, 'KV 仍按 GGUF 元数据计算')
+  assert.ok(calibrated.weightsMiB < staticBudget.weightsMiB, '部分 offload 时权重按实测下调')
+  // 签名变化（上下文不同）不复用进程实测
+  const otherCtx = estimateModelVram({ ...model, contextWindow: 24576 }, gpu, { calibration })
   assert.equal(otherCtx.calibrated, false)
 })
 
