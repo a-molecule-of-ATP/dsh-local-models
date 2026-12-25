@@ -2416,9 +2416,13 @@ test('上下文滑块：更宽、64K 内档位更密、快捷档在滑块上方�
   const input = () => inputById(tree(), 'local-models-ctx-qwen3.5-4b')
   assert.equal(input().props.max, CONTEXT_TIERS.length - 1)
   assert.ok(CONTEXT_TIERS.filter((v) => v <= 65536).length >= 9, '64K 以内至少 9 个档位')
-  assert.match(clientSource, /\.dsh-lm-range \{[^}]*width: 360px/)
+  assert.match(clientSource, /\.dsh-lm-range \{[^}]*width: 100%/)
   const native = roleText(tree(), 'ctx-native')
   assert.match(native, /原生上下文 256K（262144）/)
+  assert.match(roleText(tree(), 'ctx-range-note'), /档位 2K–1M，共 18 档；64K 以内档位更密/)
+  assert.ok(textOf(detail()).includes('常用档位'))
+  assert.equal(textOf(detail()).includes('快捷档'), false)
+  assert.equal(textOf(detail()).includes('固定档位'), false)
 
   // 快捷档按钮渲染在滑块之前（DOM 顺序）
   const ctxBlock = findAll(detail(), (n) => n.props && n.props.className === 'dsh-lm-ctx')[0]

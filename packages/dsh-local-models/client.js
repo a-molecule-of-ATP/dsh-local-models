@@ -177,7 +177,8 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-adv-tokens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .dsh-lm-input:disabled { opacity: .5; cursor: not-allowed; }
 .dsh-lm-ctx { display: flex; flex-direction: column; gap: 6px; }
-.dsh-lm-range { width: 360px; max-width: 100%; height: 20px; margin: 0; accent-color: var(--dsw-alias-link); cursor: pointer; }
+.dsh-lm-ctx-slider { display: flex; align-items: center; width: 100%; }
+.dsh-lm-range { flex: 1 1 auto; width: 100%; min-width: 0; height: 20px; margin: 0; accent-color: var(--dsw-alias-link); cursor: pointer; }
 .dsh-lm-range:disabled { opacity: .5; cursor: not-allowed; }
 .dsh-lm-ctx-value { min-width: 118px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dsh-lm-btn.is-on { border-color: var(--dsw-alias-link); color: var(--dsw-alias-link); }
@@ -2409,7 +2410,7 @@ const LOCAL_MODELS_MODULE = {
             h(
               'div',
               { className: 'dsh-lm-row' },
-              h('span', { className: 'dsh-lm-muted' }, '快捷档'),
+              h('span', { className: 'dsh-lm-muted' }, '常用档位'),
               ...CONTEXT_QUICK.map((preset) =>
                 uiButton(formatContext(preset), () => {
                   setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(preset) }))
@@ -2418,7 +2419,7 @@ const LOCAL_MODELS_MODULE = {
             ),
             h(
               'div',
-              { className: 'dsh-lm-row' },
+              { className: 'dsh-lm-ctx-slider' },
               h('input', {
                 id: 'local-models-ctx-' + model.key,
                 type: 'range',
@@ -2426,7 +2427,7 @@ const LOCAL_MODELS_MODULE = {
                 min: 0,
                 max: CONTEXT_TIERS.length - 1,
                 value: String(tierIndex),
-                title: '拖动选择档位；固定档位 ' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '（64K 以内档位更密）',
+                title: '拖动选择档位：' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '，共 ' + CONTEXT_TIERS.length + ' 档（64K 以内更密）',
                 'aria-label': '上下文长度档位',
                 'aria-valuetext': draftValue === null ? '' : formatContext(draftValue) + '（' + draftValue + '）',
                 className: 'dsh-lm-range' + (busyAny ? ' is-disabled' : ''),
@@ -2439,7 +2440,11 @@ const LOCAL_MODELS_MODULE = {
                   }
                 },
               }),
-              h('span', { className: 'dsh-lm-muted' }, '固定档位 ' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '，共 ' + CONTEXT_TIERS.length + ' 档'),
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-muted', 'data-role': 'ctx-range-note' },
+              '档位 ' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '，共 ' + CONTEXT_TIERS.length + ' 档；64K 以内档位更密',
             ),
             overNative
               ? h(
