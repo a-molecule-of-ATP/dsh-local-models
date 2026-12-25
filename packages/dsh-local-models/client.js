@@ -469,6 +469,7 @@ const LOCAL_MODELS_MODULE = {
         parallel: finiteNumber(source.parallel),
         imageMinTokens: finiteNumber(source.imageMinTokens),
         imageMaxTokens: finiteNumber(source.imageMaxTokens),
+        mmprojExists: source.mmprojExists === undefined ? null : source.mmprojExists === true,
         budget: source.budget && typeof source.budget === 'object' ? source.budget : null,
         runtime: {
           state: typeof runtimeRaw.state === 'string' && runtimeRaw.state ? runtimeRaw.state : 'stopped',
@@ -675,6 +676,15 @@ const LOCAL_MODELS_MODULE = {
       return JSON.stringify(form) !== JSON.stringify(advancedFormFor(model))
     }
 
+    /** 已绑定但文件丢失时，不允许把旧路径原样保存回去。 */
+    function assertMmprojValid(model, patch) {
+      const current = String((model.raw && model.raw.mmproj) || '')
+      const next = patch && patch.mmproj !== undefined ? String(patch.mmproj || '') : current
+      if (model.mmprojExists === false && next === current && next.length > 0) {
+        throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 后保存')
+      }
+    }
+
     /** Electron 文件对象的本地路径（兼容旧 File.path 与 webUtils.getPathForFile）。 */
     function filePathOf(file) {
       if (!file) return ''
@@ -688,6 +698,55 @@ const LOCAL_MODELS_MODULE = {
         }
       } catch { /* ignore */ }
       return ''
+    }
+
+    /** 与后端 lib/index.js start() 的文案保持一致。 */
+    function overBudgetMessage(estimatedMiB, freeMiB) {
+      return '显存不足，无法启动：预计需要 ' + estimatedMiB + ' MiB，当前空闲 ' + freeMiB + ' MiB；请降低上下文长度后重试'
+    }
+
+    /** 拖拽文件分流：非 .gguf 忽略，mmproj 单独取，分片只取第一片。 */
+    function parseDroppedModelPaths(paths, current = {}) {
+      const accepted = []
+      const ignored = []
+      for (const raw of Array.from(paths || [])) {
+        const p = filePathOf(raw)
+        if (!p) {
+          ignored.push('(无本地路径)')
+          continue
+        }
+        const base = String(p).split(/[\\/]/).pop() || ''
+        if (!/\.gguf$/i.test(base)) {
+          ignored.push(base)
+          continue
+        }
+        accepted.push({ path: p, base })
+      }
+      if (accepted.length === 0) {
+        return { error: '仅支持 .gguf 文件（mmproj 也需为 .gguf）' + (ignored.length > 0 ? '；已忽略：' + ignored.join('、') : '') }
+      }
+      const mmproj = accepted.find((item) => /mmproj/i.test(item.base))
+      const mains = accepted.filter((item) => item !== mmproj)
+      const shardRe = /-(\d+)-of-(\d+)\.gguf$/i
+      const shards = mains.filter((item) => shardRe.test(item.base))
+      let chosen = null
+      let shardNote = ''
+      if (shards.length > 0) {
+        shards.sort((a, b) => Number(a.base.match(shardRe)[1]) - Number(b.base.match(shardRe)[1]))
+        chosen = shards[0]
+        const total = chosen.base.match(shardRe)[2]
+        shardNote = '分片模型已选第一片 ' + chosen.base + '（共 ' + Number(total) + ' 片，其余分片无需重复拖入）'
+      } else if (mains.length > 0) {
+        chosen = mains[0]
+        if (mains.length > 1) shardNote = '已选 ' + chosen.base + '，忽略其余 ' + (mains.length - 1) + ' 个 GGUF 文件'
+      }
+      const ggufPath = chosen ? chosen.path : (current.ggufPath || '')
+      const mmprojPath = mmproj ? mmproj.path : (current.mmprojPath || '')
+      if (!ggufPath) return { error: '拖入的文件只有 mmproj，缺少主 GGUF 模型文件' }
+      const notes = []
+      if (ignored.length > 0) notes.push('已忽略非 .gguf 文件：' + ignored.join('、'))
+      if (shardNote) notes.push(shardNote)
+      return { ggufPath, mmprojPath, note: notes.join('；') }
     }
 
     function groupItems(items) {
@@ -944,6 +1003,7 @@ const LOCAL_MODELS_MODULE = {
       }
       const running = !!(model.runtime && model.runtime.state === 'running')
       const mmprojPath = String(form.mmproj || '').trim()
+      const mmprojInvalid = mmprojPath.length > 0 && model.mmprojExists === false
       const onPickMmproj = (event) => {
         const file = event && event.target && event.target.files ? event.target.files[0] : null
         const picked = filePathOf(file)
@@ -995,10 +1055,13 @@ const LOCAL_MODELS_MODULE = {
               ),
             ),
             fileNote ? h('div', { className: 'dsh-lm-error-text' }, fileNote) : null,
+            mmprojInvalid
+              ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-invalid' }, '已绑定的 mmproj 文件不存在（可能被删除或改名），请点「更换…」重新选择；当前不能保存或启动视觉模型。')
+              : null,
             form.vision && !mmprojPath ? h('div', { className: 'dsh-lm-warn-text' }, '视觉模型缺少 mmproj：请先选择文件，或取消勾选视觉模型。') : null,
           ),
           h('div', { className: 'dsh-lm-row dsh-lm-adv-checks' },
-            checkbox('vision', '视觉模型（需要 mmproj）', !form.vision && mmprojPath.length === 0),
+            checkbox('vision', '视觉模型（需要 mmproj）', !form.vision && (mmprojPath.length === 0 || mmprojInvalid)),
             checkbox('fit', '自动显存适配 --fit（开启后忽略 -ngl）'),
           ),
           form.vision ? field('图片最小 tokens', prefix + 'imageMinTokens', numberInput('imageMinTokens', '', 0)) : null,
@@ -1027,8 +1090,8 @@ const LOCAL_MODELS_MODULE = {
             submit()
           }, {
             variant: running && confirmStop ? 'danger' : 'primary',
-            disabled: busyAny,
-            title: running ? '保存会先停止正在运行的模型' : undefined,
+            disabled: busyAny || mmprojInvalid,
+            title: mmprojInvalid ? '已绑定的 mmproj 文件不存在，请先重新选择' : (running ? '保存会先停止正在运行的模型' : undefined),
           }),
           confirmStop
             ? uiButton('取消', () => setConfirmStop(false), { disabled: busyAny })
@@ -1085,6 +1148,7 @@ const LOCAL_MODELS_MODULE = {
         const opts = options || {}
         const silent = opts.silent === true
         const manual = opts.manual === true
+        const forceGpu = opts.force === true || manual
         if (manual) {
           if (busyRef.current !== null) return
           busyRef.current = 'reload'
@@ -1092,7 +1156,7 @@ const LOCAL_MODELS_MODULE = {
         }
         const seq = ++seqRef.current
         try {
-          const payload = await call('state', {})
+          const payload = await call('state', forceGpu ? { force: true } : {})
           if (!mountedRef.current) return
           if (!payload.state || typeof payload.state !== 'object') {
             throw new Error('接口返回缺少 state 字段')
@@ -1126,9 +1190,23 @@ const LOCAL_MODELS_MODULE = {
           if (typeof document !== 'undefined' && document.hidden) return
           loadState({ silent: true })
         }, POLL_MS)
+        const win = typeof window !== 'undefined' ? window : null
+        const refreshOnFocus = () => {
+          if (mountedRef.current && !(typeof document !== 'undefined' && document.hidden)) {
+            loadState({ silent: true, force: true })
+          }
+        }
+        const doc = typeof document !== 'undefined' ? document : null
+        const onVisibility = () => {
+          if (doc && !doc.hidden) refreshOnFocus()
+        }
+        if (win && typeof win.addEventListener === 'function') win.addEventListener('focus', refreshOnFocus)
+        if (doc && typeof doc.addEventListener === 'function') doc.addEventListener('visibilitychange', onVisibility)
         return () => {
           mountedRef.current = false
           clearInterval(timer)
+          if (win && typeof win.removeEventListener === 'function') win.removeEventListener('focus', refreshOnFocus)
+          if (doc && typeof doc.removeEventListener === 'function') doc.removeEventListener('visibilitychange', onVisibility)
         }
       }, [loadState])
 
@@ -1301,6 +1379,9 @@ const LOCAL_MODELS_MODULE = {
         const kinds = dirtyKindsFor(model)
         const ctxDirty = kinds.indexOf('上下文') >= 0
         const advDirty = kinds.indexOf('高级模型设置') >= 0
+        const advPatch = advDirty ? advancedPatchFromForm(advFormOf(model)) : null
+        // 即使只改了上下文/白名单，已绑定 mmproj 失效时也不允许把旧路径原样保存回去。
+        assertMmprojValid(model, advPatch)
         let ctxValue = model.contextWindow
         if (ctxDirty) {
           const text = ctxDraftText(model).trim()
@@ -1311,7 +1392,7 @@ const LOCAL_MODELS_MODULE = {
         if (ctxDirty || advDirty) {
           let merged = modelForSave(model.raw, model.id, ctxValue)
           if (advDirty) {
-            const patch = advancedPatchFromForm(advFormOf(model))
+            const patch = advPatch
             if (patch.vision && !patch.mmproj) throw new Error('视觉模型需要 mmproj 文件，无法保存并继续')
             merged = { ...merged, ...patch }
           }
@@ -1601,6 +1682,7 @@ const LOCAL_MODELS_MODULE = {
           form: null,
           importBusy: false,
           error: null,
+          dropNote: null,
           result: null,
         })
         setImportOpen(true)
@@ -1775,6 +1857,7 @@ const LOCAL_MODELS_MODULE = {
         runTask('advanced:' + model.key, async () => {
           if (!model.id) throw new Error('模型缺少 id，无法保存')
           if (patch.vision && !patch.mmproj) throw new Error('视觉模型需要 mmproj 文件')
+          assertMmprojValid(model, patch)
           const base = modelForSave(model.raw, model.id, model.contextWindow)
           await call('save-model', { model: { ...base, ...patch } })
           if (mountedRef.current) {
@@ -1952,10 +2035,13 @@ const LOCAL_MODELS_MODULE = {
         const changed = draft.trim() !== configuredText
         const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
         const fitsFalse = !!(model.budget && model.budget.fits === false)
+        const mmprojMissing = !!(model.mmprojExists === false && model.raw && model.raw.mmproj)
         const canStop = runtime.state !== 'stopped' && runtime.state !== 'stopping'
         const startTitle = fitsFalse
-          ? '显存不足，无法启动；请降低上下文（保存后重试）或换更小的模型'
-          : (dirtyKindsFor(model).length > 0 ? '有未保存改动，启动前会询问是否保存' : undefined)
+          ? overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB)
+          : mmprojMissing
+            ? '已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 后保存'
+            : (dirtyKindsFor(model).length > 0 ? '有未保存改动，启动前会询问是否保存' : undefined)
         const runtimeBits = []
         if (runtime.port !== null) runtimeBits.push('端口 ' + runtime.port)
         if (runtime.pid !== null) runtimeBits.push('PID ' + runtime.pid)
@@ -1980,7 +2066,7 @@ const LOCAL_MODELS_MODULE = {
             h('span', { className: 'dsh-lm-grow' }),
             uiButton(labelFor('start:' + model.key, '启动', '启动中…'), () => onStart(model), {
               variant: 'primary',
-              disabled: busyAny || !canStart || fitsFalse,
+              disabled: busyAny || !canStart || fitsFalse || mmprojMissing,
               title: startTitle,
             }),
             uiButton(labelFor('stop:' + model.key, '停止', '停止中…'), () => onStop(model), {
@@ -2035,7 +2121,10 @@ const LOCAL_MODELS_MODULE = {
             }
           }),
           fitsFalse
-            ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'budget-over' }, '显存超限：预计 ' + model.budget.estimatedMiB + ' MiB，超过当前空闲 ' + model.budget.freeMiB + ' MiB，已禁止启动。可点击上方建议上下文降低占用后保存，或换更小模型。')
+            ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'budget-over' }, overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB) + ' 可点击上方建议上下文降低占用后保存，或换更小模型。')
+            : null,
+          mmprojMissing
+            ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-missing' }, '已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 后保存。')
             : null,
           h(
             'div',
@@ -2676,7 +2765,7 @@ const LOCAL_MODELS_MODULE = {
                   className: 'dsh-lm-model-tile' + (active ? ' is-active' : '') + (fits === false ? ' is-over' : ''),
                   'data-model-id': model.id || model.key,
                   'aria-pressed': active,
-                  title: fits === false ? '显存超限，无法启动' : undefined,
+                  title: fits === false ? overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB) : undefined,
                   onClick: () => {
                     guardAction('切换模型', () => {
                       if (model.id) {
@@ -3010,24 +3099,15 @@ const LOCAL_MODELS_MODULE = {
               patchWizard({ error: '无法读取所选文件的完整路径；请重试「浏览…」，或直接粘贴路径' })
               return
             }
-            patchWizard({ [field]: picked, error: null })
+            patchWizard({ [field]: picked, error: null, dropNote: null })
           }
           const applyDroppedFiles = (fileList) => {
-            const files = Array.from(fileList || [])
-            const paths = files.map(filePathOf).filter(Boolean)
-            if (paths.length === 0) {
-              patchWizard({ error: '无法读取拖入文件的完整路径；请使用「浏览…」或手动粘贴路径' })
+            const parsed = parseDroppedModelPaths(fileList, { ggufPath: w.ggufPath, mmprojPath: w.mmprojPath })
+            if (parsed.error) {
+              patchWizard({ error: parsed.error, dropNote: null })
               return
             }
-            let nextGguf = w.ggufPath
-            let nextMmproj = w.mmprojPath
-            for (const p of paths) {
-              const base = String(p).split(/[\\/]/).pop() || ''
-              if (/mmproj/i.test(base)) nextMmproj = p
-              else if (/\.gguf$/i.test(base)) nextGguf = p
-            }
-            if (nextGguf === w.ggufPath && nextMmproj === w.mmprojPath) nextGguf = paths[0]
-            patchWizard({ ggufPath: nextGguf, mmprojPath: nextMmproj, error: null })
+            patchWizard({ ggufPath: parsed.ggufPath, mmprojPath: parsed.mmprojPath, dropNote: parsed.note || null, error: null })
           }
           const ggufPane = h(
             'div',
@@ -3057,7 +3137,7 @@ const LOCAL_MODELS_MODULE = {
                     className: 'dsh-lm-input dsh-lm-grow',
                     value: w.ggufPath,
                     placeholder: '例如 D://models//my-model-Q4_K_M.gguf',
-                    onChange: (event) => patchWizard({ ggufPath: event && event.target ? event.target.value : '', error: null }),
+                    onChange: (event) => patchWizard({ ggufPath: event && event.target ? event.target.value : '', error: null, dropNote: null }),
                   }),
                   h(
                     'label',
@@ -3086,7 +3166,7 @@ const LOCAL_MODELS_MODULE = {
                     className: 'dsh-lm-input dsh-lm-grow',
                     value: w.mmprojPath,
                     placeholder: '留空表示纯文本模型',
-                    onChange: (event) => patchWizard({ mmprojPath: event && event.target ? event.target.value : '', error: null }),
+                    onChange: (event) => patchWizard({ mmprojPath: event && event.target ? event.target.value : '', error: null, dropNote: null }),
                   }),
                   h(
                     'label',
@@ -3104,6 +3184,7 @@ const LOCAL_MODELS_MODULE = {
               ),
             ),
             h('div', { className: 'dsh-lm-muted' }, '只读取文件头推导能力，不改源文件；导入时同盘硬链接（不占额外空间），跨盘自动复制。'),
+            w.dropNote ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'import-drop-note' }, w.dropNote) : null,
             w.error ? h('div', { className: 'dsh-lm-banner dsh-lm-banner-error', role: 'alert' }, w.error) : null,
             h(
               'div',

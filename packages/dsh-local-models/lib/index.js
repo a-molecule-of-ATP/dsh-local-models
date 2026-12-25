@@ -82,10 +82,10 @@ export function apply(ctx, config) {
   }
 
   const manager = {
-    async getState() {
+    async getState(options = {}) {
       const cfg = getConfig()
       const runtimes = supervisor.listRuntime()
-      const gpu = await detectGpu()
+      const gpu = await detectGpu({ force: options?.forceGpu === true })
       const runningModelId = Object.entries(runtimes).find(([, rt]) => rt.state === 'running' || rt.state === 'starting')?.[0] ?? null
       const enginePath = String(cfg.enginePath ?? '')
       let engineExists = false
@@ -94,6 +94,14 @@ export function apply(ctx, config) {
           engineExists = fs.existsSync(enginePath)
         } catch {
           engineExists = false
+        }
+      }
+      const fileExists = (value) => {
+        if (typeof value !== 'string' || value.trim().length === 0) return null
+        try {
+          return fs.existsSync(value)
+        } catch {
+          return false
         }
       }
       // 预算按“没有本地模型运行时的空闲显存”估算：切换模型会先停旧再起新。
@@ -123,6 +131,7 @@ export function apply(ctx, config) {
         },
         models: cfg.models.map((model) => ({
           ...model,
+          mmprojExists: fileExists(model.mmproj),
           budget: {
             ...estimateModelVram(model, basis.gpu),
             basisFreeMiB: basis.basisFreeMiB,
@@ -136,12 +145,22 @@ export function apply(ctx, config) {
     async start(id) {
       const model = findModel(id)
       if (!model) throw new Error(`没有这个模型：${id}`)
+      if (model.vision === true && typeof model.mmproj === 'string' && model.mmproj.trim().length > 0) {
+        try {
+          if (!fs.existsSync(model.mmproj)) {
+            throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 后保存')
+          }
+        } catch (error) {
+          if (String(error?.message ?? '').includes('已绑定的 mmproj')) throw error
+          throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 后保存')
+        }
+      }
       // 显存不足时直接拒绝启动，提示先降配；避免进程起来后刚加载权重就 OOM。
-      const basis = budgetBasis(await detectGpu(), null)
+      const basis = budgetBasis(await detectGpu({ force: true }), null)
       const estimate = estimateModelVram(model, basis.gpu)
       if (estimate.fits === false) {
         throw new Error(
-          `显存不足，无法启动：预计需要 ${estimate.estimatedMiB} MiB，当前空闲 ${estimate.freeMiB} MiB；请降低上下文长度（-c）后重试`,
+          `显存不足，无法启动：预计需要 ${estimate.estimatedMiB} MiB，当前空闲 ${estimate.freeMiB} MiB；请降低上下文长度后重试`,
         )
       }
       await stopOtherModels(id)

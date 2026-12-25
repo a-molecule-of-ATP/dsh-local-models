@@ -85,7 +85,7 @@ export function readJsonBody(req, { timeoutMs = 15000, maxBytes = MAX_BODY_BYTES
 /** Pure route handlers usable without HTTP; each returns a data object merged into {ok:true,...}. */
 export function createBridgeHandlers(manager) {
   return {
-    state: async () => ({ state: await manager.getState() }),
+    state: async (payload) => ({ state: await manager.getState({ forceGpu: payload?.force === true }) }),
     start: async (payload) => {
       const id = String(payload?.id ?? '').trim()
       if (id.length === 0) throw new Error('缺少模型 id')

@@ -453,7 +453,29 @@ function makeSandbox() {
     setTimeout,
     clearTimeout,
     AbortController,
-    document: { hidden: false },
+    document: {
+      hidden: false,
+      listeners: {},
+      addEventListener(type, fn) {
+        if (!this.listeners[type]) this.listeners[type] = []
+        this.listeners[type].push(fn)
+      },
+      removeEventListener(type, fn) {
+        const list = this.listeners[type] || []
+        const at = list.indexOf(fn)
+        if (at >= 0) list.splice(at, 1)
+      },
+    },
+    listeners: {},
+    addEventListener(type, fn) {
+      if (!this.listeners[type]) this.listeners[type] = []
+      this.listeners[type].push(fn)
+    },
+    removeEventListener(type, fn) {
+      const list = this.listeners[type] || []
+      const at = list.indexOf(fn)
+      if (at >= 0) list.splice(at, 1)
+    },
     setInterval(fn, ms) {
       const record = { fn, ms, cleared: false }
       intervals.push(record)
@@ -1813,8 +1835,8 @@ test('显存超限：模型卡片有「超限」标识，详情显示警告且�
   assert.match(textOf(tile), /超限/)
   assert.equal(tile.props.className.includes('is-over'), true)
   const detail = cardById(tree(), 'local-models-detail')
-  assert.match(textOf(detail), /显存超限/)
-  assert.match(textOf(findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-over')[0]), /禁止启动/)
+  assert.match(textOf(detail), /显存不足，无法启动/)
+  assert.match(textOf(findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-over')[0]), /请降低上下文长度后重试/)
   assert.equal(buttonIn(detail, '启动').props.disabled, true)
 })
 
@@ -1842,8 +1864,195 @@ test('导入向导：浏览文件与拖拽自动填路径（GGUF / mmproj 分流
 test('高级设置：mmproj 绑定与视觉勾选/运行中保存确认（静态契约）', () => {
   assert.match(clientSource, /视觉投影文件 mmproj（勾选「视觉模型」时必填）/)
   assert.match(clientSource, /已绑定：' \+ mmprojPath/)
-  assert.match(clientSource, /!form\.vision && mmprojPath\.length === 0/)
+  assert.match(clientSource, /!form\.vision && \(mmprojPath\.length === 0 \|\| mmprojInvalid\)/)
+  assert.match(clientSource, /data-role': 'mmproj-invalid'/)
   assert.match(clientSource, /保存并停止模型/)
   assert.match(clientSource, /确认保存并停止模型/)
   assert.match(clientSource, /保存会先停止运行中的模型/)
+  assert.match(clientSource, /function overBudgetMessage\(estimatedMiB, freeMiB\)/)
+})
+
+function advancedEditor(tree) {
+  const hit = findAll(tree, (n) => typeof n.type === 'function' && /ModelAdvancedEditor/.test(n.type.name || ''))[0]
+  assert.ok(hit, '高级设置组件应出现在详情节点中')
+  return hit
+}
+
+async function markAllDirty(client) {
+  const tree = () => client.tree()
+  callChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), '16384')
+  callCheck(toolInput(tree(), 'dsh_browser_click'), true)
+  await flush()
+  const adv = advancedEditor(tree())
+  adv.props.onChange({ ...adv.props.form, name: '改名-4B' })
+  await flush()
+  assert.match(roleText(tree(), 'whitelist-status'), /上下文、高级模型设置、白名单/)
+}
+
+function unsavedDialog(client) {
+  return findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'unsaved-dialog')[0]
+}
+
+test('三草稿同时脏：一次弹窗列出全部，保存并继续一次提交上下文+高级设置+白名单，再执行动作', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  await markAllDirty(client)
+  buttonIn(cardById(tree(), 'local-models-detail'), '启动').props.onClick()
+  await flush()
+  let dlg = unsavedDialog(client)
+  assert.ok(dlg)
+  assert.match(textOf(dlg), /上下文、高级模型设置、白名单/)
+  buttonIn(dlg, '保存并继续').props.onClick()
+  await flush()
+  const routes = client.controls.requests.map((r) => r.route)
+  const saveModel = client.controls.requests.filter((r) => r.route === 'save-model').at(-1)
+  const saveSettings = client.controls.requests.filter((r) => r.route === 'save-settings').at(-1)
+  assert.equal(saveModel.body.model.id, 'qwen3.5-4b')
+  assert.equal(saveModel.body.model.contextWindow, 16384)
+  assert.equal(saveModel.body.model.name, '改名-4B')
+  assert.equal(saveSettings.body.toolProfiles['qwen3.5-4b'].allow.includes('dsh_browser_click'), true)
+  assert.ok(routes.indexOf('start') > routes.indexOf('save-model'))
+  assert.equal(client.controls.db.models[1].contextWindow, 32768, '不串改其他模型')
+  assert.equal(findAll(tree(), (n) => n.props && n.props['data-role'] === 'unsaved-dialog').length, 0)
+})
+
+test('切卡/刷新/启动 × 取消/放弃/保存 九条分支，且草稿按模型归属不串', async () => {
+  const actions = ['start', 'switch', 'refresh']
+  const branches = ['cancel', 'discard', 'save']
+  for (const action of actions) {
+    for (const branch of branches) {
+      const client = await bootClient()
+      const tree = () => client.tree()
+      await markAllDirty(client)
+      const stateBefore = client.controls.requests.filter((r) => r.route === 'state').length
+      if (action === 'start') buttonIn(cardById(tree(), 'local-models-detail'), '启动').props.onClick()
+      else if (action === 'switch') {
+        const tile = findAll(tree(), (n) => n.type === 'button' && n.props['data-model-id'] === 'qwen3.5-9b')[0]
+        tile.props.onClick()
+      } else buttonByText(tree(), '刷新').props.onClick()
+      await flush()
+      const dlg = unsavedDialog(client)
+      assert.ok(dlg, `${action}/${branch} 应弹未保存拦截`)
+      buttonIn(dlg, branch === 'cancel' ? '取消' : branch === 'discard' ? '放弃改动' : '保存并继续').props.onClick()
+      await flush()
+
+      const saves = client.controls.requests.filter((r) => r.route === 'save-model' || r.route === 'save-settings')
+      const started = client.controls.requests.filter((r) => r.route === 'start').length > 0
+      const switched = findAll(tree(), (n) => n.type === 'button' && n.props['data-model-id'] === 'qwen3.5-9b')[0].props.className.includes('is-active')
+      const refreshed = client.controls.requests.filter((r) => r.route === 'state').slice(stateBefore).some((r) => r.body && r.body.force === true)
+      const executed = action === 'start' ? started : action === 'switch' ? switched : refreshed
+      assert.equal(executed, branch !== 'cancel', `${action}/${branch} 动作执行不符`)
+      assert.equal(saves.length > 0, branch === 'save', `${action}/${branch} 保存调用不符`)
+
+      if (action === 'start') {
+        const ctx = inputById(tree(), 'local-models-ctx-qwen3.5-4b')
+        assert.equal(ctx.props.value, branch === 'discard' ? '32768' : '16384', `${action}/${branch} 上下文草稿不符`)
+      } else if (action === 'switch') {
+        if (branch === 'cancel') {
+          assert.equal(inputById(tree(), 'local-models-ctx-qwen3.5-4b').props.value, '16384', '取消后仍留在原模型且草稿保留')
+        } else {
+          assert.equal(inputById(tree(), 'local-models-ctx-qwen3.5-9b').props.value, '32768', '9B 草稿不能串入 4B 的值')
+          const back = findAll(tree(), (n) => n.type === 'button' && n.props['data-model-id'] === 'qwen3.5-4b')[0]
+          back.props.onClick()
+          await flush()
+          assert.equal(unsavedDialog(client), undefined, '切回原模型不应再弹拦截')
+          assert.equal(inputById(tree(), 'local-models-ctx-qwen3.5-4b').props.value, branch === 'discard' ? '32768' : '16384')
+        }
+      } else {
+        const ctx = inputById(tree(), 'local-models-ctx-qwen3.5-4b')
+        assert.equal(ctx.props.value, branch === 'discard' ? '32768' : '16384')
+      }
+    }
+  }
+})
+
+test('拖拽分流：非 .gguf 报错/忽略，分片模型只取第一片并提示，mmproj 同步填入', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard')[0]
+  findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0].props.onClick()
+  await flush()
+  const dz = () => findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-dropzone')[0]
+  const drop = (files) => {
+    dz().props.onDrop({ preventDefault() {}, dataTransfer: { files } })
+    return flush()
+  }
+  const note = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-drop-note')[0]
+
+  await drop([{ path: 'D:/models/readme.txt' }])
+  assert.match(textOf(dialog()), /仅支持 \.gguf 文件/)
+  assert.equal(inputById(tree(), 'import-gguf-path').props.value, '')
+
+  await drop([{ path: 'D:/models/m-00003-of-00004.gguf' }, { path: 'D:/models/m-00001-of-00004.gguf' },
+    { path: 'D:/models/m-00002-of-00004.gguf' }, { path: 'D:/models/m-00004-of-00004.gguf' },
+    { path: 'D:/models/m-mmproj.gguf' }, { path: 'D:/models/notes.txt' }])
+  assert.equal(inputById(tree(), 'import-gguf-path').props.value, 'D:/models/m-00001-of-00004.gguf')
+  assert.equal(inputById(tree(), 'import-mmproj-path').props.value, 'D:/models/m-mmproj.gguf')
+  assert.match(textOf(note()), /分片模型已选第一片.*共 4 片/)
+  assert.match(textOf(note()), /已忽略非 \.gguf 文件：notes\.txt/)
+})
+
+test('mmproj 文件失效：标红且禁用启动/保存，重新选择后可保存并启动', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.models[0].mmprojExists = false
+    },
+  })
+  const tree = () => client.tree()
+  const detail = () => cardById(tree(), 'local-models-detail')
+  assert.equal(buttonIn(detail(), '启动').props.disabled, true)
+  assert.match(textOf(findAll(detail(), (n) => n.props && n.props['data-role'] === 'mmproj-missing')[0]), /已绑定的 mmproj 文件不存在/)
+  assert.match(clientSource, /data-role': 'mmproj-invalid'/)
+
+  // 只改上下文时，保存并继续应被拒绝
+  callChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), '16384')
+  await flush()
+  buttonIn(detail(), '启动').props.onClick()
+  await flush()
+  buttonIn(unsavedDialog(client), '保存并继续').props.onClick()
+  await flush()
+  assert.match(client.text(), /已绑定的 mmproj 文件不存在/)
+  assert.equal(client.controls.requests.filter((r) => r.route === 'save-model').length, 0)
+  assert.equal(client.controls.requests.filter((r) => r.route === 'start').length, 0)
+
+  // 重新选择 mmproj 后，保存并继续放行
+  const adv = advancedEditor(tree())
+  adv.props.onChange({ ...adv.props.form, mmproj: 'C:/models/mmproj-new.gguf' })
+  await flush()
+  buttonIn(detail(), '启动').props.onClick()
+  await flush()
+  buttonIn(unsavedDialog(client), '保存并继续').props.onClick()
+  await flush()
+  const saved = client.controls.requests.filter((r) => r.route === 'save-model').at(-1)
+  assert.equal(saved.body.model.mmproj, 'C:/models/mmproj-new.gguf')
+  assert.ok(client.controls.requests.some((r) => r.route === 'start'))
+})
+
+test('显存实时性：聚焦/页面可见/手动刷新强制重探测 GPU；前后端超限与 mmproj 文案统一', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const forceStates = () => client.controls.requests.filter((r) => r.route === 'state' && r.body && r.body.force === true)
+  const before = forceStates().length
+  client.sandbox.listeners.focus[0]()
+  await flush()
+  assert.equal(forceStates().length, before + 1, '窗口聚焦应强制刷新 GPU 状态')
+
+  client.sandbox.document.hidden = true
+  client.sandbox.listeners.focus[0]()
+  await flush()
+  assert.equal(forceStates().length, before + 1, '隐藏时不刷新')
+  client.sandbox.document.hidden = false
+  client.sandbox.document.listeners.visibilitychange[0]()
+  await flush()
+  assert.equal(forceStates().length, before + 2, '页面重新可见应强制刷新')
+
+  buttonByText(tree(), '刷新').props.onClick()
+  await flush()
+  assert.ok(forceStates().length > before + 2, '手动刷新应强制刷新')
+
+  const serverSource = fs.readFileSync(fileURLToPath(new URL('../lib/index.js', import.meta.url)), 'utf8')
+  for (const label of ['显存不足，无法启动：预计需要', '当前空闲', '请降低上下文长度后重试', '已绑定的 mmproj 文件不存在（可能被删除或改名）']) {
+    assert.ok(clientSource.includes(label), '客户端缺少统一文案：' + label)
+    assert.ok(serverSource.includes(label), '后端缺少统一文案：' + label)
+  }
 })
