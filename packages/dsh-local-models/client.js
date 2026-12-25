@@ -61,11 +61,12 @@ const LOCAL_MODELS_MODULE = {
       ['none', '不思考'],
     ]
     const THINKING_LABELS = Object.fromEntries(THINKING_OPTIONS)
-    // 与后端 store.js validateModel 的 2048–1048576 对齐；离散档位，显存预算负责拦截超限启动。
-    const CONTEXT_TIERS = [2048, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576]
+    // 18 个离散档位：4K–1M，64K 以内更密；滑块按档位索引等距分布，另支持 256 步进的「自定义」精调。
+    const CONTEXT_TIERS = [4096, 8192, 12288, 16384, 24576, 32768, 40960, 49152, 65536, 81920, 98304, 131072, 163840, 196608, 262144, 393216, 524288, 1048576]
+    const CONTEXT_ANCHORS = [0, 3, 5, 8, 11, 14, 17]
+    const CONTEXT_STEP = 256
     const CONTEXT_MIN = CONTEXT_TIERS[0]
     const CONTEXT_MAX = CONTEXT_TIERS[CONTEXT_TIERS.length - 1]
-    const CONTEXT_QUICK = [4096, 8192, 16384, 32768, 65536, 131072, 262144]
     const CONTEXT_DEFAULT = 32768
     const JOB_LABELS = {
       checking: '检查中',
@@ -176,11 +177,52 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-adv-block-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dsh-lm-adv-tokens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .dsh-lm-input:disabled { opacity: .5; cursor: not-allowed; }
-.dsh-lm-ctx { display: flex; flex-direction: column; gap: 6px; }
+.dsh-lm-ctx { display: flex; flex-direction: column; gap: 7px; }
+.dsh-lm-ctx-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dsh-lm-ctx-title { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dsh-lm-ctx-info { cursor: help; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.dsh-lm-ctx-value { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dsh-lm-ctx-value strong { font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dsh-lm-ctx-dirty { font-size: 12px; color: var(--dsw-alias-state-warn-primary); white-space: nowrap; }
 .dsh-lm-ctx-slider { display: flex; align-items: center; width: 100%; }
 .dsh-lm-range { flex: 1 1 auto; width: 100%; min-width: 0; height: 20px; margin: 0; accent-color: var(--dsw-alias-link); cursor: pointer; }
 .dsh-lm-range:disabled { opacity: .5; cursor: not-allowed; }
-.dsh-lm-ctx-value { min-width: 118px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dsh-lm-ctx-dots { display: flex; align-items: center; justify-content: space-between; padding: 0 7px; margin-top: -4px; }
+.dsh-lm-ctx-dot { width: 10px; height: 14px; padding: 0; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+.dsh-lm-ctx-dot::after { content: ""; width: 4px; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent); }
+.dsh-lm-ctx-dot.is-on::after { background: var(--dsw-alias-link); }
+.dsh-lm-ctx-dot.is-ext::after { background: var(--dsw-alias-state-warn-primary); opacity: .55; }
+.dsh-lm-ctx-dot.is-current::after { width: 8px; height: 8px; }
+.dsh-lm-ctx-dot:disabled { cursor: not-allowed; opacity: .5; }
+.dsh-lm-ctx-ticks { position: relative; height: 17px; margin-top: -3px; }
+.dsh-lm-ctx-tick { position: absolute; top: 0; transform: translateX(-50%); font-size: 11px; line-height: 16px; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
+.dsh-lm-ctx-tick:first-child { transform: none; }
+.dsh-lm-ctx-tick:last-child { transform: translateX(-100%); }
+.dsh-lm-ctx-tick:nth-child(1) { left: 0%; }
+.dsh-lm-ctx-tick:nth-child(2) { left: 5.882%; }
+.dsh-lm-ctx-tick:nth-child(3) { left: 11.765%; }
+.dsh-lm-ctx-tick:nth-child(4) { left: 17.647%; }
+.dsh-lm-ctx-tick:nth-child(5) { left: 23.529%; }
+.dsh-lm-ctx-tick:nth-child(6) { left: 29.412%; }
+.dsh-lm-ctx-tick:nth-child(7) { left: 35.294%; }
+.dsh-lm-ctx-tick:nth-child(8) { left: 41.176%; }
+.dsh-lm-ctx-tick:nth-child(9) { left: 47.059%; }
+.dsh-lm-ctx-tick:nth-child(10) { left: 52.941%; }
+.dsh-lm-ctx-tick:nth-child(11) { left: 58.824%; }
+.dsh-lm-ctx-tick:nth-child(12) { left: 64.706%; }
+.dsh-lm-ctx-tick:nth-child(13) { left: 70.588%; }
+.dsh-lm-ctx-tick:nth-child(14) { left: 76.471%; }
+.dsh-lm-ctx-tick:nth-child(15) { left: 82.353%; }
+.dsh-lm-ctx-tick:nth-child(16) { left: 88.235%; }
+.dsh-lm-ctx-tick:nth-child(17) { left: 94.118%; }
+.dsh-lm-ctx-tick:nth-child(18) { left: 100%; }
+.dsh-lm-ctx-tick-btn { border: 0; background: transparent; padding: 0 2px; cursor: pointer; font-family: inherit; }
+.dsh-lm-ctx-tick-btn:hover, .dsh-lm-ctx-tick-btn.is-on { color: var(--dsw-alias-link); }
+.dsh-lm-ctx-tick-btn.is-ext { color: var(--dsw-alias-state-warn-primary); }
+.dsh-lm-ctx-tick-btn:disabled { cursor: not-allowed; opacity: .5; }
+.dsh-lm-ctx-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dsh-lm-ctx-custom { display: inline-flex; align-items: center; gap: 6px; }
+.dsh-lm-ctx-custom .dsh-lm-input { width: 96px; }
 .dsh-lm-btn.is-on { border-color: var(--dsw-alias-link); color: var(--dsw-alias-link); }
 @media (max-width: 820px) { .dsh-lm-adv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .dsh-lm-details { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; }
@@ -440,26 +482,59 @@ const LOCAL_MODELS_MODULE = {
       return String(num)
     }
 
-    /** 把上下文长度吸附到最近的固定档位（2K–1M），避免 32769 这类值。 */
+    function formatTokens(value) {
+      return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+    }
+
+    /** 上下文长度归一到 4K–1M、256 步进；不强制吸附到 18 档，允许「自定义」值。 */
     function normalizeContextWindow(value) {
-      const num = Number(String(value ?? '').trim())
+      const raw = String(value ?? '').trim()
+      if (raw === '') return null
+      const num = Number(raw)
       if (!Number.isFinite(num)) return null
-      let best = CONTEXT_TIERS[0]
+      const clamped = Math.min(CONTEXT_MAX, Math.max(CONTEXT_MIN, num))
+      return Math.round(clamped / CONTEXT_STEP) * CONTEXT_STEP
+    }
+
+    function isContextTier(value) {
+      return CONTEXT_TIERS.indexOf(value) >= 0
+    }
+
+    /** 最近档位索引（用于文本档位提示、落点等）。 */
+    function contextTierIndex(value) {
+      const num = Number(String(value ?? '').trim())
+      if (!Number.isFinite(num)) return CONTEXT_TIERS.indexOf(CONTEXT_DEFAULT)
+      let best = 0
       let bestDist = Infinity
-      for (const tier of CONTEXT_TIERS) {
-        const dist = Math.abs(tier - num)
+      for (let i = 0; i < CONTEXT_TIERS.length; i++) {
+        const dist = Math.abs(CONTEXT_TIERS[i] - num)
         if (dist < bestDist) {
-          best = tier
+          best = i
           bestDist = dist
         }
       }
       return best
     }
 
-    function contextTierIndex(value) {
-      const normalized = normalizeContextWindow(value)
-      const index = normalized === null ? -1 : CONTEXT_TIERS.indexOf(normalized)
-      return index >= 0 ? index : CONTEXT_TIERS.indexOf(CONTEXT_DEFAULT)
+    function nearestContextTier(value) {
+      return CONTEXT_TIERS[contextTierIndex(value)]
+    }
+
+    /** 滑块位置（档位索引）；自定义值按相邻档位在 token 空间线性插值，thumb 落点不跳档。 */
+    function contextSliderPos(value) {
+      const num = Number(String(value ?? '').trim())
+      if (!Number.isFinite(num)) return contextTierIndex(CONTEXT_DEFAULT)
+      const exact = CONTEXT_TIERS.indexOf(num)
+      if (exact >= 0) return exact
+      for (let i = 1; i < CONTEXT_TIERS.length; i++) {
+        if (num <= CONTEXT_TIERS[i]) {
+          const lo = CONTEXT_TIERS[i - 1]
+          const hi = CONTEXT_TIERS[i]
+          const frac = Math.max(0, Math.min(1, (num - lo) / (hi - lo)))
+          return Math.round((i - 1 + frac) * 1000) / 1000
+        }
+      }
+      return CONTEXT_TIERS.length - 1
     }
 
     function formatClock(value) {
@@ -2248,6 +2323,32 @@ const LOCAL_MODELS_MODULE = {
         const overNative = nativeContext !== null && draftValue !== null && draftValue > nativeContext
         const ctxRunning = runtime.state === 'running'
         const ctxConfirm = ctxConfirmKey === model.key
+        const draftIsCustom = draftValue !== null && !isContextTier(draftValue)
+        const currentTierIndex = draftValue === null ? -1 : CONTEXT_TIERS.indexOf(draftValue)
+        const sliderPos = draftValue === null ? contextTierIndex(CONTEXT_DEFAULT) : contextSliderPos(draftValue)
+        const nativeTierIndex = nativeContext === null ? -1 : CONTEXT_TIERS.reduce((acc, tier, idx) => (tier <= nativeContext ? idx : acc), -1)
+        const budgetInfo = model.budget && typeof model.budget === 'object' ? model.budget : null
+        const configuredCtxNum = finiteNumber(model.contextWindow)
+        const kvPerToken = budgetInfo && budgetInfo.kvMiB !== null && budgetInfo.kvMiB !== undefined && configuredCtxNum && configuredCtxNum > 0
+          ? budgetInfo.kvMiB / configuredCtxNum
+          : null
+        const estKvMiB = kvPerToken !== null && draftValue !== null ? Math.round(kvPerToken * draftValue) : null
+        const estTotalMiB = budgetInfo && estKvMiB !== null && budgetInfo.weightsMiB !== null && budgetInfo.safetyMiB !== null
+          ? budgetInfo.weightsMiB + estKvMiB + budgetInfo.safetyMiB
+          : null
+        let recommendedTier = null
+        if (kvPerToken !== null && budgetInfo && budgetInfo.freeMiB !== null && budgetInfo.weightsMiB !== null && budgetInfo.safetyMiB !== null) {
+          const availableForKv = budgetInfo.freeMiB - budgetInfo.weightsMiB - budgetInfo.safetyMiB
+          if (availableForKv > 0) {
+            const maxTokens = Math.floor(availableForKv / kvPerToken)
+            for (const tier of CONTEXT_TIERS) if (tier <= maxTokens) recommendedTier = tier
+          }
+        }
+        const ctxBelowMaxTokens = draftValue !== null && model.maxTokens !== null && draftValue <= model.maxTokens + 1024
+        const setCtxTier = (tier) => {
+          setCtxConfirmKey(null)
+          setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(tier) }))
+        }
         const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
         const fitsFalse = !!(model.budget && model.budget.fits === false)
         const mmprojMissing = !!(model.vision === true && model.mmprojExists === false && model.raw && model.raw.mmproj)
@@ -2333,7 +2434,7 @@ const LOCAL_MODELS_MODULE = {
           metaBits.length > 0 ? h('div', { className: 'dsh-lm-muted' }, metaBits.join(' · ')) : null,
           renderBudget(model.budget, model.contextWindow, () => {
             if (model.budget && model.budget.suggestedContextWindow) {
-              const suggested = normalizeContextWindow(model.budget.suggestedContextWindow) ?? model.budget.suggestedContextWindow
+              const suggested = nearestContextTier(normalizeContextWindow(model.budget.suggestedContextWindow) ?? model.budget.suggestedContextWindow)
               setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(suggested) }))
             }
           }),
@@ -2351,22 +2452,65 @@ const LOCAL_MODELS_MODULE = {
             { className: 'dsh-lm-ctx' },
             h(
               'div',
-              { className: 'dsh-lm-row' },
-              h('label', { className: 'dsh-lm-label', htmlFor: 'local-models-ctx-' + model.key }, '上下文 (-c)'),
+              { className: 'dsh-lm-ctx-head' },
+              h(
+                'label',
+                { className: 'dsh-lm-label dsh-lm-ctx-title', htmlFor: 'local-models-ctx-' + model.key },
+                '上下文长度',
+                h(
+                  'span',
+                  {
+                    className: 'dsh-lm-ctx-info',
+                    title: '对应 llama-server 的 -c 参数。滑块 18 档：4K–1M（64K 以内更密）；也可用右侧「自定义」按 256 步进精调。保存后下次启动生效。',
+                    'aria-label': '上下文长度说明',
+                  },
+                  'ⓘ',
+                ),
+              ),
               h(
                 'span',
-                { className: 'dsh-lm-label dsh-lm-ctx-value', 'data-role': 'ctx-value' },
+                { className: 'dsh-lm-ctx-value', 'data-role': 'ctx-value' },
                 draftValue === null
-                  ? '未设'
-                  : formatContext(draftValue) + '（' + draftValue + '）',
+                  ? '未设置'
+                  : h('strong', null, formatContext(draftValue)),
+                draftValue === null ? null : h('span', { className: 'dsh-lm-muted' }, '（' + formatTokens(draftValue) + '）'),
+                draftIsCustom ? h('span', { className: 'dsh-lm-pill info', 'data-role': 'ctx-custom-badge' }, '自定义') : null,
               ),
-              h(
-                'span',
-                { className: 'dsh-lm-muted', 'data-role': 'ctx-native' },
-                nativeContext === null
-                  ? '原生上下文：未知'
-                  : '原生上下文 ' + formatContext(nativeContext) + '（' + nativeContext + '）',
+              nativeContext === null
+                ? null
+                : overNative
+                  ? pill('超出原生 ' + formatContext(nativeContext) + ' · 扩展模式', 'warning')
+                  : pill('原生 ' + formatContext(nativeContext), 'neutral'),
+              h('span', { className: 'dsh-lm-grow' }),
+              uiButton(
+                '推荐最大',
+                () => {
+                  if (recommendedTier !== null) setCtxTier(recommendedTier)
+                },
+                {
+                  small: true,
+                  disabled: busyAny || recommendedTier === null,
+                  active: recommendedTier !== null && draftValue === recommendedTier,
+                  title: recommendedTier === null
+                    ? '当前空闲显存不足以估算推荐档位'
+                    : '按当前空闲显存 ' + budgetInfo.freeMiB + ' MiB 推荐最大档 ' + formatContext(recommendedTier) + '，点击填入（不会自动保存）',
+                },
               ),
+              changed ? h('span', { className: 'dsh-lm-ctx-dirty', 'data-role': 'ctx-dirty' }, '● 未保存改动') : null,
+              changed
+                ? uiButton(
+                    '撤销',
+                    () => {
+                      setCtxConfirmKey(null)
+                      setDrafts((prev) => {
+                        const next = { ...(prev || {}) }
+                        delete next[model.key]
+                        return next
+                      })
+                    },
+                    { small: true, disabled: busyAny, title: '恢复到上次保存的上下文长度' },
+                  )
+                : null,
               ...(changed
                 ? [
                     uiButton(
@@ -2389,69 +2533,149 @@ const LOCAL_MODELS_MODULE = {
                         title: ctxRunning ? '保存会先停止正在运行的模型' : '保存上下文长度到配置',
                       },
                     ),
-                    ctxRunning && ctxConfirm
-                      ? uiButton('取消', () => setCtxConfirmKey(null), { disabled: busyAny })
-                      : null,
-                    ctxRunning
-                      ? h(
-                          'span',
-                          { className: 'dsh-lm-warn-text', 'data-role': 'ctx-stop-hint' },
-                          ctxConfirm
-                            ? '再点一次确认：保存会先停止运行中的模型。'
-                            : '模型正在运行：保存会先停止它，下次启动按新参数生效。',
-                        )
-                      : null,
+                    ctxRunning && ctxConfirm ? uiButton('取消', () => setCtxConfirmKey(null), { disabled: busyAny }) : null,
                   ]
                 : []),
-              runtime.contextWindow !== null
-                ? h('span', { className: 'dsh-lm-muted' }, '实际 -c：' + runtime.contextWindow)
-                : null,
             ),
-            h(
-              'div',
-              { className: 'dsh-lm-row' },
-              h('span', { className: 'dsh-lm-muted' }, '常用档位'),
-              ...CONTEXT_QUICK.map((preset) =>
-                uiButton(formatContext(preset), () => {
-                  setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(preset) }))
-                }, { small: true, disabled: busyAny, active: draftValue === preset, title: '设为 ' + preset }),
-              ),
-            ),
+            ctxRunning && changed
+              ? h(
+                  'div',
+                  { className: 'dsh-lm-warn-text', 'data-role': 'ctx-stop-hint' },
+                  ctxConfirm ? '再点一次确认：保存会先停止运行中的模型。' : '模型正在运行：保存会先停止它，下次启动按新参数生效。',
+                )
+              : null,
             h(
               'div',
               { className: 'dsh-lm-ctx-slider' },
               h('input', {
                 id: 'local-models-ctx-' + model.key,
                 type: 'range',
-                step: 1,
+                step: 0.001,
                 min: 0,
                 max: CONTEXT_TIERS.length - 1,
-                value: String(tierIndex),
-                title: '拖动选择档位：' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '，共 ' + CONTEXT_TIERS.length + ' 档（64K 以内更密）',
+                value: String(sliderPos),
+                title: '拖动吸附到 18 个固定档位（4K–1M）；自定义值按相邻档位显示落点',
                 'aria-label': '上下文长度档位',
-                'aria-valuetext': draftValue === null ? '' : formatContext(draftValue) + '（' + draftValue + '）',
+                'aria-valuetext': draftValue === null ? '' : formatContext(draftValue) + '（' + formatTokens(draftValue) + ' tokens）',
                 className: 'dsh-lm-range' + (busyAny ? ' is-disabled' : ''),
                 disabled: busyAny,
                 onChange: (event) => {
-                  const index = Number(event && event.target ? event.target.value : NaN)
-                  const tier = Number.isInteger(index) && CONTEXT_TIERS[index] !== undefined ? CONTEXT_TIERS[index] : draftValue
-                  if (tier !== null && tier !== undefined) {
-                    setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(tier) }))
-                  }
+                  const index = Math.round(Number(event && event.target ? event.target.value : NaN))
+                  if (Number.isInteger(index) && CONTEXT_TIERS[index] !== undefined) setCtxTier(CONTEXT_TIERS[index])
                 },
               }),
             ),
             h(
               'div',
-              { className: 'dsh-lm-muted', 'data-role': 'ctx-range-note' },
-              '档位 ' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '，共 ' + CONTEXT_TIERS.length + ' 档；64K 以内档位更密',
+              { className: 'dsh-lm-ctx-dots' },
+              CONTEXT_TIERS.map((tier, idx) =>
+                h('button', {
+                  key: 'dot:' + tier,
+                  type: 'button',
+                  className:
+                    'dsh-lm-ctx-dot' +
+                    (draftValue !== null && tier <= draftValue ? ' is-on' : '') +
+                    (currentTierIndex === idx || (draftIsCustom && contextTierIndex(draftValue) === idx) ? ' is-current' : '') +
+                    (nativeTierIndex >= 0 && idx > nativeTierIndex ? ' is-ext' : ''),
+                  disabled: busyAny,
+                  title: '档位 ' + (idx + 1) + '/' + CONTEXT_TIERS.length + ' · ' + formatContext(tier) + '（' + formatTokens(tier) + ' tokens）'
+                    + (nativeTierIndex >= 0 && idx > nativeTierIndex ? ' · 扩展档（超出原生上下文）' : ''),
+                  'aria-label': '设为 ' + formatContext(tier),
+                  onClick: () => setCtxTier(tier),
+                }),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-ctx-ticks' },
+              CONTEXT_TIERS.map((tier, idx) =>
+                CONTEXT_ANCHORS.indexOf(idx) >= 0
+                  ? h(
+                      'button',
+                      {
+                        key: 'tick:' + tier,
+                        type: 'button',
+                        className:
+                          'dsh-lm-ctx-tick dsh-lm-ctx-tick-btn' +
+                          (draftValue === tier ? ' is-on' : '') +
+                          (nativeTierIndex >= 0 && idx > nativeTierIndex ? ' is-ext' : ''),
+                        'data-role': 'ctx-anchor',
+                        'data-tokens': tier,
+                        disabled: busyAny,
+                        title: '设为 ' + formatContext(tier) + '（' + formatTokens(tier) + ' tokens）',
+                        onClick: () => setCtxTier(tier),
+                      },
+                      formatContext(tier),
+                    )
+                  : h('span', { key: 'tick:' + tier, className: 'dsh-lm-ctx-tick', 'aria-hidden': 'true' }),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-ctx-foot' },
+              h(
+                'span',
+                { className: 'dsh-lm-muted', 'data-role': 'ctx-range-note' },
+                currentTierIndex >= 0
+                  ? '档位 ' + (currentTierIndex + 1) + '/' + CONTEXT_TIERS.length + '（' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '）'
+                  : (draftIsCustom ? '自定义值 · 不在 18 档内' : '未设置'),
+              ),
+              estKvMiB !== null && estTotalMiB !== null && budgetInfo.freeMiB !== null
+                ? h(
+                    'span',
+                    { className: 'dsh-lm-muted', 'data-role': 'ctx-kv-note' },
+                    '当前档 KV 估算约 ' + estKvMiB + ' MiB · 总预计 ' + estTotalMiB + ' / 空闲 ' + budgetInfo.freeMiB + ' MiB',
+                  )
+                : null,
+              recommendedTier !== null
+                ? h(
+                    'span',
+                    { className: 'dsh-lm-muted', 'data-role': 'ctx-recommend-note' },
+                    '按空闲显存推荐最大 ' + formatContext(recommendedTier),
+                  )
+                : null,
+              h(
+                'label',
+                { className: 'dsh-lm-ctx-custom' },
+                h('span', { className: 'dsh-lm-muted' }, '自定义'),
+                h('input', {
+                  id: 'local-models-ctx-custom-' + model.key,
+                  type: 'number',
+                  min: CONTEXT_MIN,
+                  max: CONTEXT_MAX,
+                  step: CONTEXT_STEP,
+                  value: draft,
+                  disabled: busyAny,
+                  title: '精调上下文：范围 ' + CONTEXT_MIN + '–' + CONTEXT_MAX + '，步进 ' + CONTEXT_STEP + '；不在 18 档内时按自定义值保存',
+                  className: 'dsh-lm-input' + (busyAny ? ' is-disabled' : ''),
+                  onChange: (event) => {
+                    const raw = event && event.target ? String(event.target.value) : ''
+                    if (raw.trim() === '') {
+                      setCtxConfirmKey(null)
+                      setDrafts((prev) => ({ ...(prev || {}), [model.key]: '' }))
+                      return
+                    }
+                    const next = normalizeContextWindow(raw)
+                    if (next === null) return
+                    setCtxTier(next)
+                  },
+                }),
+                h('span', { className: 'dsh-lm-muted' }, 'tokens'),
+              ),
             ),
             overNative
               ? h(
                   'div',
                   { className: 'dsh-lm-warn-text', 'data-role': 'ctx-native-warn' },
                   '当前档位 ' + formatContext(draftValue) + ' 超过模型原生上下文 ' + formatContext(nativeContext) +
-                    '；超出部分可能输出质量下降，或模型本身无法生效。',
+                    '（扩展模式）；显存占用会继续增加，输出质量也可能下降。',
+                )
+              : null,
+            ctxBelowMaxTokens
+              ? h(
+                  'div',
+                  { className: 'dsh-lm-warn-text', 'data-role': 'ctx-max-output-warn' },
+                  '上下文 ' + formatContext(draftValue) + ' 仅够当前最大输出（' + model.maxTokens + ' tokens），没有空间容纳提示词与工具定义；建议提高到 8K 以上，或到高级设置调低最大输出。',
                 )
               : null,
           ),
