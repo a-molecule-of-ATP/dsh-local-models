@@ -184,20 +184,12 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-ctx-value { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dsh-lm-ctx-value strong { font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .dsh-lm-ctx-dirty { font-size: 12px; color: var(--dsw-alias-state-warn-primary); white-space: nowrap; }
+.dsh-lm-ctx-rail { position: relative; }
 .dsh-lm-ctx-slider { display: flex; align-items: center; width: 100%; }
-.dsh-lm-range { flex: 1 1 auto; width: 100%; min-width: 0; height: 20px; margin: 0; accent-color: var(--dsw-alias-link); cursor: pointer; }
+.dsh-lm-range { flex: 1 1 auto; width: 100%; min-width: 0; height: 20px; margin: 0; accent-color: var(--dsw-alias-link); cursor: pointer; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .45)); }
 .dsh-lm-range:disabled { opacity: .5; cursor: not-allowed; }
-.dsh-lm-ctx-dots { display: flex; align-items: center; justify-content: space-between; padding: 0 7px; margin-top: -4px; }
-.dsh-lm-ctx-dot { width: 10px; height: 14px; padding: 0; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
-.dsh-lm-ctx-dot::after { content: ""; width: 4px; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent); }
-.dsh-lm-ctx-dot.is-on::after { background: var(--dsw-alias-link); }
-.dsh-lm-ctx-dot.is-ext::after { background: var(--dsw-alias-state-warn-primary); opacity: .55; }
-.dsh-lm-ctx-dot.is-current::after { width: 8px; height: 8px; }
-.dsh-lm-ctx-dot:disabled { cursor: not-allowed; opacity: .5; }
-.dsh-lm-ctx-ticks { position: relative; height: 17px; margin-top: -3px; }
-.dsh-lm-ctx-tick { position: absolute; top: 0; transform: translateX(-50%); font-size: 11px; line-height: 16px; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
-.dsh-lm-ctx-tick:first-child { transform: none; }
-.dsh-lm-ctx-tick:last-child { transform: translateX(-100%); }
+.dsh-lm-ctx-ticks { position: relative; height: 28px; margin: -14px 8px 0; }
+.dsh-lm-ctx-tick { position: absolute; top: 0; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; cursor: pointer; font-family: inherit; font-size: 11px; line-height: 14px; color: var(--dsw-alias-label-secondary); }
 .dsh-lm-ctx-tick:nth-child(1) { left: 0%; }
 .dsh-lm-ctx-tick:nth-child(2) { left: 5.882%; }
 .dsh-lm-ctx-tick:nth-child(3) { left: 11.765%; }
@@ -216,10 +208,14 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-ctx-tick:nth-child(16) { left: 88.235%; }
 .dsh-lm-ctx-tick:nth-child(17) { left: 94.118%; }
 .dsh-lm-ctx-tick:nth-child(18) { left: 100%; }
-.dsh-lm-ctx-tick-btn { border: 0; background: transparent; padding: 0 2px; cursor: pointer; font-family: inherit; }
-.dsh-lm-ctx-tick-btn:hover, .dsh-lm-ctx-tick-btn.is-on { color: var(--dsw-alias-link); }
-.dsh-lm-ctx-tick-btn.is-ext { color: var(--dsw-alias-state-warn-primary); }
-.dsh-lm-ctx-tick-btn:disabled { cursor: not-allowed; opacity: .5; }
+.dsh-lm-ctx-tick-dot { width: 5px; height: 5px; margin: 2px 0; border-radius: 999px; flex: none; background: color-mix(in srgb, var(--dsw-alias-label-primary) 32%, transparent); box-shadow: 0 1px 2px rgba(0, 0, 0, .65); }
+.dsh-lm-ctx-tick.is-on .dsh-lm-ctx-tick-dot { background: var(--dsw-alias-link); }
+.dsh-lm-ctx-tick.is-current .dsh-lm-ctx-tick-dot { width: 9px; height: 9px; margin: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-link) 30%, transparent), 0 1px 2px rgba(0, 0, 0, .65); }
+.dsh-lm-ctx-tick.is-ext .dsh-lm-ctx-tick-dot { background: var(--dsw-alias-state-warn-primary); }
+.dsh-lm-ctx-tick-label { white-space: nowrap; }
+.dsh-lm-ctx-tick-btn:hover .dsh-lm-ctx-tick-label, .dsh-lm-ctx-tick.is-current .dsh-lm-ctx-tick-label { color: var(--dsw-alias-link); }
+.dsh-lm-ctx-tick.is-ext .dsh-lm-ctx-tick-label { color: var(--dsw-alias-state-warn-primary); }
+.dsh-lm-ctx-tick:disabled { cursor: not-allowed; opacity: .5; }
 .dsh-lm-ctx-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .dsh-lm-ctx-custom { display: inline-flex; align-items: center; gap: 6px; }
 .dsh-lm-ctx-custom .dsh-lm-input { width: 96px; }
@@ -2345,6 +2341,26 @@ const LOCAL_MODELS_MODULE = {
           }
         }
         const ctxBelowMaxTokens = draftValue !== null && model.maxTokens !== null && draftValue <= model.maxTokens + 1024
+        // 拖动/自定义时按未保存的上下文实时折算预算：权重与运行预留不变，KV 按每 token 成本线性缩放。
+        const previewBudget = (() => {
+          if (!budgetInfo || kvPerToken === null || draftValue === null) return budgetInfo
+          if (budgetInfo.freeMiB === null || budgetInfo.freeMiB === undefined) return budgetInfo
+          const kvMiB = Math.ceil(kvPerToken * draftValue)
+          const weightsMiB = finiteNumber(budgetInfo.weightsMiB) ?? 0
+          const safetyMiB = finiteNumber(budgetInfo.safetyMiB) ?? 0
+          const estimatedMiB = weightsMiB + kvMiB + safetyMiB
+          const freeMiB = budgetInfo.freeMiB
+          const fits = estimatedMiB <= freeMiB
+          const headroomMiB = freeMiB - estimatedMiB
+          return {
+            ...budgetInfo,
+            kvMiB,
+            estimatedMiB,
+            fits,
+            headroomMiB,
+            note: fits ? undefined : '预计超出空闲显存 ' + Math.abs(headroomMiB) + ' MiB',
+          }
+        })()
         const setCtxTier = (tier) => {
           setCtxConfirmKey(null)
           setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(tier) }))
@@ -2432,12 +2448,15 @@ const LOCAL_MODELS_MODULE = {
           ),
           model.gguf ? h('div', { className: 'dsh-lm-path', title: model.gguf }, 'GGUF：' + model.gguf) : null,
           metaBits.length > 0 ? h('div', { className: 'dsh-lm-muted' }, metaBits.join(' · ')) : null,
-          renderBudget(model.budget, model.contextWindow, () => {
+          renderBudget(previewBudget, draftValue === null ? model.contextWindow : draftValue, () => {
             if (model.budget && model.budget.suggestedContextWindow) {
               const suggested = nearestContextTier(normalizeContextWindow(model.budget.suggestedContextWindow) ?? model.budget.suggestedContextWindow)
               setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(suggested) }))
             }
           }),
+          changed && previewBudget && previewBudget !== budgetInfo
+            ? h('div', { className: 'dsh-lm-muted', 'data-role': 'budget-preview-note' }, '以上预算按未保存的上下文 ' + formatContext(draftValue) + '（' + formatTokens(draftValue) + '）实时预估，保存后生效。')
+            : null,
           fitsFalse
             ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'budget-over' }, overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB) + ' 可点击上方建议上下文降低占用后保存，或换更小模型。')
             : null,
@@ -2546,7 +2565,7 @@ const LOCAL_MODELS_MODULE = {
               : null,
             h(
               'div',
-              { className: 'dsh-lm-ctx-slider' },
+              { className: 'dsh-lm-ctx-rail' },
               h('input', {
                 id: 'local-models-ctx-' + model.key,
                 type: 'range',
@@ -2564,50 +2583,35 @@ const LOCAL_MODELS_MODULE = {
                   if (Number.isInteger(index) && CONTEXT_TIERS[index] !== undefined) setCtxTier(CONTEXT_TIERS[index])
                 },
               }),
-            ),
-            h(
-              'div',
-              { className: 'dsh-lm-ctx-dots' },
-              CONTEXT_TIERS.map((tier, idx) =>
-                h('button', {
-                  key: 'dot:' + tier,
-                  type: 'button',
-                  className:
-                    'dsh-lm-ctx-dot' +
-                    (draftValue !== null && tier <= draftValue ? ' is-on' : '') +
-                    (currentTierIndex === idx || (draftIsCustom && contextTierIndex(draftValue) === idx) ? ' is-current' : '') +
-                    (nativeTierIndex >= 0 && idx > nativeTierIndex ? ' is-ext' : ''),
-                  disabled: busyAny,
-                  title: '档位 ' + (idx + 1) + '/' + CONTEXT_TIERS.length + ' · ' + formatContext(tier) + '（' + formatTokens(tier) + ' tokens）'
-                    + (nativeTierIndex >= 0 && idx > nativeTierIndex ? ' · 扩展档（超出原生上下文）' : ''),
-                  'aria-label': '设为 ' + formatContext(tier),
-                  onClick: () => setCtxTier(tier),
+              h(
+                'div',
+                { className: 'dsh-lm-ctx-ticks' },
+                CONTEXT_TIERS.map((tier, idx) => {
+                  const isAnchor = CONTEXT_ANCHORS.indexOf(idx) >= 0
+                  const isExt = nativeTierIndex >= 0 && idx > nativeTierIndex
+                  const isCurrent = currentTierIndex === idx || (draftIsCustom && contextTierIndex(draftValue) === idx)
+                  return h(
+                    'button',
+                    {
+                      key: 'tick:' + tier,
+                      type: 'button',
+                      className:
+                        'dsh-lm-ctx-tick dsh-lm-ctx-tick-btn' +
+                        (draftValue !== null && tier <= draftValue ? ' is-on' : '') +
+                        (isCurrent ? ' is-current' : '') +
+                        (isExt ? ' is-ext' : ''),
+                      ...(isAnchor ? { 'data-role': 'ctx-anchor', 'data-tokens': tier } : {}),
+                      disabled: busyAny,
+                      title:
+                        '档位 ' + (idx + 1) + '/' + CONTEXT_TIERS.length + ' · ' + formatContext(tier) + '（' + formatTokens(tier) + ' tokens）' +
+                        (isExt ? ' · 扩展档（超出原生上下文）' : ''),
+                      'aria-label': '设为 ' + formatContext(tier),
+                      onClick: () => setCtxTier(tier),
+                    },
+                    h('span', { className: 'dsh-lm-ctx-tick-dot' }),
+                    isAnchor ? h('span', { className: 'dsh-lm-ctx-tick-label' }, formatContext(tier)) : null,
+                  )
                 }),
-              ),
-            ),
-            h(
-              'div',
-              { className: 'dsh-lm-ctx-ticks' },
-              CONTEXT_TIERS.map((tier, idx) =>
-                CONTEXT_ANCHORS.indexOf(idx) >= 0
-                  ? h(
-                      'button',
-                      {
-                        key: 'tick:' + tier,
-                        type: 'button',
-                        className:
-                          'dsh-lm-ctx-tick dsh-lm-ctx-tick-btn' +
-                          (draftValue === tier ? ' is-on' : '') +
-                          (nativeTierIndex >= 0 && idx > nativeTierIndex ? ' is-ext' : ''),
-                        'data-role': 'ctx-anchor',
-                        'data-tokens': tier,
-                        disabled: busyAny,
-                        title: '设为 ' + formatContext(tier) + '（' + formatTokens(tier) + ' tokens）',
-                        onClick: () => setCtxTier(tier),
-                      },
-                      formatContext(tier),
-                    )
-                  : h('span', { key: 'tick:' + tier, className: 'dsh-lm-ctx-tick', 'aria-hidden': 'true' }),
               ),
             ),
             h(

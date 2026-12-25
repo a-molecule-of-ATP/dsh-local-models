@@ -2436,10 +2436,14 @@ test('上下文档位轨道：18 档、锚点刻度、原生上下文徽标、�
   assert.equal(ctxTokens(tree()), 16384)
   assert.equal(Number(input().props.value), CONTEXT_TIERS.indexOf(16384))
 
-  // 18 个刻度点，超出原生范围的刻度标 is-ext
-  const dots = findAll(ctxBlock, (n) => n.props && n.props.className && String(n.props.className).split(' ').includes('dsh-lm-ctx-dot'))
+  // 18 个刻度点落在轨道上（点与标签同一元素，避免错位），超出原生范围的标 is-ext
+  const dots = findAll(ctxBlock, (n) => n.props && n.props.className && String(n.props.className).split(' ').includes('dsh-lm-ctx-tick'))
   assert.equal(dots.length, 18)
   assert.equal(dots.filter((d) => String(d.props.className).includes('is-ext')).length, 3, '超出原生 256K 的 384K/512K/1M 标为扩展档')
+  assert.equal(findAll(ctxBlock, (n) => n.props && n.props.className === 'dsh-lm-ctx-rail').length, 1, '刻度与滑块在同一轨道容器内')
+  assert.match(clientSource, /\.dsh-lm-ctx-tick \{[^}]*position: absolute/)
+  assert.match(clientSource, /\.dsh-lm-ctx-tick-dot \{[^}]*box-shadow/)
+  assert.match(clientSource, /\.dsh-lm-range \{[^}]*drop-shadow/)
 
   // 推荐最大：按空闲显存 7412、权重 3724、KV 1012@32K、预留 504 反推 → 96K
   buttonByText(detail(), '推荐最大').props.onClick()
@@ -2541,4 +2545,30 @@ test('导入确认页：显示原生上下文，填写超过原生值时给出�
   callChange(inputById(tree(), 'import-ctx'), '32768')
   await flush()
   assert.equal(findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-ctx-native-warn').length, 0)
+})
+
+
+test('上下文拖动时显存预算条实时更新（未保存也按新档位预估，并标注为预估）', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const detail = () => cardById(tree(), 'local-models-detail')
+  assert.match(textOf(detail()), /预计 5240 MiB/)
+  callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), 65536)
+  await flush()
+  // KV 1012 MiB @32K → 2024 MiB @64K；预计 3724 + 2024 + 504 = 6252
+  assert.match(textOf(detail()), /预计 6252 MiB/)
+  assert.match(roleText(tree(), 'ctx-kv-note'), /KV 估算约 2024 MiB/)
+  const note = findAll(detail(), (n) => n.props && n.props['data-role'] === 'budget-preview-note')[0]
+  assert.match(textOf(note), /按未保存的上下文 64K（65,536）实时预估/)
+
+  // 拖到超限档位：预算块即时变红并提示超出空闲
+  callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), 1048576)
+  await flush()
+  assert.ok(textOf(detail()).includes('超出空闲显存'))
+  assert.match(textOf(detail()), /预计超出空闲显存/)
+
+  // 保存后标注消失（预算已按新值落盘）
+  buttonByText(detail(), '保存').props.onClick()
+  await flush()
+  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'budget-preview-note').length, 0)
 })
