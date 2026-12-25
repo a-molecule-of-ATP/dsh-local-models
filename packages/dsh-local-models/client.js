@@ -172,6 +172,10 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-adv-block-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dsh-lm-adv-tokens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .dsh-lm-input:disabled { opacity: .5; cursor: not-allowed; }
+.dsh-lm-range { width: 200px; height: 20px; margin: 0; accent-color: var(--dsw-alias-link); cursor: pointer; }
+.dsh-lm-range:disabled { opacity: .5; cursor: not-allowed; }
+.dsh-lm-ctx-value { min-width: 118px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dsh-lm-btn.is-on { border-color: var(--dsw-alias-link); color: var(--dsw-alias-link); }
 @media (max-width: 820px) { .dsh-lm-adv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .dsh-lm-details { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; }
 .dsh-lm-details > summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 12px; user-select: none; }
@@ -856,6 +860,7 @@ const LOCAL_MODELS_MODULE = {
       if (opts.variant === 'primary') classes.push('primary')
       if (opts.variant === 'danger') classes.push('danger')
       if (opts.small) classes.push('sm')
+      if (opts.active) classes.push('is-on')
       if (opts.disabled) classes.push('is-disabled')
       const props = {
         type: 'button',
@@ -2211,6 +2216,8 @@ const LOCAL_MODELS_MODULE = {
         const stateTone = RUNTIME_TONES[runtime.state] || 'neutral'
         const configuredText = model.contextWindow === null ? '' : String(model.contextWindow)
         const draft = drafts[model.key] === undefined ? configuredText : String(drafts[model.key] === null ? '' : drafts[model.key])
+        const draftValue = normalizeContextWindow(draft)
+        const sliderValue = draftValue === null ? '' : String(draftValue)
         const changed = draft.trim() !== configuredText
         const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
         const fitsFalse = !!(model.budget && model.budget.fits === false)
@@ -2297,7 +2304,8 @@ const LOCAL_MODELS_MODULE = {
           metaBits.length > 0 ? h('div', { className: 'dsh-lm-muted' }, metaBits.join(' · ')) : null,
           renderBudget(model.budget, model.contextWindow, () => {
             if (model.budget && model.budget.suggestedContextWindow) {
-              setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(model.budget.suggestedContextWindow) }))
+              const suggested = normalizeContextWindow(model.budget.suggestedContextWindow) ?? model.budget.suggestedContextWindow
+              setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(suggested) }))
             }
           }),
           fitsFalse
@@ -2315,25 +2323,33 @@ const LOCAL_MODELS_MODULE = {
             h('label', { className: 'dsh-lm-label', htmlFor: 'local-models-ctx-' + model.key }, '上下文 (-c)'),
             h('input', {
               id: 'local-models-ctx-' + model.key,
-              type: 'number',
+              type: 'range',
               step: CONTEXT_STEP,
               min: CONTEXT_MIN,
               max: CONTEXT_MAX,
-              value: draft,
-              title: '范围 ' + CONTEXT_MIN + '–' + CONTEXT_MAX + '，按 ' + CONTEXT_STEP + ' 对齐；保存时自动校正',
-              className: 'dsh-lm-input narrow' + (busyAny ? ' is-disabled' : ''),
+              value: sliderValue,
+              title: '拖动选择档位；范围 ' + CONTEXT_MIN + '–' + CONTEXT_MAX + '，步进 ' + CONTEXT_STEP,
+              'aria-label': '上下文长度档位',
+              className: 'dsh-lm-range' + (busyAny ? ' is-disabled' : ''),
               disabled: busyAny,
               onChange: (event) => {
                 const value = event && event.target ? event.target.value : ''
                 setDrafts((prev) => ({ ...(prev || {}), [model.key]: value }))
               },
             }),
-            ...[4096, 8192, 16384, 32768].map((preset) =>
+            h(
+              'span',
+              { className: 'dsh-lm-label dsh-lm-ctx-value', 'data-role': 'ctx-value' },
+              draftValue === null
+                ? '未设'
+                : formatContext(draftValue) + '（' + draftValue + '）',
+            ),
+            ...[2048, 4096, 8192, 16384, 32768].map((preset) =>
               uiButton(formatContext(preset), () => {
                 setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(preset) }))
-              }, { small: true, disabled: busyAny, title: '设为 ' + preset }),
+              }, { small: true, disabled: busyAny, active: draftValue === preset, title: '设为 ' + preset }),
             ),
-            h('span', { className: 'dsh-lm-muted' }, CONTEXT_MIN + '–' + CONTEXT_MAX + '，步进 ' + CONTEXT_STEP),
+            h('span', { className: 'dsh-lm-muted' }, '固定档位'),
             changed
               ? uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
                   variant: 'primary',
