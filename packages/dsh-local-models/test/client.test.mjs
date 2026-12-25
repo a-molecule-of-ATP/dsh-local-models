@@ -2435,3 +2435,58 @@ test('上下文滑块：更宽、64K 内档位更密、快捷档在滑块上方�
 function formatCtx(value) {
   return value >= 1024 ? Math.round(value / 1024) + 'K' : String(value)
 }
+
+test('运行中修改上下文：按钮变为「保存并停止模型」，需二次确认，可取消', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.models[0].runtime = { state: 'running', pid: 4321, port: 18080, contextWindow: 32768, startedAt: '2026-12-23T10:00:00Z', lastError: null }
+    },
+  })
+  const tree = () => client.tree()
+  const detail = () => cardById(tree(), 'local-models-detail')
+  const saves = () => client.controls.requests.filter((r) => r.route === 'save-model').length
+  callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), 16384)
+  await flush()
+  assert.match(textOf(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-stop-hint')[0]), /保存会先停止它/)
+
+  buttonByText(detail(), '保存并停止模型').props.onClick()
+  await flush()
+  assert.equal(saves(), 0, '首次点击只进入确认，不直接保存')
+  assert.match(textOf(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-stop-hint')[0]), /再点一次确认/)
+  buttonByText(detail(), '取消').props.onClick()
+  await flush()
+  assert.equal(saves(), 0)
+  assert.equal(buttonsByText(detail(), '保存并停止模型').length, 1, '取消后回到未确认状态')
+
+  buttonByText(detail(), '保存并停止模型').props.onClick()
+  await flush()
+  buttonByText(detail(), '确认保存并停止模型').props.onClick()
+  await flush()
+  assert.equal(saves(), 1)
+  const req = client.controls.requests.filter((r) => r.route === 'save-model').at(-1)
+  assert.equal(req.body.model.contextWindow, 16384)
+})
+
+test('导入确认页：显示原生上下文，填写超过原生值时给出警告', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard')[0]
+  findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0].props.onClick()
+  await flush()
+  callChange(inputById(tree(), 'import-gguf-path'), 'D:/models/demo-7b.gguf')
+  await flush()
+  buttonIn(dialog(), '检查文件').props.onClick()
+  await flush()
+  const native = findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-native-ctx')[0]
+  assert.match(textOf(native), /原生上下文 128K（131072）/)
+  assert.match(textOf(dialog()), /原生上下文 128K（131072）/, '检查结果标签也显示原生上下文')
+
+  callChange(inputById(tree(), 'import-ctx'), '262144')
+  await flush()
+  const warn = findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-ctx-native-warn')[0]
+  assert.ok(warn, '超过原生上下文应显示警告')
+  assert.match(textOf(warn), /超过模型原生上下文 128K/)
+  callChange(inputById(tree(), 'import-ctx'), '32768')
+  await flush()
+  assert.equal(findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-ctx-native-warn').length, 0)
+})

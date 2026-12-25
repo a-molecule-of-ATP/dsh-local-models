@@ -1252,6 +1252,7 @@ const LOCAL_MODELS_MODULE = {
       const [importOpen, setImportOpen] = React.useState(false)
       const [wizard, setWizard] = React.useState(null)
       const [deleteTarget, setDeleteTarget] = React.useState(null)
+      const [ctxConfirmKey, setCtxConfirmKey] = React.useState(null)
       const [deleteFiles, setDeleteFiles] = React.useState(false)
       const [advForms, setAdvForms] = React.useState({})
       const [unsavedPrompt, setUnsavedPrompt] = React.useState(null)
@@ -2242,6 +2243,8 @@ const LOCAL_MODELS_MODULE = {
         const changed = draft.trim() !== configuredText
         const nativeContext = model.nativeContextLength === null || model.nativeContextLength === undefined ? null : Number(model.nativeContextLength)
         const overNative = nativeContext !== null && draftValue !== null && draftValue > nativeContext
+        const ctxRunning = runtime.state === 'running'
+        const ctxConfirm = ctxConfirmKey === model.key
         const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
         const fitsFalse = !!(model.budget && model.budget.fits === false)
         const mmprojMissing = !!(model.vision === true && model.mmprojExists === false && model.raw && model.raw.mmproj)
@@ -2361,13 +2364,42 @@ const LOCAL_MODELS_MODULE = {
                   ? '原生上下文：未知'
                   : '原生上下文 ' + formatContext(nativeContext) + '（' + nativeContext + '）',
               ),
-              changed
-                ? uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
-                    variant: 'primary',
-                    disabled: busyAny,
-                    title: '保存上下文长度到配置',
-                  })
-                : null,
+              ...(changed
+                ? [
+                    uiButton(
+                      labelFor(
+                        'save:' + model.key,
+                        ctxRunning ? (ctxConfirm ? '确认保存并停止模型' : '保存并停止模型') : '保存',
+                        '保存中…',
+                      ),
+                      () => {
+                        if (ctxRunning && !ctxConfirm) {
+                          setCtxConfirmKey(model.key)
+                          return
+                        }
+                        setCtxConfirmKey(null)
+                        onSaveModel(model)
+                      },
+                      {
+                        variant: ctxRunning && ctxConfirm ? 'danger' : 'primary',
+                        disabled: busyAny,
+                        title: ctxRunning ? '保存会先停止正在运行的模型' : '保存上下文长度到配置',
+                      },
+                    ),
+                    ctxRunning && ctxConfirm
+                      ? uiButton('取消', () => setCtxConfirmKey(null), { disabled: busyAny })
+                      : null,
+                    ctxRunning
+                      ? h(
+                          'span',
+                          { className: 'dsh-lm-warn-text', 'data-role': 'ctx-stop-hint' },
+                          ctxConfirm
+                            ? '再点一次确认：保存会先停止运行中的模型。'
+                            : '模型正在运行：保存会先停止它，下次启动按新参数生效。',
+                        )
+                      : null,
+                  ]
+                : []),
               runtime.contextWindow !== null
                 ? h('span', { className: 'dsh-lm-muted' }, '实际 -c：' + runtime.contextWindow)
                 : null,
@@ -3552,6 +3584,9 @@ const LOCAL_MODELS_MODULE = {
           const meta = insp.metadata && typeof insp.metadata === 'object' ? insp.metadata : {}
           const form = w.form
           const updateForm = (patch) => patchWizard({ form: { ...form, ...patch }, error: null })
+          const nativeCtx = finiteNumber(meta.contextLength)
+          const ctxDraftNumber = Number(String(form.contextWindow === undefined || form.contextWindow === null ? '' : form.contextWindow).trim())
+          const ctxOverNative = nativeCtx !== null && Number.isFinite(ctxDraftNumber) && ctxDraftNumber > nativeCtx
           const effectiveMmproj = w.useAutoMmproj === true && w.autoMmprojPath
             ? w.autoMmprojPath
             : (w.mmprojTouched === true ? String(w.mmprojPath || '').trim() : '')
@@ -3579,7 +3614,7 @@ const LOCAL_MODELS_MODULE = {
                 ? pill('视觉' + (caps.projectorType ? '（' + caps.projectorType + '）' : ''), 'success')
                 : pill('纯文本', 'neutral'),
               caps.toolCall ? pill('工具调用标记', 'info') : null,
-              meta.contextLength ? pill('元数据上下文 ' + meta.contextLength, 'neutral') : null,
+              meta.contextLength ? pill('原生上下文 ' + formatContext(meta.contextLength) + '（' + meta.contextLength + '）', 'neutral') : null,
             ),
             h(
               'div',
@@ -3612,6 +3647,13 @@ const LOCAL_MODELS_MODULE = {
                 'label',
                 { className: 'dsh-lm-field' },
                 h('span', { className: 'dsh-lm-muted' }, '上下文（' + CONTEXT_MIN + '–' + CONTEXT_MAX + '，按固定档位对齐）'),
+                h(
+                  'span',
+                  { className: 'dsh-lm-muted', 'data-role': 'import-native-ctx' },
+                  nativeCtx === null
+                    ? '模型未声明原生上下文；默认按 32K 保守导入'
+                    : '原生上下文 ' + formatContext(nativeCtx) + '（' + nativeCtx + '）；默认按稳妥值导入，可在此调高（受显存预算约束）',
+                ),
                 h('input', {
                   id: 'import-ctx',
                   type: 'number',
@@ -3622,6 +3664,13 @@ const LOCAL_MODELS_MODULE = {
                   value: form.contextWindow,
                   onChange: (event) => updateForm({ contextWindow: event && event.target ? event.target.value : '' }),
                 }),
+                ctxOverNative
+                  ? h(
+                      'span',
+                      { className: 'dsh-lm-warn-text', 'data-role': 'import-ctx-native-warn' },
+                      '当前填写 ' + formatContext(ctxDraftNumber) + ' 超过模型原生上下文 ' + formatContext(nativeCtx) + '；超出部分可能输出质量下降。',
+                    )
+                  : null,
               ),
             ),
             h(
