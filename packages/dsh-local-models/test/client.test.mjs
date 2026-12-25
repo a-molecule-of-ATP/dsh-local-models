@@ -1886,6 +1886,29 @@ test('显存超限：模型卡片有「超限」标识，详情显示警告且�
   assert.equal(buttonIn(detail, '启动').props.disabled, true)
 })
 
+test('预算提示与建议按钮共用固定槽位：超限切换不增减预算块行数，不挤动滑轨', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const detail = () => cardById(tree(), 'local-models-detail')
+  const slot = () => findAll(detail(), (n) => n.props && n.props.className === 'dsh-lm-budget-slot')[0]
+  const budget = () => findAll(detail(), (n) => n.props && n.props.className === 'dsh-lm-budget')[0]
+  const rowCount = () => budget().children.length
+  assert.ok(slot(), '可用范围内也有固定槽位')
+  assert.equal(slot().children.length, 0)
+  const before = rowCount()
+  const input = inputById(tree(), 'local-models-ctx-qwen3.5-4b')
+  const tiers = String(input.props['data-tiers'] ?? '').split(',').map(Number).filter(Number.isFinite)
+  const overTier = tiers[tiers.length - 1]
+  assert.ok(overTier !== undefined, '动态档位应含超出 fit_max 的档位')
+  callContextChange(input, overTier)
+  await flush()
+  assert.ok(slot(), '超限时仍是同一固定槽位')
+  assert.equal(rowCount(), before, '超限提示与建议按钮不新增预算块行数')
+  assert.equal(slot().children.length, 2)
+  assert.match(textOf(slot()), /预计超出空闲显存/)
+  assert.match(textOf(slot()), /应用建议上下文/)
+})
+
 test('运行中模型不做显存预算判定：显示按 PID 实测占用，无预计/超限/建议上下文', async () => {
   const client = await bootClient({
     beforeLoad({ controls }) {
@@ -2659,7 +2682,8 @@ test('上下文悬停/拖动时显存预算条实时更新（固定槽位、静�
   assert.match(textOf(detail()), /预计 7571 MiB/)
   assert.match(roleText(tree(), 'ctx-preview-note'), /KV 约 2024 MiB/)
   assert.match(textOf(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note')[0]), /按 64K（65,536）/)
-  assert.match(clientSource, /\.dsh-lm-ctx-head \{[^}]*flex-wrap: nowrap[^}]*min-height: 24px/)
+  assert.match(clientSource, /\.dsh-lm-ctx-head \{[^}]*flex-wrap: nowrap[^}]*height: 32px; min-height: 32px/)
+  assert.match(clientSource, /\.dsh-lm-budget-slot \{[^}]*min-height: 32px/)
   assert.match(clientSource, /\.dsh-lm-ctx-preview \{[^}]*min-height: 17px/)
   assert.equal(clientSource.includes('budget-preview-note'), false, '不再在预算与滑块之间插入额外行')
 

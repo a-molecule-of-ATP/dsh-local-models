@@ -165,6 +165,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-check input:checked { background: var(--dsw-alias-link); border-color: var(--dsw-alias-link); }
 .dsh-lm-check input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .dsh-lm-budget { display: flex; flex-direction: column; gap: 5px; }
+.dsh-lm-budget-slot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
 .dsh-lm-track { height: 8px; width: 100%; display: flex; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent); }
 .dsh-lm-seg { height: 100%; flex: none; }
 .dsh-lm-seg.weights { background: var(--dsw-alias-link); }
@@ -181,7 +182,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-adv-tokens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .dsh-lm-input:disabled { opacity: .5; cursor: not-allowed; }
 .dsh-lm-ctx { display: flex; flex-direction: column; gap: 7px; }
-.dsh-lm-ctx-head { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-height: 24px; }
+.dsh-lm-ctx-head { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; height: 32px; min-height: 32px; }
 .dsh-lm-ctx-preview { min-height: 17px; line-height: 17px; font-size: 12px; }
 .dsh-lm-ctx-title { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .dsh-lm-ctx-info { cursor: help; color: var(--dsw-alias-label-secondary); font-size: 12px; }
@@ -1227,14 +1228,19 @@ const LOCAL_MODELS_MODULE = {
             ' · 安全余量 ' + (budget.safetyMiB ?? '?') + ' MiB' +
             (budget.architectureNote ? ' · ' + budget.architectureNote : ''),
         ),
-        budget.note
-          ? h('div', { className: budget.fits === false ? 'dsh-lm-error-text' : 'dsh-lm-warn-text' }, budget.note)
-          : null,
-        canSuggest
-          ? uiButton('应用建议上下文 ' + budget.suggestedContextWindow, onApplySuggestion, {
-              title: '把建议值填入上面的上下文输入框，再点保存',
-            })
-          : null,
+        // 固定高度槽位：超限提示与「应用建议上下文」按钮出现/消失时不改变预算块高度，避免挤动下方滑轨。
+        h(
+          'div',
+          { className: 'dsh-lm-budget-slot' },
+          budget.note
+            ? h('div', { className: budget.fits === false ? 'dsh-lm-error-text' : 'dsh-lm-warn-text' }, budget.note)
+            : null,
+          canSuggest
+            ? uiButton('应用建议上下文 ' + budget.suggestedContextWindow, onApplySuggestion, {
+                title: '把建议值填入上面的上下文输入框，再点保存',
+              })
+            : null,
+        ),
       )
     }
 
