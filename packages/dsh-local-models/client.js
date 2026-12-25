@@ -1134,7 +1134,7 @@ const LOCAL_MODELS_MODULE = {
       const fieldSelect = (label, id, control, hint) =>
         h('div', { key: id, className: 'dsh-lm-field', title: hint || label }, h('span', { className: 'dsh-lm-muted' }, label), control)
       const disabled = (extra) => busyAny || extra === true
-      const numberInput = (key, min, max, step, extraDisabled, title) =>
+      const numberInput = (key, min, max, step, extraDisabled, title, placeholder) =>
         h('input', {
           id: prefix + key,
           type: 'number',
@@ -1142,6 +1142,7 @@ const LOCAL_MODELS_MODULE = {
           max,
           step: step === undefined ? 1 : step,
           value: form[key],
+          placeholder,
           title,
           disabled: disabled(extraDisabled),
           className: 'dsh-lm-input' + (disabled(extraDisabled) ? ' is-disabled' : ''),
@@ -1254,8 +1255,8 @@ const LOCAL_MODELS_MODULE = {
               ? h(
                   'div',
                   { className: 'dsh-lm-adv-tokens' },
-                  field('图片最小 tokens（0–8192，步进 256，默认 0）', prefix + 'imageMinTokens', numberInput('imageMinTokens', 0, 8192, 256, false, '范围 0–8192，步进 256，默认 0（不限制）')),
-                  field('图片最大 tokens（0–8192，步进 256，默认 0）', prefix + 'imageMaxTokens', numberInput('imageMaxTokens', 0, 8192, 256, false, '范围 0–8192，步进 256，默认 0（不限制）')),
+                  field('图片最小 tokens（0–8192，步进 256，默认 0）', prefix + 'imageMinTokens', numberInput('imageMinTokens', 0, 8192, 256, false, '范围 0–8192，步进 256，默认 0（不限制）', '0')),
+                  field('图片最大 tokens（0–8192，步进 256，默认 0）', prefix + 'imageMaxTokens', numberInput('imageMaxTokens', 0, 8192, 256, false, '范围 0–8192，步进 256，默认 0（不限制）', '0')),
                 )
               : null,
             fileNote ? h('div', { className: 'dsh-lm-error-text' }, fileNote) : null,
@@ -2320,7 +2321,8 @@ const LOCAL_MODELS_MODULE = {
         const draft = drafts[model.key] === undefined ? configuredText : String(drafts[model.key] === null ? '' : drafts[model.key])
         const draftValue = normalizeContextWindow(draft)
         const tierIndex = contextTierIndex(draft)
-        const changed = draft.trim() !== configuredText
+        const configuredNormalized = normalizeContextWindow(model.contextWindow)
+        const changed = draftValue !== null ? draftValue !== configuredNormalized : draft.trim() !== configuredText
         const nativeContext = model.nativeContextLength === null || model.nativeContextLength === undefined ? null : Number(model.nativeContextLength)
         const overNative = nativeContext !== null && draftValue !== null && draftValue > nativeContext
         const ctxRunning = runtime.state === 'running'
@@ -2642,11 +2644,11 @@ const LOCAL_MODELS_MODULE = {
                   ? '档位 ' + (currentTierIndex + 1) + '/' + CONTEXT_TIERS.length + '（' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX) + '）'
                   : (draftIsCustom ? '自定义值 · 不在 18 档内' : '未设置'),
               ),
-              estKvMiB !== null && estTotalMiB !== null && budgetInfo.freeMiB !== null
+              changed && estKvMiB !== null && estTotalMiB !== null && budgetInfo.freeMiB !== null
                 ? h(
                     'span',
                     { className: 'dsh-lm-muted', 'data-role': 'ctx-kv-note' },
-                    '当前档 KV 估算约 ' + estKvMiB + ' MiB · 总预计 ' + estTotalMiB + ' / 空闲 ' + budgetInfo.freeMiB + ' MiB',
+                    '未保存预估：当前档 KV 约 ' + estKvMiB + ' MiB · 总预计 ' + estTotalMiB + ' / 空闲 ' + budgetInfo.freeMiB + ' MiB',
                   )
                 : null,
               recommendedTier !== null
@@ -2666,9 +2668,11 @@ const LOCAL_MODELS_MODULE = {
                   min: CONTEXT_MIN,
                   max: CONTEXT_MAX,
                   step: CONTEXT_STEP,
-                  value: draft,
+                  value: draftValue === null ? '' : String(draftValue),
+                  placeholder: '默认 ' + CONTEXT_DEFAULT + '（256 步进）',
+                  'aria-label': '自定义上下文 tokens',
                   disabled: busyAny,
-                  title: '精调上下文：范围 ' + CONTEXT_MIN + '–' + CONTEXT_MAX + '，步进 ' + CONTEXT_STEP + '；不在 18 档内时按自定义值保存',
+                  title: '范围 ' + CONTEXT_MIN + '–' + CONTEXT_MAX + '，按 ' + CONTEXT_STEP + ' 对齐；输入后进入「未保存改动」，点「保存」生效',
                   className: 'dsh-lm-input' + (busyAny ? ' is-disabled' : ''),
                   onChange: (event) => {
                     const raw = event && event.target ? String(event.target.value) : ''

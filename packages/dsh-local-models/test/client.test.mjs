@@ -2400,7 +2400,9 @@ test('高级设置布局联动：8 格对齐、fit 禁用 -ngl、视觉区块合
   assert.equal(clientSource.includes("'并行槽数 -np（1–16）'"), false)
   assert.match(clientSource, /className: 'dsh-lm-adv-block'/)
   assert.match(clientSource, /form\.vision\s*\?\s*h\(\s*'div',\s*\{\s*className: 'dsh-lm-adv-tokens'/)
-  assert.match(clientSource, /numberInput\('imageMinTokens', 0, 8192, 256/)
+  assert.match(clientSource, /numberInput\('imageMinTokens', 0, 8192, 256[^\n]*, '0'\)/)
+  assert.match(clientSource, /numberInput\('imageMaxTokens', 0, 8192, 256[^\n]*, '0'\)/)
+  assert.match(clientSource, /numberInput\('ngl', 0, 99, 1, form\.fit,/)
   assert.match(clientSource, /numberInput\('imageMaxTokens', 0, 8192, 256/)
   assert.match(clientSource, /\[\['on', '开启'\], \['off', '关闭'\], \['auto', '自动'\]\]/)
   assert.match(clientSource, /selectInput\('thinking', THINKING_OPTIONS\)/)
@@ -2422,7 +2424,7 @@ test('上下文档位轨道：18 档、锚点刻度、原生上下文徽标、�
   assert.ok(textOf(detail()).includes('原生 256K'), '标题行显示原生上下文徽标')
   assert.match(roleText(tree(), 'ctx-range-note'), /档位 6\/18（4K–1M）/)
   assert.ok(textOf(detail()).includes('推荐最大'))
-  assert.match(roleText(tree(), 'ctx-kv-note'), /KV 估算约 1012 MiB/)
+  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-kv-note').length, 0, '未改动时不重复显示 KV 预估（上方预算条已展示）')
   assert.match(roleText(tree(), 'ctx-recommend-note'), /按空闲显存推荐最大/)
 
   // 不再有独立快捷按钮行；轨道下锚点刻度可点击跳档
@@ -2435,6 +2437,7 @@ test('上下文档位轨道：18 档、锚点刻度、原生上下文徽标、�
   await flush()
   assert.equal(ctxTokens(tree()), 16384)
   assert.equal(Number(input().props.value), CONTEXT_TIERS.indexOf(16384))
+  assert.match(roleText(tree(), 'ctx-kv-note'), /未保存预估：当前档 KV 约 506 MiB/)
 
   // 18 个刻度点落在轨道上（点与标签同一元素，避免错位），超出原生范围的标 is-ext
   const dots = findAll(ctxBlock, (n) => n.props && n.props.className && String(n.props.className).split(' ').includes('dsh-lm-ctx-tick'))
@@ -2479,6 +2482,16 @@ test('上下文自定义精调、撤销与低于最大输出的提示', async ()
   const detail = () => cardById(tree(), 'local-models-detail')
   const custom = () => inputById(tree(), 'local-models-ctx-custom-qwen3.5-4b')
   assert.equal(custom().props.step, 256)
+  assert.equal(custom().props.value, '32768', '默认显示已保存值 32768，不出现 32769')
+  assert.match(custom().props.placeholder, /默认 32768/)
+
+  // 输入 32769 会立即按 256 归一到 32768，不会留在界面上形成假改动
+  callChange(custom(), '32769')
+  await flush()
+  assert.equal(inputById(tree(), 'local-models-ctx-custom-qwen3.5-4b').props.value, '32768')
+  assert.equal(ctxTokens(tree()), 32768)
+  assert.equal(textOf(detail()).includes('未保存改动'), false)
+
   callChange(custom(), '36000')
   await flush()
   assert.equal(ctxTokens(tree()), 36096, '自定义值按 256 对齐')
@@ -2568,7 +2581,7 @@ test('上下文拖动时显存预算条实时更新（未保存也按新档位�
   await flush()
   // KV 1012 MiB @32K → 2024 MiB @64K；预计 3724 + 2024 + 504 = 6252
   assert.match(textOf(detail()), /预计 6252 MiB/)
-  assert.match(roleText(tree(), 'ctx-kv-note'), /KV 估算约 2024 MiB/)
+  assert.match(roleText(tree(), 'ctx-kv-note'), /未保存预估：当前档 KV 约 2024 MiB/)
   const note = findAll(detail(), (n) => n.props && n.props['data-role'] === 'budget-preview-note')[0]
   assert.match(textOf(note), /按未保存的上下文 64K（65,536）实时预估/)
 
