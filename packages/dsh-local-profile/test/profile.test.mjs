@@ -686,3 +686,38 @@ test('catalog：本轮可见但不在 root 全局注册表的工具标 locked，
   ctx.dispose()
 })
 
+
+test('压力：超长 sections + 多步 toolStep 下 assemble 不崩溃且收紧正确', async (t) => {
+  const made = makeAgent('a1', 'local-native', 'qwen3.5-4b')
+  const { ctx } = setup(t, [made.agent])
+  const filler = 'x'.repeat(4096)
+  const original = {
+    sections: [
+      { name: 'tool:read', text: 'read guidance ' + filler },
+      { name: 'tool:web_fetch', text: 'web_fetch guidance ' + filler },
+      { name: 'context:file-reference', text: '@ paths ' + filler },
+      ...Array.from({ length: 240 }, (_, i) => ({ name: `context:extra-${i}`, text: filler })),
+    ],
+    contexts: [],
+  }
+  const steps = [
+    { declarations: [{ name: 'read' }, { name: 'grep' }] },
+    { declarations: [{ name: 'read' }, { name: 'web_fetch' }, { name: 'glob' }] },
+    { declarations: [{ name: 'web_fetch' }, { name: 'cua_run_code' }] },
+  ]
+  const started = Date.now()
+  for (let round = 0; round < 6; round++) {
+    const toolStep = steps[round % steps.length]
+    const result = await ctx.handlers.get('system-prompt/assemble').fn(
+      original,
+      { agent: made.agent, modelSelection: localSelection('qwen3.5-4b'), toolStep },
+      async () => original,
+    )
+    assert.equal(result.sections.length, original.sections.length)
+    assert.equal(result.sections[0].text.startsWith('read guidance'), toolStep.declarations.some((d) => d.name === 'read'))
+    assert.equal(result.sections[2].text.startsWith('@ paths'), true)
+    assert.equal(result.sections[1].text, '', '4B 静态白名单不含 web_fetch，动态层只收紧不放宽')
+  }
+  assert.ok(Date.now() - started < 5000, '6 轮 ~1MB assemble 应在 5s 内完成')
+  ctx.dispose()
+})
