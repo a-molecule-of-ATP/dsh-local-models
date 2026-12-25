@@ -442,6 +442,8 @@ function makeSandbox() {
     failNext: null,
     rawStateBody: null,
     autoMmproj: null,
+    autoMmprojCandidates: null,
+    autoMmprojSkippedSymlinks: null,
     get confirmCalls() {
       return confirmCalls
     },
@@ -529,8 +531,9 @@ function makeSandbox() {
           error.name = 'AbortError'
           throw error
         }
-        if (fail.kind === 'http') return respond({ ok: false, error: fail.message }, 500)
-        return respond({ ok: false, error: fail.message })
+        const extra = fail.code ? { code: fail.code, params: fail.params || {} } : {}
+        if (fail.kind === 'http') return respond({ ok: false, error: fail.message, ...extra }, 500)
+        return respond({ ok: false, error: fail.message, ...extra })
       }
       if (route === 'state') {
         if (controls.rawStateBody) return respond(controls.rawStateBody)
@@ -609,16 +612,19 @@ function makeSandbox() {
       if (route === 'models-inspect') {
         const isOllama = body.kind === 'ollama'
         if (!isOllama && (!body.path || !String(body.path).length)) return respond({ ok: false, error: '缺少 GGUF 文件路径' })
+        const detectedMmproj = !isOllama && !body.mmprojPath && body.autoDetectMmproj !== false && controls.autoMmproj
+          ? controls.autoMmproj : null
+        const effectiveMmproj = body.mmprojPath || detectedMmproj
         const suggested = isOllama
           ? { contextWindow: 32768, maxTokens: 4096, vision: true, thinking: 'toggle' }
-          : { contextWindow: 16384, maxTokens: 4096, vision: !!(body.mmprojPath || (controls.autoMmproj && !body.mmprojPath)), thinking: 'toggle' }
-        const detectedMmproj = !isOllama && !body.mmprojPath && controls.autoMmproj ? controls.autoMmproj : null
-        const effectiveMmproj = body.mmprojPath || detectedMmproj
+          : { contextWindow: 16384, maxTokens: 4096, vision: !!effectiveMmproj, thinking: 'toggle' }
         const inspection = {
           path: isOllama ? 'C:/ollama/blob' : body.path,
           kind: isOllama ? 'ollama' : 'gguf',
           bytes: isOllama ? 2600000000 : 123456789,
           autoDetectedMmproj: !!detectedMmproj,
+          autoMmprojCandidates: detectedMmproj ? (controls.autoMmprojCandidates || [detectedMmproj]) : [],
+          autoMmprojSkippedSymlinks: detectedMmproj ? (controls.autoMmprojSkippedSymlinks || []) : [],
           files: { model: isOllama ? 'C:/ollama/blob' : body.path, modelFiles: [body.path], mmproj: effectiveMmproj || null },
           shard: { sharded: false, count: 1, index: 1 },
           metadata: { architecture: isOllama ? 'qwen35' : 'llama', name: 'demo', contextLength: 131072, blockCount: 32, embeddingLength: 4096, fileBytes: 123456789 },
@@ -1692,7 +1698,7 @@ test('导入向导：GGUF 检查 → 修改上下文 → 导入并自动选中�
   buttonIn(dialog(), '检查文件').props.onClick()
   await flush()
   const inspectReq = client.controls.requests.filter((req) => req.route === 'models-inspect').at(-1)
-  assert.deepEqual(inspectReq.body, { kind: 'gguf', path: 'D:/models/demo-7b.gguf' })
+  assert.deepEqual(inspectReq.body, { kind: 'gguf', path: 'D:/models/demo-7b.gguf', autoDetectMmproj: true })
   assert.equal(inputById(tree(), 'import-id').props.value, 'demo-7b')
   assert.equal(inputById(tree(), 'import-name').props.value, 'demo-7b')
   assert.equal(inputById(tree(), 'import-ctx').props.value, '16384')
@@ -2160,4 +2166,134 @@ test('mmproj 失效出口：解除绑定按纯文本使用；未启用视觉的�
   assert.ok(client.controls.requests.some((r) => r.route === 'start'))
   assert.match(clientSource, /解除绑定/)
   assert.match(clientSource, /data-role': 'mmproj-invalid-legacy'/)
+})
+
+test('自动探测与明确清空：多候选/软链提示；取消视觉或清空后不再回填 mmproj', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.autoMmproj = 'D:/models/demo-mmproj-a.gguf'
+      controls.autoMmprojCandidates = ['D:/models/demo-mmproj-a.gguf', 'D:/models/demo-mmproj-b.gguf']
+      controls.autoMmprojSkippedSymlinks = ['demo-mmproj-link.gguf']
+    },
+  })
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard')[0]
+  const openAndInspect = async () => {
+    findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0].props.onClick()
+    await flush()
+    callChange(inputById(tree(), 'import-gguf-path'), 'D:/models/demo-7b.gguf')
+    await flush()
+    buttonIn(dialog(), '检查文件').props.onClick()
+    await flush()
+  }
+  await openAndInspect()
+  const note = findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-auto-mmproj')[0]
+  assert.match(textOf(note), /2 个候选/)
+  assert.match(textOf(note), /符号链接已跳过/)
+  const toggle = inputById(tree(), 'import-use-auto-mmproj')
+  assert.equal(toggle.props.checked, true)
+  assert.ok(inputById(tree(), 'import-step2-mmproj-file'), '确认页应可手动选择 mmproj')
+
+  // 取消视觉：导入请求不带 mmprojPath，且不再自动探测
+  callChange(toggle, false)
+  await flush()
+  buttonIn(dialog(), '开始导入').props.onClick()
+  await flush()
+  const importReq = client.controls.requests.filter((r) => r.route === 'models-import').at(-1)
+  assert.equal(importReq.body.mmprojPath, undefined)
+  assert.equal(importReq.body.autoDetectMmproj, false)
+
+})
+
+test('明确清空 mmproj 路径：检查与导入都关闭自动探测，不回填', async () => {
+  const client = await bootClient({ beforeLoad({ controls }) { controls.autoMmproj = 'D:/models/demo-mmproj.gguf' } })
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard')[0]
+  findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0].props.onClick()
+  await flush()
+  callChange(inputById(tree(), 'import-gguf-path'), 'D:/models/demo-7b.gguf')
+  callChange(inputById(tree(), 'import-mmproj-path'), 'D:/models/tmp.gguf')
+  await flush()
+  callChange(inputById(tree(), 'import-mmproj-path'), '')
+  await flush()
+  buttonIn(dialog(), '检查文件').props.onClick()
+  await flush()
+  const inspectReq = client.controls.requests.filter((r) => r.route === 'models-inspect').at(-1)
+  assert.equal(inspectReq.body.autoDetectMmproj, false)
+  assert.equal(findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-auto-mmproj').length, 0)
+  buttonIn(dialog(), '开始导入').props.onClick()
+  await flush()
+  const importReq = client.controls.requests.filter((r) => r.route === 'models-import').at(-1)
+  assert.equal(importReq.body.mmprojPath, undefined)
+  assert.equal(importReq.body.autoDetectMmproj, false)
+})
+
+test('解除绑定后的库内模型：重新检查同一 GGUF 时关闭自动探测，不填回 mmproj', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.autoMmproj = 'D:/models/demo-mmproj.gguf'
+      controls.db.models[0].mmproj = null
+      controls.db.models[0].vision = false
+    },
+  })
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard')[0]
+  findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0].props.onClick()
+  await flush()
+  callChange(inputById(tree(), 'import-gguf-path'), client.controls.db.models[0].gguf)
+  await flush()
+  buttonIn(dialog(), '检查文件').props.onClick()
+  await flush()
+  const inspectReq = client.controls.requests.filter((r) => r.route === 'models-inspect').at(-1)
+  assert.equal(inspectReq.body.autoDetectMmproj, false)
+  assert.equal(findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-auto-mmproj').length, 0)
+})
+
+test('分片拖入非第一片：定位同组第一片并提示检查全部分片', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard')[0]
+  findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0].props.onClick()
+  await flush()
+  const dz = findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-dropzone')[0]
+  dz.props.onDrop({
+    preventDefault() {},
+    dataTransfer: { files: [{ path: 'D:/models/qwen-00002-of-00003.gguf' }] },
+  })
+  await flush()
+  assert.equal(inputById(tree(), 'import-gguf-path').props.value, 'D:/models/qwen-00001-of-00003.gguf')
+  assert.match(textOf(findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-drop-note')[0]), /拖入的是第 2 片.*已定位同组第一片.*全部分片是否完整/)
+})
+
+test('手动刷新在节流窗口内：给出已刷新状态提示而非静默', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  client.sandbox.listeners.focus[0]()
+  await flush()
+  buttonByText(tree(), '刷新').props.onClick()
+  await flush()
+  assert.match(client.text(), /已刷新状态.*节流窗口内/)
+})
+
+test('部分保存失败带错误码时：嵌入文案走共享 formatErrorMessage 模板', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  await markAllDirty(client)
+  const params = { estimatedMiB: 9000, freeMiB: 7412 }
+  client.controls.failNext = {
+    route: 'save-settings',
+    kind: 'ok',
+    message: 'raw backend error',
+    code: ERROR_CODES.VRAM_INSUFFICIENT,
+    params,
+  }
+  buttonIn(cardById(tree(), 'local-models-detail'), '启动').props.onClick()
+  await flush()
+  const dlg = unsavedDialog(client)
+  buttonIn(dlg, '保存并继续').props.onClick()
+  await flush()
+  const text = client.text()
+  assert.match(text, /部分保存失败/)
+  assert.ok(text.includes(formatErrorMessage(ERROR_CODES.VRAM_INSUFFICIENT, params)), '部分失败提示应使用共享模板文案')
+  assert.equal(text.includes('raw backend error'), false)
 })

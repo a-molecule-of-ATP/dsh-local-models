@@ -116,12 +116,31 @@ test('inspectGgufFile：未指定 mmproj 时自动探测同目录 mmproj*.gguf�
   assert.equal(auto.files.mmproj, proj)
   assert.equal(auto.capabilities.vision, true)
   assert.equal(auto.suggested.vision, true)
+  assert.deepEqual(auto.autoMmprojCandidates, [proj])
   const explicit = inspectGgufFile(model, { mmprojPath: proj })
   assert.equal(explicit.autoDetectedMmproj, false)
   assert.equal(explicit.files.mmproj, proj)
   const disabled = inspectGgufFile(model, { autoDetectMmproj: false })
   assert.equal(disabled.files.mmproj, null)
   assert.equal(disabled.capabilities.vision, false)
+  assert.deepEqual(disabled.autoMmprojCandidates, [])
+
+  // 多候选按文件名排序返回全部；默认只取第一个，用户可在确认页更换
+  const proj2 = writeGguf(path.join(dir, 'z-mmproj.gguf'), mmproj())
+  const multi = inspectGgufFile(model)
+  assert.equal(multi.files.mmproj, proj)
+  assert.deepEqual(multi.autoMmprojCandidates, [proj, proj2])
+
+  // 符号链接被跳过并如实回报，不误判为「没有 mmproj 文件」
+  const link = path.join(dir, 'link-mmproj.gguf')
+  try {
+    fs.symlinkSync(proj, link)
+    const withLink = inspectGgufFile(model)
+    assert.ok(withLink.autoMmprojSkippedSymlinks.includes('link-mmproj.gguf'))
+    assert.deepEqual(withLink.autoMmprojCandidates, [proj, proj2])
+  } catch (error) {
+    if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error
+  }
 
   // 分片 mmproj 命名不被误认成投影文件
   const other = tmpDir(t)

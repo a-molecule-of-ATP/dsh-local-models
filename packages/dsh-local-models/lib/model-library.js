@@ -102,16 +102,22 @@ function detectSiblingMmproj(modelFile) {
     dir = path.dirname(modelFile)
     entries = fs.readdirSync(dir, { withFileTypes: true })
   } catch {
-    return null
+    return { candidates: [], skippedSymlinks: [] }
   }
   const candidates = []
+  const skippedSymlinks = []
   for (const entry of entries) {
     const base = entry.name
-    if (!entry.isFile() || !/\.gguf$/i.test(base) || !/mmproj/i.test(base) || shardParts(base)) continue
+    if (!/\.gguf$/i.test(base) || !/mmproj/i.test(base) || shardParts(base)) continue
+    if (entry.isSymbolicLink()) {
+      skippedSymlinks.push(base)
+      continue
+    }
+    if (!entry.isFile()) continue
     candidates.push(path.join(dir, base))
   }
   candidates.sort()
-  return candidates[0] || null
+  return { candidates, skippedSymlinks }
 }
 
 function inspectMmproj(mmprojPath) {
@@ -157,7 +163,8 @@ export function inspectGgufFile(modelPath, options = {}) {
   const explicitMmproj = options.mmprojPath ?? null
   const autoDetect = options.autoDetectMmproj !== false &&
     (explicitMmproj === null || String(explicitMmproj).trim().length === 0)
-  const mmprojCandidate = autoDetect ? detectSiblingMmproj(file) : explicitMmproj
+  const detection = autoDetect ? detectSiblingMmproj(file) : { candidates: [], skippedSymlinks: [] }
+  const mmprojCandidate = autoDetect ? (detection.candidates[0] || null) : explicitMmproj
   const mmproj = inspectMmproj(mmprojCandidate)
   const contextWindow = suggestImportContextWindow(capabilities.contextLength)
   const totalBytes = shards.files.reduce((sum, item) => {
@@ -168,6 +175,8 @@ export function inspectGgufFile(modelPath, options = {}) {
     kind: 'gguf',
     bytes: totalBytes,
     autoDetectedMmproj: autoDetect && mmproj !== null,
+    autoMmprojCandidates: detection.candidates,
+    autoMmprojSkippedSymlinks: detection.skippedSymlinks,
     files: {
       model: shards.primary,
       modelFiles: shards.files,
@@ -540,7 +549,10 @@ export async function importLocalGguf(input, options = {}) {
   const modelInput = typeof input.modelPath === 'string' ? input.modelPath : input.path
   if (typeof modelInput !== 'string' || modelInput.trim().length === 0) throw new Error('缺少 GGUF 文件路径')
   const mmprojInput = input.mmprojPath ?? input.mmproj ?? null
-  const inspection = inspectGgufFile(modelInput, { mmprojPath: mmprojInput })
+  const inspection = inspectGgufFile(modelInput, {
+    mmprojPath: mmprojInput,
+    autoDetectMmproj: input.autoDetectMmproj !== false,
+  })
   const destRoot = modelsRoot(options.destRoot)
   const parts = shardParts(inspection.files.model)
   const stem = parts ? parts.prefix : path.basename(inspection.files.model).replace(/\.gguf$/i, '')

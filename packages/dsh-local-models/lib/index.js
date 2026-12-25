@@ -237,7 +237,10 @@ export function apply(ctx, config) {
       }
       const file = input.path ?? input.modelPath
       if (typeof file !== 'string' || file.trim().length === 0) throw new Error('缺少 GGUF 文件路径')
-      const inspection = inspectGgufFile(file, { mmprojPath: input.mmprojPath ?? null })
+      const inspection = inspectGgufFile(file, {
+        mmprojPath: input.mmprojPath ?? null,
+        autoDetectMmproj: input.autoDetectMmproj !== false,
+      })
       return { ...inspection, kind: 'gguf', suggestedName: path.basename(inspection.files.model).replace(/-\d{5}-of-\d{5}\.gguf$/i, '').replace(/\.gguf$/i, '') }
     },
 
@@ -273,7 +276,11 @@ export function apply(ctx, config) {
       } else {
         const modelPath = input.path ?? input.modelPath
         if (typeof modelPath !== 'string' || modelPath.trim().length === 0) throw new Error('缺少 GGUF 文件路径')
-        result = await importLocalGguf({ modelPath, mmprojPath: input.mmprojPath ?? null }, common)
+        result = await importLocalGguf({
+          modelPath,
+          mmprojPath: input.mmprojPath ?? null,
+          autoDetectMmproj: input.autoDetectMmproj !== false,
+        }, common)
       }
       try {
         await this.saveModel(result.model)

@@ -766,9 +766,15 @@ const LOCAL_MODELS_MODULE = {
       let shardNote = ''
       if (shards.length > 0) {
         shards.sort((a, b) => Number(a.base.match(shardRe)[1]) - Number(b.base.match(shardRe)[1]))
-        chosen = shards[0]
-        const total = chosen.base.match(shardRe)[2]
-        shardNote = '分片模型已选第一片 ' + chosen.base + '（共 ' + Number(total) + ' 片，其余分片无需重复拖入）'
+        const first = shards[0]
+        const firstIndex = Number(first.base.match(shardRe)[1])
+        const total = Number(first.base.match(shardRe)[2])
+        const firstBase = first.base.replace(shardRe, (_, __, t) => '-00001-of-' + t + '.gguf')
+        const dirPart = first.path.slice(0, first.path.length - first.base.length)
+        chosen = { path: dirPart + firstBase, base: firstBase }
+        shardNote = firstIndex > 1
+          ? '拖入的是第 ' + firstIndex + ' 片，已定位同组第一片 ' + firstBase + '（共 ' + total + ' 片；检查时会核对全部分片是否完整）'
+          : '分片模型已选第一片 ' + firstBase + '（共 ' + total + ' 片，检查时会核对全部分片是否完整）'
       } else if (mains.length > 0) {
         chosen = mains[0]
         if (mains.length > 1) shardNote = '已选 ' + chosen.base + '，忽略其余 ' + (mains.length - 1) + ' 个 GGUF 文件'
@@ -1218,6 +1224,9 @@ const LOCAL_MODELS_MODULE = {
             : {}
           setData(normalizeState(payload.state))
           setOffline(false)
+          if (manual && !forceGpu) {
+            setMessage({ tone: 'success', text: '已刷新状态（显存探测处于节流窗口内，沿用最近一次实时结果）' })
+          }
         } catch (error) {
           if (!mountedRef.current) return
           if (silent) {
@@ -1752,6 +1761,8 @@ const LOCAL_MODELS_MODULE = {
           error: null,
           dropNote: null,
           autoNote: null,
+          mmprojTouched: false,
+          useAutoMmproj: false,
           result: null,
         })
         setImportOpen(true)
@@ -1792,14 +1803,24 @@ const LOCAL_MODELS_MODULE = {
         const defaultName = isOllama ? (asString(insp.ref) || asString(insp.name)) : (asString(insp.suggestedName) || defaultId)
         const profileId = capabilities.vision ? 'vision-ocr' : (capabilities.thinking === 'always' ? 'long-reason' : 'text-code')
         const ctx = suggested.contextWindow ? String(suggested.contextWindow) : '32768'
+        const useAutoMmproj = insp.autoDetectedMmproj === true && wizard && wizard.mmprojTouched !== true
+        const candidateCount = Array.isArray(insp.autoMmprojCandidates) ? insp.autoMmprojCandidates.length : 0
+        const autoNotes = []
+        if (useAutoMmproj) {
+          autoNotes.push('已自动探测同目录 mmproj 视觉投影文件：' + ((insp.files && insp.files.mmproj) || ''))
+          if (candidateCount > 1) autoNotes.push('同目录发现 ' + candidateCount + ' 个候选，默认取第一个；可在下方取消视觉或手动更换')
+        }
+        if (Array.isArray(insp.autoMmprojSkippedSymlinks) && insp.autoMmprojSkippedSymlinks.length > 0) {
+          autoNotes.push('同目录 mmproj 符号链接已跳过（不支持符号链接）：' + insp.autoMmprojSkippedSymlinks.join('、') + '；可手动选择普通文件')
+        }
         patchWizard({
           step: 2,
           inspection: insp,
           inspectBusy: false,
           error: null,
-          autoNote: insp.autoDetectedMmproj
-            ? '已自动探测同目录 mmproj 视觉投影文件：' + ((insp.files && insp.files.mmproj) || '')
-            : null,
+          useAutoMmproj,
+          autoMmprojPath: useAutoMmproj ? ((insp.files && insp.files.mmproj) || '') : '',
+          autoNote: autoNotes.length > 0 ? autoNotes.join('；') : null,
           form: { id: defaultId, name: defaultName, profileId, contextWindow: ctx, suggestedContext: ctx, suggestedMaxTokens: suggested.maxTokens || '' },
         })
       }
@@ -1811,11 +1832,19 @@ const LOCAL_MODELS_MODULE = {
           return
         }
         const mmprojPath = String(wizard && wizard.mmprojPath ? wizard.mmprojPath : '').trim()
-        patchWizard({ inspectBusy: true, error: null })
+        const norm = (value) => String(value || '').replace(/\\/g, '/').toLowerCase()
+        const known = (data && data.models ? data.models : []).find((item) => norm(item.gguf) === norm(path))
+        // 已「解除绑定」并关闭视觉的库内模型，重新检查时视为明确清空，不再自动探测填回。
+        const explicitOptOut = (wizard && wizard.mmprojTouched === true) ||
+          (!!known && known.vision !== true && !(known.raw && known.raw.mmproj))
+        const payload = mmprojPath
+          ? { kind: 'gguf', path, mmprojPath }
+          : { kind: 'gguf', path, autoDetectMmproj: explicitOptOut ? false : true }
+        patchWizard({ inspectBusy: true, error: null, mmprojTouched: explicitOptOut })
         try {
-          const payload = await call('models-inspect', mmprojPath ? { kind: 'gguf', path, mmprojPath } : { kind: 'gguf', path })
+          const res = await call('models-inspect', payload)
           if (!mountedRef.current) return
-          acceptInspection(payload.inspection)
+          acceptInspection(res.inspection)
         } catch (error) {
           if (!mountedRef.current) return
           patchWizard({ inspectBusy: false, error: describeError(error) })
@@ -1856,6 +1885,12 @@ const LOCAL_MODELS_MODULE = {
         }
         const name = String(form.name || '').trim()
         const profileId = form.profileId || undefined
+        const explicitPath = String(wizard.mmprojPath || '').trim()
+        let mmprojPath
+        if (wizard.mmprojTouched === true && explicitPath.length > 0) mmprojPath = explicitPath
+        else if (wizard.useAutoMmproj === true && wizard.autoMmprojPath) mmprojPath = wizard.autoMmprojPath
+        else if (wizard.mmprojTouched === true) mmprojPath = undefined
+        else mmprojPath = insp.files && insp.files.mmproj ? insp.files.mmproj : undefined
         const payload = insp.kind === 'ollama'
           ? {
               kind: 'ollama',
@@ -1867,7 +1902,8 @@ const LOCAL_MODELS_MODULE = {
           : {
               kind: 'gguf',
               path: insp.path || String(wizard.ggufPath || '').trim(),
-              mmprojPath: insp.files && insp.files.mmproj ? insp.files.mmproj : undefined,
+              mmprojPath,
+              autoDetectMmproj: false,
               id,
               name: name || undefined,
               profileId,
@@ -1894,6 +1930,31 @@ const LOCAL_MODELS_MODULE = {
           if (!mountedRef.current) return
           patchWizard({ importBusy: false, error: describeError(error) })
         }
+      }
+
+      const toggleAutoMmproj = (checked) => {
+        const cur = wizard
+        if (!cur) return
+        patchWizard({
+          useAutoMmproj: checked === true,
+          mmprojTouched: checked === true ? false : true,
+          mmprojPath: checked === true ? '' : (cur.mmprojPath || ''),
+          form: cur.form ? { ...cur.form, profileId: checked === true ? 'vision-ocr' : 'text-code' } : null,
+          error: null,
+        })
+      }
+
+      const pickStep2Mmproj = (file) => {
+        const picked = filePathOf(file)
+        const cur = wizard
+        if (!picked || !cur) return
+        patchWizard({
+          mmprojTouched: true,
+          useAutoMmproj: false,
+          mmprojPath: picked,
+          form: cur.form ? { ...cur.form, profileId: 'vision-ocr' } : null,
+          error: null,
+        })
       }
 
       const finishImport = () => {
@@ -3175,7 +3236,7 @@ const LOCAL_MODELS_MODULE = {
               patchWizard({ error: '无法读取所选文件的完整路径；请重试「浏览…」，或直接粘贴路径' })
               return
             }
-            patchWizard({ [field]: picked, error: null, dropNote: null, autoNote: null })
+            patchWizard({ [field]: picked, error: null, dropNote: null, autoNote: null, ...(field === 'mmprojPath' ? { mmprojTouched: true } : {}) })
           }
           const applyDroppedFiles = (fileList) => {
             const parsed = parseDroppedModelPaths(fileList, { ggufPath: w.ggufPath, mmprojPath: w.mmprojPath })
@@ -3183,7 +3244,14 @@ const LOCAL_MODELS_MODULE = {
               patchWizard({ error: parsed.error, dropNote: null, autoNote: null })
               return
             }
-            patchWizard({ ggufPath: parsed.ggufPath, mmprojPath: parsed.mmprojPath, dropNote: parsed.note || null, error: null, autoNote: null })
+            patchWizard({
+              ggufPath: parsed.ggufPath,
+              mmprojPath: parsed.mmprojPath,
+              dropNote: parsed.note || null,
+              error: null,
+              autoNote: null,
+              ...(parsed.mmprojPath !== w.mmprojPath ? { mmprojTouched: true } : {}),
+            })
           }
           const ggufPane = h(
             'div',
@@ -3241,8 +3309,8 @@ const LOCAL_MODELS_MODULE = {
                     type: 'text',
                     className: 'dsh-lm-input dsh-lm-grow',
                     value: w.mmprojPath,
-                    placeholder: '留空表示纯文本模型',
-                    onChange: (event) => patchWizard({ mmprojPath: event && event.target ? event.target.value : '', error: null, dropNote: null, autoNote: null }),
+                    placeholder: '留空则检查时自动探测同目录 mmproj*.gguf；明确清空后不会再自动填回',
+                    onChange: (event) => patchWizard({ mmprojPath: event && event.target ? event.target.value : '', error: null, dropNote: null, autoNote: null, mmprojTouched: true }),
                   }),
                   h(
                     'label',
@@ -3409,6 +3477,40 @@ const LOCAL_MODELS_MODULE = {
               '入库方式：自动（同盘硬链接不占额外空间；跨盘自动流式复制，大文件可能需要数分钟）。导入后文件由模型库管理，删除模型时可选择同时删除库内文件。',
             ),
             w.autoNote ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'import-auto-mmproj' }, w.autoNote) : null,
+            (insp.autoDetectedMmproj || (Array.isArray(insp.autoMmprojSkippedSymlinks) && insp.autoMmprojSkippedSymlinks.length > 0))
+              ? h(
+                  'div',
+                  { className: 'dsh-lm-row' },
+                  insp.autoDetectedMmproj
+                    ? h(
+                        'label',
+                        { className: 'dsh-lm-check' },
+                        h('input', {
+                          id: 'import-use-auto-mmproj',
+                          type: 'checkbox',
+                          checked: w.useAutoMmproj === true,
+                          disabled: busyWizard,
+                          onChange: (event) => toggleAutoMmproj(event && event.target && event.target.checked),
+                        }),
+                        h('span', null, '使用探测到的 mmproj（启用视觉；取消则按纯文本导入）'),
+                      )
+                    : h('span', { className: 'dsh-lm-muted' }, '未自动探测到可用的 mmproj 普通文件'),
+                  h('span', { className: 'dsh-lm-grow' }),
+                  h(
+                    'label',
+                    { className: 'dsh-lm-btn sm dsh-lm-file-btn' + (busyWizard ? ' is-disabled' : '') },
+                    w.mmprojTouched && w.mmprojPath ? '更换…' : '手动选择 mmproj…',
+                    h('input', {
+                      id: 'import-step2-mmproj-file',
+                      type: 'file',
+                      accept: '.gguf',
+                      className: 'dsh-lm-file-input',
+                      disabled: busyWizard,
+                      onChange: (event) => pickStep2Mmproj(event && event.target && event.target.files ? event.target.files[0] : null),
+                    }),
+                  ),
+                )
+              : null,
             w.error ? h('div', { className: 'dsh-lm-banner dsh-lm-banner-error', role: 'alert' }, w.error) : null,
             h(
               'div',
