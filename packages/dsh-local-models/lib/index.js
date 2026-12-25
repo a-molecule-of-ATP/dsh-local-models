@@ -148,11 +148,11 @@ export function apply(ctx, config) {
       if (model.vision === true && typeof model.mmproj === 'string' && model.mmproj.trim().length > 0) {
         try {
           if (!fs.existsSync(model.mmproj)) {
-            throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 后保存')
+            throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 或解除绑定后按纯文本使用')
           }
         } catch (error) {
           if (String(error?.message ?? '').includes('已绑定的 mmproj')) throw error
-          throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 后保存')
+          throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 或解除绑定后按纯文本使用')
         }
       }
       // 显存不足时直接拒绝启动，提示先降配；避免进程起来后刚加载权重就 OOM。

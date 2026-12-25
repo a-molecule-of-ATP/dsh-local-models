@@ -402,6 +402,7 @@ function makeSandbox() {
   const requires = []
   let confirmCalls = []
   let confirmResult = true
+  let clockOffset = 0
   const db = {
     engine: {
       path: 'D:/llama-poc/engine/llama-server.exe',
@@ -444,11 +445,17 @@ function makeSandbox() {
       confirmResult = value
       confirmCalls = []
     },
+    setClockOffset(value) {
+      clockOffset = value
+    },
   }
   function respond(payload, status = 200) {
     return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(payload) }
   }
   const sandbox = {
+    Date: class extends Date {
+      static now() { return super.now() + clockOffset }
+    },
     console: { log() {}, warn() {}, error() {} },
     setTimeout,
     clearTimeout,
@@ -2028,7 +2035,7 @@ test('mmproj 文件失效：标红且禁用启动/保存，重新选择后可保
   assert.ok(client.controls.requests.some((r) => r.route === 'start'))
 })
 
-test('显存实时性：聚焦/页面可见/手动刷新强制重探测 GPU；前后端超限与 mmproj 文案统一', async () => {
+test('显存实时性：聚焦/可见/手动刷新强制重探测并防抖；前后端超限与 mmproj 文案统一', async () => {
   const client = await bootClient()
   const tree = () => client.tree()
   const forceStates = () => client.controls.requests.filter((r) => r.route === 'state' && r.body && r.body.force === true)
@@ -2044,15 +2051,83 @@ test('显存实时性：聚焦/页面可见/手动刷新强制重探测 GPU；�
   client.sandbox.document.hidden = false
   client.sandbox.document.listeners.visibilitychange[0]()
   await flush()
-  assert.equal(forceStates().length, before + 2, '页面重新可见应强制刷新')
-
+  assert.equal(forceStates().length, before + 1, '短时内聚焦/可见连续触发应防抖')
   buttonByText(tree(), '刷新').props.onClick()
   await flush()
-  assert.ok(forceStates().length > before + 2, '手动刷新应强制刷新')
+  assert.equal(forceStates().length, before + 1, '短时内手动刷新也不重复强制探测')
+
+  client.controls.setClockOffset(5000)
+  client.sandbox.document.listeners.visibilitychange[0]()
+  await flush()
+  assert.equal(forceStates().length, before + 2, '超过防抖间隔后可见应强制刷新')
+
+  client.controls.setClockOffset(10000)
+  buttonByText(tree(), '刷新').props.onClick()
+  await flush()
+  assert.equal(forceStates().length, before + 3, '超过防抖间隔后手动刷新应强制刷新')
 
   const serverSource = fs.readFileSync(fileURLToPath(new URL('../lib/index.js', import.meta.url)), 'utf8')
   for (const label of ['显存不足，无法启动：预计需要', '当前空闲', '请降低上下文长度后重试', '已绑定的 mmproj 文件不存在（可能被删除或改名）']) {
     assert.ok(clientSource.includes(label), '客户端缺少统一文案：' + label)
     assert.ok(serverSource.includes(label), '后端缺少统一文案：' + label)
   }
+})
+
+test('部分保存失败：save-model 成功、save-settings 失败时提示部分失败并保留白名单草稿', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  await markAllDirty(client)
+  client.controls.failNext = { route: 'save-settings', kind: 'ok', message: '白名单写入失败' }
+  buttonIn(cardById(tree(), 'local-models-detail'), '启动').props.onClick()
+  await flush()
+  buttonIn(unsavedDialog(client), '保存并继续').props.onClick()
+  await flush()
+  assert.match(client.text(), /部分保存失败：上下文、高级模型设置已保存/)
+  assert.match(client.text(), /白名单写入失败/)
+  assert.equal(client.controls.db.models[0].contextWindow, 16384)
+  assert.match(roleText(tree(), 'whitelist-status'), /有未保存改动：白名单/)
+  assert.equal(client.controls.requests.filter((r) => r.route === 'start').length, 0)
+})
+
+test('mmproj 失效出口：解除绑定按纯文本使用；未启用视觉的历史失效绑定不拦截', async () => {
+  // 1) 历史绑定过但 vision=false：不禁用启动、不拦截保存
+  const legacy = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.models[0].vision = false
+      controls.db.models[0].mmprojExists = false
+    },
+  })
+  const t1 = () => legacy.tree()
+  assert.equal(buttonIn(cardById(t1(), 'local-models-detail'), '启动').props.disabled, false)
+  assert.ok(findAll(t1(), (n) => n.props && n.props['data-role'] === 'mmproj-missing-legacy'))
+  callChange(inputById(t1(), 'local-models-ctx-qwen3.5-4b'), '16384')
+  await flush()
+  buttonIn(cardById(t1(), 'local-models-detail'), '启动').props.onClick()
+  await flush()
+  buttonIn(unsavedDialog(legacy), '保存并继续').props.onClick()
+  await flush()
+  assert.equal(legacy.controls.db.models[0].contextWindow, 16384)
+  assert.ok(legacy.controls.requests.some((r) => r.route === 'start'))
+
+  // 2) vision=true 且 mmproj 失效：取消视觉绑定并清空 mmproj 后可保存并启动
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.models[0].mmprojExists = false
+    },
+  })
+  const tree = () => client.tree()
+  const adv = advancedEditor(tree())
+  adv.props.onChange({ ...adv.props.form, mmproj: '', vision: false })
+  await flush()
+  assert.match(roleText(tree(), 'whitelist-status'), /有未保存改动：高级模型设置/)
+  buttonIn(cardById(tree(), 'local-models-detail'), '启动').props.onClick()
+  await flush()
+  buttonIn(unsavedDialog(client), '保存并继续').props.onClick()
+  await flush()
+  const saved = client.controls.requests.filter((r) => r.route === 'save-model').at(-1)
+  assert.equal(saved.body.model.mmproj, null)
+  assert.equal(saved.body.model.vision, false)
+  assert.ok(client.controls.requests.some((r) => r.route === 'start'))
+  assert.match(clientSource, /解除绑定/)
+  assert.match(clientSource, /data-role': 'mmproj-invalid-legacy'/)
 })

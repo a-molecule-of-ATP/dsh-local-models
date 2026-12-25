@@ -33,6 +33,8 @@ const LOCAL_MODELS_MODULE = {
 
     const BRIDGE = '/api/dsh-local-models'
     const POLL_MS = 2000
+    // 聚焦/可见/手动刷新都会请求强制重探测 GPU，最短间隔防抖，避免快速切窗连续拉起 nvidia-smi。
+    const FORCE_PROBE_MIN_MS = 1500
     // fetch 没有默认超时：/state 给 15s，/start 要等引擎就绪（宿主最多等 120s）给 150s，其余 60s。
     const TIMEOUT_STATE_MS = 15000
     const TIMEOUT_START_MS = 150000
@@ -676,12 +678,13 @@ const LOCAL_MODELS_MODULE = {
       return JSON.stringify(form) !== JSON.stringify(advancedFormFor(model))
     }
 
-    /** 已绑定但文件丢失时，不允许把旧路径原样保存回去。 */
+    /** 仅当模型启用视觉时，已绑定但文件丢失的 mmproj 才强拦截；纯文本模型允许忽略旧绑定。 */
     function assertMmprojValid(model, patch) {
       const current = String((model.raw && model.raw.mmproj) || '')
       const next = patch && patch.mmproj !== undefined ? String(patch.mmproj || '') : current
-      if (model.mmprojExists === false && next === current && next.length > 0) {
-        throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 后保存')
+      const vision = patch && patch.vision !== undefined ? patch.vision === true : model.vision === true
+      if (vision && model.mmprojExists === false && next === current && next.length > 0) {
+        throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 或解除绑定后按纯文本使用')
       }
     }
 
@@ -1004,6 +1007,12 @@ const LOCAL_MODELS_MODULE = {
       const running = !!(model.runtime && model.runtime.state === 'running')
       const mmprojPath = String(form.mmproj || '').trim()
       const mmprojInvalid = mmprojPath.length > 0 && model.mmprojExists === false
+      const visionActiveInvalid = mmprojInvalid && form.vision === true
+      const onUnbindMmproj = () => {
+        setConfirmStop(false)
+        setFileNote('')
+        onChange({ ...form, mmproj: '', vision: false })
+      }
       const onPickMmproj = (event) => {
         const file = event && event.target && event.target.files ? event.target.files[0] : null
         const picked = filePathOf(file)
@@ -1040,7 +1049,7 @@ const LOCAL_MODELS_MODULE = {
             h(
               'div',
               { className: 'dsh-lm-row' },
-              h('span', { className: 'dsh-lm-muted dsh-lm-grow dsh-lm-path', title: mmprojPath || '未绑定' }, mmprojPath ? '已绑定：' + mmprojPath : '未绑定：当前模型不能勾选视觉模型'),
+              h('span', { className: 'dsh-lm-muted dsh-lm-grow dsh-lm-path', title: mmprojPath || '未绑定' }, mmprojPath ? (mmprojInvalid ? '绑定已失效：' + mmprojPath : '已绑定：' + mmprojPath) : '未绑定：当前模型不能勾选视觉模型'),
               h(
                 'label',
                 { className: 'dsh-lm-btn sm dsh-lm-file-btn' + (busyAny ? ' is-disabled' : '') },
@@ -1053,10 +1062,16 @@ const LOCAL_MODELS_MODULE = {
                   onChange: onPickMmproj,
                 }),
               ),
+              mmprojInvalid
+                ? uiButton('解除绑定', onUnbindMmproj, { small: true, disabled: busyAny, title: '解除失效的 mmproj 绑定并关闭视觉模型，按纯文本使用' })
+                : null,
             ),
             fileNote ? h('div', { className: 'dsh-lm-error-text' }, fileNote) : null,
-            mmprojInvalid
-              ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-invalid' }, '已绑定的 mmproj 文件不存在（可能被删除或改名），请点「更换…」重新选择；当前不能保存或启动视觉模型。')
+            visionActiveInvalid
+              ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-invalid' }, '已绑定的 mmproj 文件不存在（可能被删除或改名），请点「更换…」重新选择，或「解除绑定」按纯文本使用。')
+              : null,
+            mmprojInvalid && !form.vision
+              ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'mmproj-invalid-legacy' }, '历史绑定的 mmproj 文件已失效；当前未启用视觉，不影响纯文本使用，可点「解除绑定」清理。')
               : null,
             form.vision && !mmprojPath ? h('div', { className: 'dsh-lm-warn-text' }, '视觉模型缺少 mmproj：请先选择文件，或取消勾选视觉模型。') : null,
           ),
@@ -1090,8 +1105,8 @@ const LOCAL_MODELS_MODULE = {
             submit()
           }, {
             variant: running && confirmStop ? 'danger' : 'primary',
-            disabled: busyAny || mmprojInvalid,
-            title: mmprojInvalid ? '已绑定的 mmproj 文件不存在，请先重新选择' : (running ? '保存会先停止正在运行的模型' : undefined),
+            disabled: busyAny || visionActiveInvalid,
+            title: visionActiveInvalid ? '已绑定的 mmproj 文件不存在，请更换或解除绑定' : (running ? '保存会先停止正在运行的模型' : undefined),
           }),
           confirmStop
             ? uiButton('取消', () => setConfirmStop(false), { disabled: busyAny })
@@ -1142,13 +1157,19 @@ const LOCAL_MODELS_MODULE = {
       const engineDirtyRef = React.useRef(false)
       const autoStartDirtyRef = React.useRef(false)
       const speedRef = React.useRef(null)
+      const lastForceAtRef = React.useRef(0)
       useDropOutsideClick(openMenu, setOpenMenu)
 
       const loadState = React.useCallback(async (options) => {
         const opts = options || {}
         const silent = opts.silent === true
         const manual = opts.manual === true
-        const forceGpu = opts.force === true || manual
+        let forceGpu = opts.force === true || manual
+        if (forceGpu) {
+          const now = Date.now()
+          if (now - lastForceAtRef.current < FORCE_PROBE_MIN_MS) forceGpu = false
+          else lastForceAtRef.current = now
+        }
         if (manual) {
           if (busyRef.current !== null) return
           busyRef.current = 'reload'
@@ -1374,49 +1395,58 @@ const LOCAL_MODELS_MODULE = {
       }
       const saveUnsavedNow = async () => {
         const model = selectedModel
-        if (!model) return
-        if (!model.id) throw new Error('模型缺少 id，无法保存')
-        const kinds = dirtyKindsFor(model)
-        const ctxDirty = kinds.indexOf('上下文') >= 0
-        const advDirty = kinds.indexOf('高级模型设置') >= 0
-        const advPatch = advDirty ? advancedPatchFromForm(advFormOf(model)) : null
-        // 即使只改了上下文/白名单，已绑定 mmproj 失效时也不允许把旧路径原样保存回去。
-        assertMmprojValid(model, advPatch)
-        let ctxValue = model.contextWindow
-        if (ctxDirty) {
-          const text = ctxDraftText(model).trim()
-          const value = Number(text)
-          if (text === '' || !Number.isInteger(value) || value <= 0) throw new Error('上下文长度需为正整数，无法保存并继续')
-          ctxValue = value
-        }
-        if (ctxDirty || advDirty) {
-          let merged = modelForSave(model.raw, model.id, ctxValue)
-          if (advDirty) {
-            const patch = advPatch
-            if (patch.vision && !patch.mmproj) throw new Error('视觉模型需要 mmproj 文件，无法保存并继续')
-            merged = { ...merged, ...patch }
+        const savedParts = []
+        try {
+          if (!model) return
+          if (!model.id) throw new Error('模型缺少 id，无法保存')
+          const kinds = dirtyKindsFor(model)
+          const ctxDirty = kinds.indexOf('上下文') >= 0
+          const advDirty = kinds.indexOf('高级模型设置') >= 0
+          const advPatch = advDirty ? advancedPatchFromForm(advFormOf(model)) : null
+          // 启用视觉时，已绑定 mmproj 文件失效不允许把旧路径原样保存回去；纯文本模型不受影响。
+          assertMmprojValid(model, advPatch)
+          let ctxValue = model.contextWindow
+          if (ctxDirty) {
+            const text = ctxDraftText(model).trim()
+            const value = Number(text)
+            if (text === '' || !Number.isInteger(value) || value <= 0) throw new Error('上下文长度需为正整数，无法保存并继续')
+            ctxValue = value
           }
-          await call('save-model', { model: merged })
-          if (mountedRef.current) {
-            if (ctxDirty) setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(ctxValue) }))
+          if (ctxDirty || advDirty) {
+            let merged = modelForSave(model.raw, model.id, ctxValue)
             if (advDirty) {
-              setAdvForms((prev) => {
-                if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
-                const next = { ...prev }
-                delete next[model.key]
-                return next
-              })
+              const patch = advPatch
+              if (patch.vision && !patch.mmproj) throw new Error('视觉模型需要 mmproj 文件，无法保存并继续')
+              merged = { ...merged, ...patch }
+            }
+            await call('save-model', { model: merged })
+            if (ctxDirty) savedParts.push('上下文')
+            if (advDirty) savedParts.push('高级模型设置')
+            if (mountedRef.current) {
+              if (ctxDirty) setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(ctxValue) }))
+              if (advDirty) {
+                setAdvForms((prev) => {
+                  if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
+                  const next = { ...prev }
+                  delete next[model.key]
+                  return next
+                })
+              }
             }
           }
-        }
-        if (kinds.indexOf('白名单') >= 0 && wlModelId) {
-          if (wlDraft.allow.length === 0) throw new Error('至少保留一个工具')
-          const payload = { allow: [...wlDraft.allow], keepMeta: [...wlDraft.keepMeta] }
-          await call('save-settings', { toolProfiles: { [wlModelId]: payload } })
-          if (mountedRef.current) {
-            setWlDrafts((prev) => ({ ...prev, [wlModelId]: { allow: payload.allow, keepMeta: payload.keepMeta, dirty: false } }))
-            setSavedAt((prev) => ({ ...prev, [wlModelId]: nowClock() }))
+          if (kinds.indexOf('白名单') >= 0 && wlModelId) {
+            if (wlDraft.allow.length === 0) throw new Error('至少保留一个工具')
+            const payload = { allow: [...wlDraft.allow], keepMeta: [...wlDraft.keepMeta] }
+            await call('save-settings', { toolProfiles: { [wlModelId]: payload } })
+            savedParts.push('白名单')
+            if (mountedRef.current) {
+              setWlDrafts((prev) => ({ ...prev, [wlModelId]: { allow: payload.allow, keepMeta: payload.keepMeta, dirty: false } }))
+              setSavedAt((prev) => ({ ...prev, [wlModelId]: nowClock() }))
+            }
           }
+        } catch (error) {
+          if (error && typeof error === 'object') error.__savedParts = savedParts
+          throw error
         }
       }
       const guardAction = (label, action) => {
@@ -1451,7 +1481,12 @@ const LOCAL_MODELS_MODULE = {
               await loadState({ silent: true })
             }
           } catch (error) {
-            if (mountedRef.current) setMessage({ tone: 'error', text: describeError(error) })
+            const parts = Array.isArray(error && error.__savedParts) ? error.__savedParts : []
+            const text = parts.length > 0
+              ? '部分保存失败：' + parts.join('、') + '已保存；' + describeError(error) + '。其余改动仍保留，请重试。'
+              : describeError(error)
+            if (mountedRef.current) setMessage({ tone: 'error', text })
+            if (mountedRef.current) await loadState({ silent: true })
             if (busyRef.current === 'unsaved-save') {
               busyRef.current = null
               if (mountedRef.current) setBusy(null)
@@ -2035,12 +2070,13 @@ const LOCAL_MODELS_MODULE = {
         const changed = draft.trim() !== configuredText
         const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
         const fitsFalse = !!(model.budget && model.budget.fits === false)
-        const mmprojMissing = !!(model.mmprojExists === false && model.raw && model.raw.mmproj)
+        const mmprojMissing = !!(model.vision === true && model.mmprojExists === false && model.raw && model.raw.mmproj)
+        const legacyMmprojMissing = !!(model.vision !== true && model.mmprojExists === false && model.raw && model.raw.mmproj)
         const canStop = runtime.state !== 'stopped' && runtime.state !== 'stopping'
         const startTitle = fitsFalse
           ? overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB)
           : mmprojMissing
-            ? '已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 后保存'
+            ? '已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 或解除绑定后按纯文本使用'
             : (dirtyKindsFor(model).length > 0 ? '有未保存改动，启动前会询问是否保存' : undefined)
         const runtimeBits = []
         if (runtime.port !== null) runtimeBits.push('端口 ' + runtime.port)
@@ -2124,7 +2160,10 @@ const LOCAL_MODELS_MODULE = {
             ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'budget-over' }, overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB) + ' 可点击上方建议上下文降低占用后保存，或换更小模型。')
             : null,
           mmprojMissing
-            ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-missing' }, '已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 后保存。')
+            ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-missing' }, '已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 或解除绑定后按纯文本使用。')
+            : null,
+          legacyMmprojMissing
+            ? h('div', { className: 'dsh-lm-muted', 'data-role': 'mmproj-missing-legacy' }, '历史绑定的 mmproj 文件已失效；当前未启用视觉，不影响纯文本使用，可在高级设置解除绑定。')
             : null,
           h(
             'div',
