@@ -11,6 +11,7 @@ import { createSupervisor } from './supervisor.js'
 import { listEngineBackends } from './engine-plans.js'
 import { createEngineManager } from './engine-manager.js'
 import { runtimeRoot } from './engine-install.js'
+import { ERROR_CODES, ERROR_TEMPLATES, localModelsError } from './error-codes.js'
 import {
   importLocalGguf,
   importOllamaModel,
@@ -110,6 +111,8 @@ export function apply(ctx, config) {
       const basis = budgetBasis(gpu, runningModel ?? null)
       return {
         version: 1,
+        errorCodes: ERROR_CODES,
+        errorTemplates: ERROR_TEMPLATES,
         engine: {
           path: enginePath,
           exists: engineExists,
@@ -146,22 +149,22 @@ export function apply(ctx, config) {
       const model = findModel(id)
       if (!model) throw new Error(`没有这个模型：${id}`)
       if (model.vision === true && typeof model.mmproj === 'string' && model.mmproj.trim().length > 0) {
+        let exists = false
         try {
-          if (!fs.existsSync(model.mmproj)) {
-            throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 或解除绑定后按纯文本使用')
-          }
-        } catch (error) {
-          if (String(error?.message ?? '').includes('已绑定的 mmproj')) throw error
-          throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 或解除绑定后按纯文本使用')
+          exists = fs.existsSync(model.mmproj)
+        } catch {
+          exists = false
         }
+        if (!exists) throw localModelsError(ERROR_CODES.MMPROJ_MISSING)
       }
       // 显存不足时直接拒绝启动，提示先降配；避免进程起来后刚加载权重就 OOM。
       const basis = budgetBasis(await detectGpu({ force: true }), null)
       const estimate = estimateModelVram(model, basis.gpu)
       if (estimate.fits === false) {
-        throw new Error(
-          `显存不足，无法启动：预计需要 ${estimate.estimatedMiB} MiB，当前空闲 ${estimate.freeMiB} MiB；请降低上下文长度后重试`,
-        )
+        throw localModelsError(ERROR_CODES.VRAM_INSUFFICIENT, {
+          estimatedMiB: estimate.estimatedMiB,
+          freeMiB: estimate.freeMiB,
+        })
       }
       await stopOtherModels(id)
       lastUsed.set(id, Date.now())

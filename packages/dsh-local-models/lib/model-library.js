@@ -94,6 +94,26 @@ function collectShards(primary) {
   }
 }
 
+/** 在主 GGUF 同目录自动探测 mmproj*.gguf（只认普通文件，跳过符号链接与分片）。 */
+function detectSiblingMmproj(modelFile) {
+  let entries
+  let dir
+  try {
+    dir = path.dirname(modelFile)
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return null
+  }
+  const candidates = []
+  for (const entry of entries) {
+    const base = entry.name
+    if (!entry.isFile() || !/\.gguf$/i.test(base) || !/mmproj/i.test(base) || shardParts(base)) continue
+    candidates.push(path.join(dir, base))
+  }
+  candidates.sort()
+  return candidates[0] || null
+}
+
 function inspectMmproj(mmprojPath) {
   if (mmprojPath === undefined || mmprojPath === null || String(mmprojPath).trim() === '') return null
   const { file, stat } = requireRegularFile(mmprojPath, 'mmproj 文件')
@@ -134,7 +154,11 @@ export function inspectGgufFile(modelPath, options = {}) {
     throw new Error(`GGUF 文件无效：${errorText(error)}`)
   }
   const capabilities = deriveGgufCapabilities(metadata)
-  const mmproj = inspectMmproj(options.mmprojPath ?? null)
+  const explicitMmproj = options.mmprojPath ?? null
+  const autoDetect = options.autoDetectMmproj !== false &&
+    (explicitMmproj === null || String(explicitMmproj).trim().length === 0)
+  const mmprojCandidate = autoDetect ? detectSiblingMmproj(file) : explicitMmproj
+  const mmproj = inspectMmproj(mmprojCandidate)
   const contextWindow = suggestImportContextWindow(capabilities.contextLength)
   const totalBytes = shards.files.reduce((sum, item) => {
     try { return sum + fs.statSync(item).size } catch { return sum }
@@ -143,6 +167,7 @@ export function inspectGgufFile(modelPath, options = {}) {
     path: file,
     kind: 'gguf',
     bytes: totalBytes,
+    autoDetectedMmproj: autoDetect && mmproj !== null,
     files: {
       model: shards.primary,
       modelFiles: shards.files,

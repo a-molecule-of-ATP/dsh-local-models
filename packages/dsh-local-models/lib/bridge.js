@@ -147,7 +147,12 @@ export function createBridgeRoutes(manager) {
         const data = await fn(read.value)
         writeJson(res, 200, { ok: true, ...(data ?? {}) })
       } catch (error) {
-        writeJson(res, 200, { ok: false, error: String(error?.message ?? error) })
+        const payload = { ok: false, error: String(error?.message ?? error) }
+        if (error && typeof error.code === 'string' && error.code.length > 0) {
+          payload.code = error.code
+          payload.params = error.params && typeof error.params === 'object' ? error.params : {}
+        }
+        writeJson(res, 200, payload)
       }
     },
   }))

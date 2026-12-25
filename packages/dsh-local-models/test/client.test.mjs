@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
+import { ERROR_CODES, ERROR_TEMPLATES, formatErrorMessage } from '../lib/error-codes.js'
 
 const CLIENT_PATH = fileURLToPath(new URL('../client.js', import.meta.url))
 const clientSource = fs.readFileSync(CLIENT_PATH, 'utf8')
@@ -380,6 +381,8 @@ function sampleModel(id, name, extra = {}) {
 function serializeState(db) {
   return {
     version: 1,
+    errorCodes: ERROR_CODES,
+    errorTemplates: ERROR_TEMPLATES,
     engine: db.engine,
     gpu: db.gpu,
     idleMinutes: db.idleMinutes,
@@ -438,6 +441,7 @@ function makeSandbox() {
     requires,
     failNext: null,
     rawStateBody: null,
+    autoMmproj: null,
     get confirmCalls() {
       return confirmCalls
     },
@@ -607,15 +611,18 @@ function makeSandbox() {
         if (!isOllama && (!body.path || !String(body.path).length)) return respond({ ok: false, error: '缺少 GGUF 文件路径' })
         const suggested = isOllama
           ? { contextWindow: 32768, maxTokens: 4096, vision: true, thinking: 'toggle' }
-          : { contextWindow: 16384, maxTokens: 4096, vision: false, thinking: 'toggle' }
+          : { contextWindow: 16384, maxTokens: 4096, vision: !!(body.mmprojPath || (controls.autoMmproj && !body.mmprojPath)), thinking: 'toggle' }
+        const detectedMmproj = !isOllama && !body.mmprojPath && controls.autoMmproj ? controls.autoMmproj : null
+        const effectiveMmproj = body.mmprojPath || detectedMmproj
         const inspection = {
           path: isOllama ? 'C:/ollama/blob' : body.path,
           kind: isOllama ? 'ollama' : 'gguf',
           bytes: isOllama ? 2600000000 : 123456789,
-          files: { model: isOllama ? 'C:/ollama/blob' : body.path, modelFiles: [body.path], mmproj: body.mmprojPath || null },
+          autoDetectedMmproj: !!detectedMmproj,
+          files: { model: isOllama ? 'C:/ollama/blob' : body.path, modelFiles: [body.path], mmproj: effectiveMmproj || null },
           shard: { sharded: false, count: 1, index: 1 },
           metadata: { architecture: isOllama ? 'qwen35' : 'llama', name: 'demo', contextLength: 131072, blockCount: 32, embeddingLength: 4096, fileBytes: 123456789 },
-          capabilities: { chatTemplate: true, thinking: 'toggle', reasoning: true, reasoningContent: false, toolCall: true, vision: isOllama, projectorType: isOllama ? 'clip' : null },
+          capabilities: { chatTemplate: true, thinking: 'toggle', reasoning: true, reasoningContent: false, toolCall: true, vision: isOllama || !!effectiveMmproj, projectorType: isOllama || effectiveMmproj ? 'clip' : null },
           mmproj: null,
           suggested,
         }
@@ -1842,8 +1849,8 @@ test('显存超限：模型卡片有「超限」标识，详情显示警告且�
   assert.match(textOf(tile), /超限/)
   assert.equal(tile.props.className.includes('is-over'), true)
   const detail = cardById(tree(), 'local-models-detail')
-  assert.match(textOf(detail), /显存不足，无法启动/)
-  assert.match(textOf(findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-over')[0]), /请降低上下文长度后重试/)
+  const expected = formatErrorMessage(ERROR_CODES.VRAM_INSUFFICIENT, { estimatedMiB: 9000, freeMiB: 7412 })
+  assert.ok(textOf(findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-over')[0]).startsWith(expected))
   assert.equal(buttonIn(detail, '启动').props.disabled, true)
 })
 
@@ -1866,6 +1873,26 @@ test('导入向导：浏览文件与拖拽自动填路径（GGUF / mmproj 分流
   await flush()
   assert.equal(inputById(tree(), 'import-gguf-path').props.value, 'D:/models/drop-model.gguf')
   assert.equal(inputById(tree(), 'import-mmproj-path').props.value, 'D:/models/mmproj-drop.gguf')
+})
+
+test('导入向导：检查时后端自动探测同目录 mmproj，确认页显示提示并随导入提交', async () => {
+  const client = await bootClient({ beforeLoad({ controls }) { controls.autoMmproj = 'D:/models/demo-mmproj.gguf' } })
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard')[0]
+  findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0].props.onClick()
+  await flush()
+  callChange(inputById(tree(), 'import-gguf-path'), 'D:/models/demo-7b.gguf')
+  await flush()
+  buttonIn(dialog(), '检查文件').props.onClick()
+  await flush()
+  const note = findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-auto-mmproj')[0]
+  assert.ok(note, '确认页应显示同目录自动探测提示')
+  assert.match(textOf(note), /D:\/models\/demo-mmproj\.gguf/)
+  assert.match(textOf(dialog()), /视觉/)
+  buttonIn(dialog(), '开始导入').props.onClick()
+  await flush()
+  const importReq = client.controls.requests.filter((r) => r.route === 'models-import').at(-1)
+  assert.equal(importReq.body.mmprojPath, 'D:/models/demo-mmproj.gguf')
 })
 
 test('高级设置：mmproj 绑定与视觉勾选/运行中保存确认（静态契约）', () => {
@@ -2066,11 +2093,14 @@ test('显存实时性：聚焦/可见/手动刷新强制重探测并防抖；前
   await flush()
   assert.equal(forceStates().length, before + 3, '超过防抖间隔后手动刷新应强制刷新')
 
+  // 文案由 lib/error-codes.js 单一来源维护，客户端按错误码套用 /state 下发的模板。
   const serverSource = fs.readFileSync(fileURLToPath(new URL('../lib/index.js', import.meta.url)), 'utf8')
-  for (const label of ['显存不足，无法启动：预计需要', '当前空闲', '请降低上下文长度后重试', '已绑定的 mmproj 文件不存在（可能被删除或改名）']) {
-    assert.ok(clientSource.includes(label), '客户端缺少统一文案：' + label)
-    assert.ok(serverSource.includes(label), '后端缺少统一文案：' + label)
-  }
+  assert.ok(clientSource.includes('ERROR_CODES.VRAM_INSUFFICIENT'))
+  assert.ok(clientSource.includes('ERROR_CODES.MMPROJ_MISSING'))
+  assert.ok(serverSource.includes('ERROR_CODES.VRAM_INSUFFICIENT'))
+  assert.ok(serverSource.includes('ERROR_CODES.MMPROJ_MISSING'))
+  assert.match(clientSource, /serverErrorText\(ERROR_CODES\.MMPROJ_MISSING\)/)
+  assert.match(clientSource, /attachErrorInfo/)
 })
 
 test('部分保存失败：save-model 成功、save-settings 失败时提示部分失败并保留白名单草稿', async () => {

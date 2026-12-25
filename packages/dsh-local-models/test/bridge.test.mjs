@@ -4,6 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { loadLib } from './helpers.mjs'
+import { ERROR_CODES, formatErrorMessage } from '../lib/error-codes.js'
 
 const bridge = await loadLib('bridge.js')
 const { BRIDGE_PREFIX, isBridgeRequestAllowed, createBridgeHandlers } = bridge
@@ -538,4 +539,37 @@ test('createBridgeHandlers：engine-install 必须 confirm:true，缺确认不�
     await assert.rejects(() => handlers['engine-install'](payload), /confirm: true/)
   }
   assert.equal(calls.length, 0, '未确认不应触发下载任务')
+})
+
+test('createBridgeRoutes HTTP：带 code 的错误透传 code / params，文案由共享模板生成', { skip: !createBridgeRoutes && '当前 lib/bridge.js 未导出 createBridgeRoutes', timeout: 15000 }, async () => {
+  const { localModelsError } = await import('../lib/error-codes.js')
+  const params = { estimatedMiB: 9000, freeMiB: 7412 }
+  const manager = {
+    start: async () => { throw localModelsError(ERROR_CODES.VRAM_INSUFFICIENT, params) },
+    stop: async () => { throw localModelsError(ERROR_CODES.MMPROJ_MISSING) },
+  }
+  const routes = createBridgeRoutes(manager)
+  const server = http.createServer((request, response) => {
+    const route = routes.find((item) => item.path === request.url.split('?')[0])
+    if (!route) { response.statusCode = 404; response.end(); return }
+    route.handler(request, response)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`
+    const startRes = await fetch(`${base}${BRIDGE_PREFIX}/start`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"id":"demo"}' })
+    const start = await startRes.json()
+    assert.equal(start.ok, false)
+    assert.equal(start.code, ERROR_CODES.VRAM_INSUFFICIENT)
+    assert.deepEqual(start.params, params)
+    assert.equal(start.error, formatErrorMessage(ERROR_CODES.VRAM_INSUFFICIENT, params))
+
+    const stopRes = await fetch(`${base}${BRIDGE_PREFIX}/stop`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    const stop = await stopRes.json()
+    assert.equal(stop.ok, false)
+    assert.equal(stop.code, ERROR_CODES.MMPROJ_MISSING)
+    assert.equal(stop.error, formatErrorMessage(ERROR_CODES.MMPROJ_MISSING))
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
 })

@@ -32,6 +32,19 @@ const LOCAL_MODELS_MODULE = {
     const h = React.createElement
 
     const BRIDGE = '/api/dsh-local-models'
+    // 与 lib/error-codes.js 的错误码一致；文案模板由 /state 下发，只在此处留兜底。
+    const ERROR_CODES = {
+      VRAM_INSUFFICIENT: 'VRAM_INSUFFICIENT',
+      MMPROJ_MISSING: 'MMPROJ_MISSING',
+    }
+    let errorTemplates = {}
+    function formatTemplate(template, params) {
+      if (typeof template !== 'string') return ''
+      return template.replace(/\{(\w+)\}/g, (_, key) => String((params && params[key]) ?? ''))
+    }
+    function serverErrorText(code, params) {
+      return formatTemplate(errorTemplates[code], params)
+    }
     const POLL_MS = 2000
     // 聚焦/可见/手动刷新都会请求强制重探测 GPU，最短间隔防抖，避免快速切窗连续拉起 nvidia-smi。
     const FORCE_PROBE_MIN_MS = 1500
@@ -278,6 +291,10 @@ const LOCAL_MODELS_MODULE = {
 `
 
     function describeError(error) {
+      if (error && error.code) {
+        const text = serverErrorText(error.code, error.params)
+        if (text) return text
+      }
       if (error && typeof error.message === 'string' && error.message) return error.message
       if (typeof error === 'string' && error) return error
       return '未知错误'
@@ -333,19 +350,28 @@ const LOCAL_MODELS_MODULE = {
             payload = null
           }
         }
+        const attachErrorInfo = (error) => {
+          if (payload && typeof payload.code === 'string' && payload.code.length > 0) {
+            error.code = payload.code
+            error.params = payload.params && typeof payload.params === 'object' ? payload.params : {}
+          }
+          return error
+        }
         if (!response.ok) {
           const detail =
             payload && typeof payload.error === 'string' && payload.error
               ? payload.error
               : 'HTTP ' + response.status
-          throw new Error(detail)
+          throw attachErrorInfo(new Error(detail))
         }
         if (!payload || typeof payload !== 'object') {
           throw new Error('接口返回了无法解析的数据（' + route + '）')
         }
         if (payload.ok === false) {
-          throw new Error(
-            typeof payload.error === 'string' && payload.error ? payload.error : '操作失败（' + route + '）',
+          throw attachErrorInfo(
+            new Error(
+              typeof payload.error === 'string' && payload.error ? payload.error : '操作失败（' + route + '）',
+            ),
           )
         }
         return payload
@@ -684,7 +710,7 @@ const LOCAL_MODELS_MODULE = {
       const next = patch && patch.mmproj !== undefined ? String(patch.mmproj || '') : current
       const vision = patch && patch.vision !== undefined ? patch.vision === true : model.vision === true
       if (vision && model.mmprojExists === false && next === current && next.length > 0) {
-        throw new Error('已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 或解除绑定后按纯文本使用')
+        throw new Error(mmprojMissingMessage())
       }
     }
 
@@ -703,9 +729,13 @@ const LOCAL_MODELS_MODULE = {
       return ''
     }
 
-    /** 与后端 lib/index.js start() 的文案保持一致。 */
+    /** 与后端 start() 共用 lib/error-codes.js 的错误码与文案模板（由 /state 下发）。 */
     function overBudgetMessage(estimatedMiB, freeMiB) {
-      return '显存不足，无法启动：预计需要 ' + estimatedMiB + ' MiB，当前空闲 ' + freeMiB + ' MiB；请降低上下文长度后重试'
+      return serverErrorText(ERROR_CODES.VRAM_INSUFFICIENT, { estimatedMiB, freeMiB }) ||
+        '显存不足，无法启动（预计 ' + estimatedMiB + ' MiB，当前空闲 ' + freeMiB + ' MiB）'
+    }
+    function mmprojMissingMessage() {
+      return serverErrorText(ERROR_CODES.MMPROJ_MISSING) || '已绑定的 mmproj 文件不存在，请更换或解除绑定'
     }
 
     /** 拖拽文件分流：非 .gguf 忽略，mmproj 单独取，分片只取第一片。 */
@@ -1068,7 +1098,7 @@ const LOCAL_MODELS_MODULE = {
             ),
             fileNote ? h('div', { className: 'dsh-lm-error-text' }, fileNote) : null,
             visionActiveInvalid
-              ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-invalid' }, '已绑定的 mmproj 文件不存在（可能被删除或改名），请点「更换…」重新选择，或「解除绑定」按纯文本使用。')
+              ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-invalid' }, mmprojMissingMessage())
               : null,
             mmprojInvalid && !form.vision
               ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'mmproj-invalid-legacy' }, '历史绑定的 mmproj 文件已失效；当前未启用视觉，不影响纯文本使用，可点「解除绑定」清理。')
@@ -1106,7 +1136,7 @@ const LOCAL_MODELS_MODULE = {
           }, {
             variant: running && confirmStop ? 'danger' : 'primary',
             disabled: busyAny || visionActiveInvalid,
-            title: visionActiveInvalid ? '已绑定的 mmproj 文件不存在，请更换或解除绑定' : (running ? '保存会先停止正在运行的模型' : undefined),
+            title: visionActiveInvalid ? mmprojMissingMessage() : (running ? '保存会先停止正在运行的模型' : undefined),
           }),
           confirmStop
             ? uiButton('取消', () => setConfirmStop(false), { disabled: busyAny })
@@ -1183,6 +1213,9 @@ const LOCAL_MODELS_MODULE = {
             throw new Error('接口返回缺少 state 字段')
           }
           if (seq !== seqRef.current) return
+          errorTemplates = payload.state.errorTemplates && typeof payload.state.errorTemplates === 'object'
+            ? payload.state.errorTemplates
+            : {}
           setData(normalizeState(payload.state))
           setOffline(false)
         } catch (error) {
@@ -1718,6 +1751,7 @@ const LOCAL_MODELS_MODULE = {
           importBusy: false,
           error: null,
           dropNote: null,
+          autoNote: null,
           result: null,
         })
         setImportOpen(true)
@@ -1763,6 +1797,9 @@ const LOCAL_MODELS_MODULE = {
           inspection: insp,
           inspectBusy: false,
           error: null,
+          autoNote: insp.autoDetectedMmproj
+            ? '已自动探测同目录 mmproj 视觉投影文件：' + ((insp.files && insp.files.mmproj) || '')
+            : null,
           form: { id: defaultId, name: defaultName, profileId, contextWindow: ctx, suggestedContext: ctx, suggestedMaxTokens: suggested.maxTokens || '' },
         })
       }
@@ -2076,7 +2113,7 @@ const LOCAL_MODELS_MODULE = {
         const startTitle = fitsFalse
           ? overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB)
           : mmprojMissing
-            ? '已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 或解除绑定后按纯文本使用'
+            ? mmprojMissingMessage()
             : (dirtyKindsFor(model).length > 0 ? '有未保存改动，启动前会询问是否保存' : undefined)
         const runtimeBits = []
         if (runtime.port !== null) runtimeBits.push('端口 ' + runtime.port)
@@ -2160,7 +2197,7 @@ const LOCAL_MODELS_MODULE = {
             ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'budget-over' }, overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB) + ' 可点击上方建议上下文降低占用后保存，或换更小模型。')
             : null,
           mmprojMissing
-            ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-missing' }, '已绑定的 mmproj 文件不存在（可能被删除或改名），请重新选择 mmproj 或解除绑定后按纯文本使用。')
+            ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-missing' }, mmprojMissingMessage())
             : null,
           legacyMmprojMissing
             ? h('div', { className: 'dsh-lm-muted', 'data-role': 'mmproj-missing-legacy' }, '历史绑定的 mmproj 文件已失效；当前未启用视觉，不影响纯文本使用，可在高级设置解除绑定。')
@@ -3138,15 +3175,15 @@ const LOCAL_MODELS_MODULE = {
               patchWizard({ error: '无法读取所选文件的完整路径；请重试「浏览…」，或直接粘贴路径' })
               return
             }
-            patchWizard({ [field]: picked, error: null, dropNote: null })
+            patchWizard({ [field]: picked, error: null, dropNote: null, autoNote: null })
           }
           const applyDroppedFiles = (fileList) => {
             const parsed = parseDroppedModelPaths(fileList, { ggufPath: w.ggufPath, mmprojPath: w.mmprojPath })
             if (parsed.error) {
-              patchWizard({ error: parsed.error, dropNote: null })
+              patchWizard({ error: parsed.error, dropNote: null, autoNote: null })
               return
             }
-            patchWizard({ ggufPath: parsed.ggufPath, mmprojPath: parsed.mmprojPath, dropNote: parsed.note || null, error: null })
+            patchWizard({ ggufPath: parsed.ggufPath, mmprojPath: parsed.mmprojPath, dropNote: parsed.note || null, error: null, autoNote: null })
           }
           const ggufPane = h(
             'div',
@@ -3162,7 +3199,7 @@ const LOCAL_MODELS_MODULE = {
                   applyDroppedFiles(event && event.dataTransfer ? event.dataTransfer.files : null)
                 },
               },
-              h('div', { className: 'dsh-lm-muted' }, '把 GGUF 文件（或 mmproj 视觉投影文件）拖到虚框内，或点「浏览…」选择；分片模型选第一片 -00001-of-0000N。'),
+              h('div', { className: 'dsh-lm-muted' }, '把 GGUF 文件（或 mmproj 视觉投影文件）拖到虚框内，或点「浏览…」选择；分片模型选第一片 -00001-of-0000N。检查时自动探测同目录 mmproj*.gguf 与全部分片。'),
               h(
                 'div',
                 { className: 'dsh-lm-field' },
@@ -3176,7 +3213,7 @@ const LOCAL_MODELS_MODULE = {
                     className: 'dsh-lm-input dsh-lm-grow',
                     value: w.ggufPath,
                     placeholder: '例如 D://models//my-model-Q4_K_M.gguf',
-                    onChange: (event) => patchWizard({ ggufPath: event && event.target ? event.target.value : '', error: null, dropNote: null }),
+                    onChange: (event) => patchWizard({ ggufPath: event && event.target ? event.target.value : '', error: null, dropNote: null, autoNote: null }),
                   }),
                   h(
                     'label',
@@ -3205,7 +3242,7 @@ const LOCAL_MODELS_MODULE = {
                     className: 'dsh-lm-input dsh-lm-grow',
                     value: w.mmprojPath,
                     placeholder: '留空表示纯文本模型',
-                    onChange: (event) => patchWizard({ mmprojPath: event && event.target ? event.target.value : '', error: null, dropNote: null }),
+                    onChange: (event) => patchWizard({ mmprojPath: event && event.target ? event.target.value : '', error: null, dropNote: null, autoNote: null }),
                   }),
                   h(
                     'label',
@@ -3371,6 +3408,7 @@ const LOCAL_MODELS_MODULE = {
               { className: 'dsh-lm-muted' },
               '入库方式：自动（同盘硬链接不占额外空间；跨盘自动流式复制，大文件可能需要数分钟）。导入后文件由模型库管理，删除模型时可选择同时删除库内文件。',
             ),
+            w.autoNote ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'import-auto-mmproj' }, w.autoNote) : null,
             w.error ? h('div', { className: 'dsh-lm-banner dsh-lm-banner-error', role: 'alert' }, w.error) : null,
             h(
               'div',

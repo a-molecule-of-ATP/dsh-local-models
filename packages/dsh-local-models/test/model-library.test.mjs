@@ -107,6 +107,29 @@ test('inspectGgufFile：能力、mmproj projector 类型、草稿建议；拒绝
   assert.throws(() => inspectGgufFile(model, { mmprojPath: bad }), /mmproj 文件无效/)
 })
 
+test('inspectGgufFile：未指定 mmproj 时自动探测同目录 mmproj*.gguf（跳过分片与符号链接）', (t) => {
+  const dir = tmpDir(t)
+  const model = writeGguf(path.join(dir, 'qwen3.5-4b.gguf'), qwen())
+  const proj = writeGguf(path.join(dir, 'qwen3.5-4b-mmproj.gguf'), mmproj())
+  const auto = inspectGgufFile(model)
+  assert.equal(auto.autoDetectedMmproj, true)
+  assert.equal(auto.files.mmproj, proj)
+  assert.equal(auto.capabilities.vision, true)
+  assert.equal(auto.suggested.vision, true)
+  const explicit = inspectGgufFile(model, { mmprojPath: proj })
+  assert.equal(explicit.autoDetectedMmproj, false)
+  assert.equal(explicit.files.mmproj, proj)
+  const disabled = inspectGgufFile(model, { autoDetectMmproj: false })
+  assert.equal(disabled.files.mmproj, null)
+  assert.equal(disabled.capabilities.vision, false)
+
+  // 分片 mmproj 命名不被误认成投影文件
+  const other = tmpDir(t)
+  const model2 = writeGguf(path.join(other, 'm.gguf'), qwen())
+  writeGguf(path.join(other, 'mmproj-00001-of-00002.gguf'), mmproj())
+  assert.equal(inspectGgufFile(model2).files.mmproj, null)
+})
+
 test('分片 GGUF：自动收集同目录切片，缺片明确报错', (t) => {
   const dir = tmpDir(t)
   const files = []
