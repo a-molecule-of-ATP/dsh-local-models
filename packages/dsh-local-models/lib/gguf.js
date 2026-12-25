@@ -241,10 +241,10 @@ const WDDM_MAX_MIB = 800
 const WDDM_RATIO = 0.08
 const WDDM_FALLBACK_MIB = 640
 // 不同后端的基础驱动/运行时开销（多硬件预留：不写死 NVIDIA/CUDA，未知后端走保守值）。
-const DRIVER_PROFILES_MIB = { cuda: 256, rocm: 300, vulkan: 220, metal: 180, cpu: 0, unknown: 256 }
+const DRIVER_PROFILES_MIB = { cuda: 224, rocm: 300, vulkan: 220, metal: 180, cpu: 0, unknown: 224 }
 const COMPUTE_MIN_MIB = 500
 const COMPUTE_MAX_MIB = 1000
-const COMPUTE_BASE_MIB = 640
+const COMPUTE_BASE_MIB = 560
 const COMPUTE_PER_PARALLEL_MIB = 128
 const COMPUTE_FA_OFF_MIB = 128
 const COMPUTE_BATCH_BASE = 2048

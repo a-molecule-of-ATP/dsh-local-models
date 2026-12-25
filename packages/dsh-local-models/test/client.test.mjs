@@ -378,12 +378,12 @@ function sampleModel(id, name, extra = {}) {
     extraArgs: [],
     runtime: stoppedRuntime(),
     budget: {
-      estimatedMiB: 6671,
+      estimatedMiB: 6559,
       weightsMiB: 3724,
       kvMiB: 1012,
-      runtimeMiB: 1280,
-      computeMiB: 640,
-      driverMiB: 256,
+      runtimeMiB: 1168,
+      computeMiB: 560,
+      driverMiB: 224,
       visionMiB: 384,
       safetyMiB: 655,
       wddmMiB: 655,
@@ -855,7 +855,7 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.equal(tiles[0].props['aria-pressed'], true)
   assert.equal(tiles[1].props.className.includes('is-active'), false)
   assert.match(textOf(tiles[0]), /Qwen3\.5 4B 视觉/)
-  assert.match(textOf(tiles[0]), /32K · 预计 6671 MiB/)
+  assert.match(textOf(tiles[0]), /32K · 预计 6559 MiB/)
 
   // 详情卡展示选中模型与预算
   const detail = cardById(tree, 'local-models-detail')
@@ -865,8 +865,8 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.match(detailText, /GGUF：C:\/models\/qwen3\.5-4b\.gguf/)
   assert.match(detailText, /显存预算/)
   assert.match(detailText, /可容纳/)
-  assert.match(detailText, /预计 6671 MiB \/ 空闲 7412 MiB \/ 总计 8188 MiB/)
-  assert.match(detailText, /权重 3724 MiB · KV 1012 MiB · 计算与运行 1280 MiB（驱动 256 \+ 计算 640 \+ 视觉 384） · 安全余量 655 MiB · 8 层占用 KV/)
+  assert.match(detailText, /预计 6559 MiB \/ 空闲 7412 MiB \/ 总计 8188 MiB/)
+  assert.match(detailText, /权重 3724 MiB · KV 1012 MiB · 计算与运行 1168 MiB（驱动 224 \+ 计算 560 \+ 视觉 384） · 安全余量 655 MiB · 8 层占用 KV/)
   assert.match(detailText, /上下文长度/)
   assert.ok(inputById(tree, 'local-models-ctx-qwen3.5-4b'))
   assert.match(detailText, /启动/)
@@ -1457,12 +1457,12 @@ test('显存预算：展示空闲基线与实时空闲差异说明', async () =>
         basisFreeMiB: 9000,
         liveFreeMiB: 3000,
         fits: true,
-        estimatedMiB: 6671,
+        estimatedMiB: 6559,
       }
     },
   })
   const detail = textOf(cardById(client.tree(), 'local-models-detail'))
-  assert.match(detail, /预计 6671 MiB \/ 空闲 9000 MiB \/ 总计 8188 MiB/)
+  assert.match(detail, /预计 6559 MiB \/ 空闲 9000 MiB \/ 总计 8188 MiB/)
   assert.match(detail, /实时空闲 3000 MiB，已加回当前运行模型占用 6000 MiB/)
 })
 
@@ -2601,13 +2601,13 @@ test('上下文悬停/拖动时显存预算条实时更新（固定槽位、静�
   const tree = () => client.tree()
   const detail = () => cardById(tree(), 'local-models-detail')
   const input = () => inputById(tree(), 'local-models-ctx-qwen3.5-4b')
-  assert.match(textOf(detail()), /预计 6671 MiB/)
+  assert.match(textOf(detail()), /预计 6559 MiB/)
   input().props.onMouseEnter()
   await flush()
   callContextChange(input(), 65536)
   await flush()
-  // KV 1012 @32K → 2024 @64K；预计 3724 + 2024 + 1280 + 655 = 7683
-  assert.match(textOf(detail()), /预计 7683 MiB/)
+  // KV 1012 @32K → 2024 @64K；预计 3724 + 2024 + 1168 + 655 = 7571
+  assert.match(textOf(detail()), /预计 7571 MiB/)
   assert.match(roleText(tree(), 'ctx-preview-note'), /KV 约 2024 MiB/)
   assert.match(textOf(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note')[0]), /按 64K（65,536）/)
   assert.match(clientSource, /\.dsh-lm-ctx-head \{[^}]*flex-wrap: nowrap[^}]*min-height: 24px/)
@@ -2636,14 +2636,14 @@ test('R1-8B + 8GB 场景：动态档位含 18K/20K/22K，推荐最大 20K，24K 
       r1.contextWindow = 20480
       r1.budget = {
         ...r1.budget,
-        weightsMiB: 4900,
+        weightsMiB: 4984,
         kvMiB: 1440,
-        runtimeMiB: 896,
-        computeMiB: 640,
-        driverMiB: 256,
+        runtimeMiB: 784,
+        computeMiB: 560,
+        driverMiB: 224,
         visionMiB: 0,
         safetyMiB: 655,
-        estimatedMiB: 7891,
+        estimatedMiB: 7863,
         freeMiB: 7900,
         basisFreeMiB: 7900,
         liveFreeMiB: 7900,

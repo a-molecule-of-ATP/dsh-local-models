@@ -101,30 +101,30 @@ test('estimateModelVram：Qwen3.5 只算全注意力层 KV，固定开销含驱�
   const budget = estimateModelVram(model, gpu)
   assert.equal(budget.weightsMiB, 110)
   assert.equal(budget.kvMiB, 512)
-  // 固定开销：驱动 256 + 计算 640 + 视觉额外 384 = 1280；WDDM 安全余量 round(8150*8%)=652
-  assert.equal(budget.driverMiB, 256)
-  assert.equal(budget.computeMiB, 640)
+  // 固定开销：驱动 224 + 计算 560 + 视觉额外 384 = 1168；WDDM 安全余量 round(8150*8%)=652
+  assert.equal(budget.driverMiB, 224)
+  assert.equal(budget.computeMiB, 560)
   assert.equal(budget.visionMiB, 384)
-  assert.equal(budget.runtimeMiB, 1280)
+  assert.equal(budget.runtimeMiB, 1168)
   assert.equal(budget.safetyMiB, 652)
-  assert.equal(budget.estimatedMiB, 2554)
+  assert.equal(budget.estimatedMiB, 2442)
   assert.equal(budget.fits, true)
-  assert.equal(budget.headroomMiB, 7043 - 2554)
+  assert.equal(budget.headroomMiB, 7043 - 2442)
   assert.equal(budget.confidence, 'high')
   assert.equal(budget.calibrated, false)
-  assert.equal(budget.fitContextWindow, 319488, '固定开销后反推 fit_max（1024 对齐）')
+  assert.equal(budget.fitContextWindow, 326656, '固定开销后反推 fit_max（1024 对齐）')
   assert.match(budget.architectureNote, /8 层占用 KV/)
   assert.equal(budget.hardware.backend, 'unknown')
   assert.equal(budget.hardware.deviceCount, 1)
 
   const f16 = estimateModelVram({ ...model, kvType: 'f16' }, gpu)
   assert.equal(f16.kvMiB, 1024)
-  assert.equal(f16.estimatedMiB, 110 + 1024 + 1280 + 652)
+  assert.equal(f16.estimatedMiB, 110 + 1024 + 1168 + 652)
 
   // 视觉额外开销：未开启视觉且无 mmproj 时不计
   const plain = estimateModelVram({ ...model, vision: false, mmproj: null }, gpu)
   assert.equal(plain.visionMiB, 0)
-  assert.equal(plain.runtimeMiB, 896)
+  assert.equal(plain.runtimeMiB, 784)
 })
 
 test('estimateModelVram：非混合注意力模型使用全部层，超预算时给出 fit=0 与建议上下文', (t) => {
@@ -141,11 +141,11 @@ test('estimateModelVram：非混合注意力模型使用全部层，超预算时
   const budget = estimateModelVram({ id: 'r1', gguf, mmproj: null, vision: false, contextWindow: 24576, kvType: 'q8_0' }, gpu)
   assert.equal(budget.weightsMiB, 100)
   assert.equal(budget.kvMiB, 1728)
-  assert.equal(budget.computeMiB, 640)
+  assert.equal(budget.computeMiB, 560)
   assert.equal(budget.visionMiB, 0)
-  assert.equal(budget.runtimeMiB, 896)
+  assert.equal(budget.runtimeMiB, 784)
   assert.equal(budget.safetyMiB, 652)
-  assert.equal(budget.estimatedMiB, 100 + 1728 + 896 + 652)
+  assert.equal(budget.estimatedMiB, 100 + 1728 + 784 + 652)
   assert.equal(budget.fits, false)
   assert.equal(budget.headroomMiB, 1500 - budget.estimatedMiB)
   assert.equal(budget.fitContextWindow, 0, '固定开销已超过空闲显存时 fit 为 0')
@@ -162,13 +162,13 @@ test('fit_max 反推：R1-8B + 8GB 场景 fit≈20K，24K 超限不可直接启�
     metaU32('qwen3.attention.head_count_kv', 8),
     metaU32('qwen3.attention.key_length', 128),
     metaU32('qwen3.attention.value_length', 128),
-  ], 4900 * MIB)
+  ], 4984 * MIB)
   const gpu = { name: 'NVIDIA GeForce RTX 4060', totalMiB: 8192, freeMiB: 7900, backend: 'cuda' }
   const base = { id: 'r1-8b', gguf, mmproj: null, vision: false, kvType: 'q8_0', maxTokens: 4096 }
   const at20k = estimateModelVram({ ...base, contextWindow: 20480 }, gpu)
-  assert.equal(at20k.weightsMiB, 4900)
+  assert.equal(at20k.weightsMiB, 4984)
   assert.equal(at20k.safetyMiB, 655, '8GB 总显存 8% = 655 MiB')
-  assert.equal(at20k.runtimeMiB, 256 + 640)
+  assert.equal(at20k.runtimeMiB, 224 + 560)
   assert.equal(at20k.kvMiB, 1440)
   assert.equal(at20k.fits, true)
   assert.equal(at20k.fitContextWindow, 20480)
@@ -181,11 +181,11 @@ test('fit_max 反推：R1-8B + 8GB 场景 fit≈20K，24K 超限不可直接启�
 
 test('计算缓冲随 -np / FA / batch / ubatch 变化，并限制在 500–1000', () => {
   const base = { parallel: 1, flashAttention: 'on', extraArgs: [] }
-  assert.equal(computeOverheadMiB(base), 640)
-  assert.equal(computeOverheadMiB({ ...base, parallel: 2 }), 768)
-  assert.equal(computeOverheadMiB({ ...base, flashAttention: 'off' }), 768)
-  assert.equal(computeOverheadMiB({ ...base, extraArgs: ['-b', '4096'] }), 768)
-  assert.equal(computeOverheadMiB({ ...base, extraArgs: ['--ubatch-size=1024'] }), 704)
+  assert.equal(computeOverheadMiB(base), 560)
+  assert.equal(computeOverheadMiB({ ...base, parallel: 2 }), 688)
+  assert.equal(computeOverheadMiB({ ...base, flashAttention: 'off' }), 688)
+  assert.equal(computeOverheadMiB({ ...base, extraArgs: ['-b', '4096'] }), 688)
+  assert.equal(computeOverheadMiB({ ...base, extraArgs: ['--ubatch-size=1024'] }), 624)
   assert.equal(computeOverheadMiB({ ...base, parallel: 8, flashAttention: 'off', extraArgs: ['-b', '8192'] }), 1000)
 })
 
@@ -240,9 +240,9 @@ test('estimateModelVram：实测校准优先覆盖 weights/KV/compute，签名�
   assert.equal(calibrated.weightsMiB, 1234)
   assert.equal(calibrated.kvMiB, 801)
   assert.equal(calibrated.computeMiB, 333)
-  assert.equal(calibrated.runtimeMiB, 256 + 333)
+  assert.equal(calibrated.runtimeMiB, 224 + 333)
   assert.equal(calibrated.kvBytesPerToken, Math.round(((800.4 * MIB) / 32768) * 100) / 100)
-  assert.equal(calibrated.estimatedMiB, 1234 + 801 + (256 + 333) + calibrated.safetyMiB)
+  assert.equal(calibrated.estimatedMiB, 1234 + 801 + (224 + 333) + calibrated.safetyMiB)
   // 参数变化（-np 2 → 签名不同）后不命中校准
   const changed = estimateModelVram({ ...model, parallel: 2 }, gpu, { calibration })
   assert.equal(changed.calibrated, false)

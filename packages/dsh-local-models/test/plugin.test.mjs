@@ -187,7 +187,7 @@ test('实测校准优先用于 /state 预算；save-model 拒绝失效 mmproj �
     assert.equal(budget.weightsMiB, 100)
     assert.equal(budget.kvMiB, 500)
     assert.equal(budget.computeMiB, 300)
-    assert.equal(budget.runtimeMiB, 256 + 300)
+    assert.equal(budget.runtimeMiB, 224 + 300)
     assert.equal(budget.fitContextWindow !== null, true)
 
     const bad = await post('save-model', { model: { ...model, vision: true, mmproj: `${tempDir}/deleted-mmproj.gguf` } })
