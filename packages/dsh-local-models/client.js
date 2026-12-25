@@ -2783,7 +2783,14 @@ const LOCAL_MODELS_MODULE = {
               'div',
               { className: 'dsh-lm-row' },
               h('span', { className: 'dsh-lm-label' }, '当前实际生效引擎'),
-              pill(activeManaged ? '托管 · ' + (activeManaged.label || activeManaged.backend) : '自定义路径', activeManaged ? 'success' : 'info'),
+              pill(
+                !engine.path
+                  ? '未设置'
+                  : activeManaged
+                    ? '托管 · ' + (activeManaged.label || activeManaged.backend)
+                    : '自定义路径',
+                !engine.path ? 'warning' : activeManaged ? 'success' : 'info',
+              ),
               h('span', { className: 'dsh-lm-path dsh-lm-grow', title: engine.path || '' }, engine.path || '(未设置)'),
               engine.exists ? pill('正常', 'success') : pill('未找到', 'danger'),
               uiButton(engineJobActive ? '查看下载进度' : '下载引擎', openDownload, {
@@ -2894,15 +2901,15 @@ const LOCAL_MODELS_MODULE = {
                         min: 0,
                         value: idleDraft,
                         title: '空闲超过该时长后自动停止引擎进程；0 表示不自动卸载',
-                        className: 'dsh-lm-input narrow' + (busyAny || !autoStartDraft ? ' is-disabled' : ''),
-                        disabled: busyAny || !autoStartDraft,
+                        className: 'dsh-lm-input narrow' + (busyAny ? ' is-disabled' : ''),
+                        disabled: busyAny,
                         onChange: (event) => {
                           idleDirtyRef.current = true
                           setIdleDraft(event && event.target ? event.target.value : '')
                         },
                       }),
                       h('span', { className: 'dsh-lm-muted' }, '分钟'),
-                      h('span', { className: 'dsh-lm-muted' }, autoStartDraft ? '空闲超过该时长后自动停止引擎进程' : '关闭自动启动后无需空闲卸载'),
+                      h('span', { className: 'dsh-lm-muted' }, '空闲超过该时长后自动停止引擎进程；0 表示不自动卸载'),
                     ),
                   )
                 : null,

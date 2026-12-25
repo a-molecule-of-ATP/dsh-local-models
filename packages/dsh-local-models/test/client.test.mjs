@@ -1129,7 +1129,7 @@ test('全局设置：空闲卸载保存与非法输入拦截', async () => {
   assert.equal(client.controls.db.engine.path, 'D:/other/llama-server.exe')
   assert.equal(client.controls.db.autoStartOnRequest, false)
   assert.equal(client.text().includes('当前生效'), false, '不再重复显示当前生效');
-  assert.equal(inputById(client.tree(), 'local-models-idle-minutes').props.disabled, true, '关闭自动启动后空闲卸载置灰')
+  assert.equal(inputById(client.tree(), 'local-models-idle-minutes').props.disabled, false, '空闲卸载独立于自动启动，手动启动的模型同样适用')
   assert.equal(inputById(client.tree(), 'local-models-engine-path').props.value, 'D:/other/llama-server.exe')
 
   callChange(input(), '-1')
@@ -2360,6 +2360,7 @@ test('引擎卡标出当前实际生效引擎；自定义路径弱化；刷新 t
   assert.match(clientSource, /当前实际生效引擎/)
   assert.match(clientSource, /自定义引擎路径（可选）/)
   assert.match(clientSource, /托管 · ' \+ \(activeManaged\.label/)
+  assert.match(clientSource, /!engine\.path\s*\?\s*'未设置'/)
   assert.match(clientSource, /工具清单需发送一条本地模型消息后才会更新/)
   assert.equal(clientSource.includes('未探测到 NVIDIA 显存信息'), false)
 })
