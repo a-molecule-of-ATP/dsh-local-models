@@ -61,9 +61,12 @@ const LOCAL_MODELS_MODULE = {
       ['none', '不思考'],
     ]
     const THINKING_LABELS = Object.fromEntries(THINKING_OPTIONS)
-    const CONTEXT_MIN = 2048
-    const CONTEXT_MAX = 32768
-    const CONTEXT_STEP = 1024
+    // 与后端 store.js validateModel 的 2048–1048576 对齐；离散档位，显存预算负责拦截超限启动。
+    const CONTEXT_TIERS = [2048, 4096, 8192, 16384, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576]
+    const CONTEXT_MIN = CONTEXT_TIERS[0]
+    const CONTEXT_MAX = CONTEXT_TIERS[CONTEXT_TIERS.length - 1]
+    const CONTEXT_QUICK = [4096, 8192, 16384, 32768, 65536, 131072, 262144]
+    const CONTEXT_DEFAULT = 32768
     const JOB_LABELS = {
       checking: '检查中',
       downloading: '下载中',
@@ -429,16 +432,31 @@ const LOCAL_MODELS_MODULE = {
     function formatContext(value) {
       const num = finiteNumber(value)
       if (num === null) return '未设上下文'
+      if (num >= 1048576) return Math.round((num / 1048576) * 10) / 10 + 'M'
       if (num >= 1024) return Math.round(num / 1024) + 'K'
       return String(num)
     }
 
-    /** 把上下文长度对齐到 1024 档并限制在 2048–32768，避免 32769 这类值。 */
+    /** 把上下文长度吸附到最近的固定档位（2K–1M），避免 32769 这类值。 */
     function normalizeContextWindow(value) {
       const num = Number(String(value ?? '').trim())
       if (!Number.isFinite(num)) return null
-      const clamped = Math.min(CONTEXT_MAX, Math.max(CONTEXT_MIN, num))
-      return Math.round(clamped / CONTEXT_STEP) * CONTEXT_STEP
+      let best = CONTEXT_TIERS[0]
+      let bestDist = Infinity
+      for (const tier of CONTEXT_TIERS) {
+        const dist = Math.abs(tier - num)
+        if (dist < bestDist) {
+          best = tier
+          bestDist = dist
+        }
+      }
+      return best
+    }
+
+    function contextTierIndex(value) {
+      const normalized = normalizeContextWindow(value)
+      const index = normalized === null ? -1 : CONTEXT_TIERS.indexOf(normalized)
+      return index >= 0 ? index : CONTEXT_TIERS.indexOf(CONTEXT_DEFAULT)
     }
 
     function formatClock(value) {
@@ -1928,11 +1946,12 @@ const LOCAL_MODELS_MODULE = {
           return
         }
         const ctxText = String(form.contextWindow === undefined || form.contextWindow === null ? '' : form.contextWindow).trim()
-        const ctxValue = Number(ctxText)
-        if (ctxText === '' || !Number.isInteger(ctxValue) || ctxValue < 2048 || ctxValue > 32768) {
-          patchWizard({ error: '上下文需为 2048–32768 的整数' })
+        const rawCtx = Number(ctxText)
+        if (ctxText === '' || !Number.isFinite(rawCtx) || rawCtx < CONTEXT_MIN || rawCtx > CONTEXT_MAX) {
+          patchWizard({ error: '上下文需在 ' + CONTEXT_MIN + '–' + CONTEXT_MAX + ' 之间' })
           return
         }
+        const ctxValue = normalizeContextWindow(rawCtx)
         const name = String(form.name || '').trim()
         const profileId = form.profileId || undefined
         const explicitPath = String(wizard.mmprojPath || '').trim()
@@ -2217,7 +2236,7 @@ const LOCAL_MODELS_MODULE = {
         const configuredText = model.contextWindow === null ? '' : String(model.contextWindow)
         const draft = drafts[model.key] === undefined ? configuredText : String(drafts[model.key] === null ? '' : drafts[model.key])
         const draftValue = normalizeContextWindow(draft)
-        const sliderValue = draftValue === null ? '' : String(draftValue)
+        const tierIndex = contextTierIndex(draft)
         const changed = draft.trim() !== configuredText
         const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
         const fitsFalse = !!(model.budget && model.budget.fits === false)
@@ -2324,17 +2343,21 @@ const LOCAL_MODELS_MODULE = {
             h('input', {
               id: 'local-models-ctx-' + model.key,
               type: 'range',
-              step: CONTEXT_STEP,
-              min: CONTEXT_MIN,
-              max: CONTEXT_MAX,
-              value: sliderValue,
-              title: '拖动选择档位；范围 ' + CONTEXT_MIN + '–' + CONTEXT_MAX + '，步进 ' + CONTEXT_STEP,
+              step: 1,
+              min: 0,
+              max: CONTEXT_TIERS.length - 1,
+              value: String(tierIndex),
+              title: '拖动选择档位；固定档位 ' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX),
               'aria-label': '上下文长度档位',
+              'aria-valuetext': draftValue === null ? '' : formatContext(draftValue) + '（' + draftValue + '）',
               className: 'dsh-lm-range' + (busyAny ? ' is-disabled' : ''),
               disabled: busyAny,
               onChange: (event) => {
-                const value = event && event.target ? event.target.value : ''
-                setDrafts((prev) => ({ ...(prev || {}), [model.key]: value }))
+                const index = Number(event && event.target ? event.target.value : NaN)
+                const tier = Number.isInteger(index) && CONTEXT_TIERS[index] !== undefined ? CONTEXT_TIERS[index] : draftValue
+                if (tier !== null && tier !== undefined) {
+                  setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(tier) }))
+                }
               },
             }),
             h(
@@ -2344,12 +2367,12 @@ const LOCAL_MODELS_MODULE = {
                 ? '未设'
                 : formatContext(draftValue) + '（' + draftValue + '）',
             ),
-            ...[2048, 4096, 8192, 16384, 32768].map((preset) =>
+            ...CONTEXT_QUICK.map((preset) =>
               uiButton(formatContext(preset), () => {
                 setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(preset) }))
               }, { small: true, disabled: busyAny, active: draftValue === preset, title: '设为 ' + preset }),
             ),
-            h('span', { className: 'dsh-lm-muted' }, '固定档位'),
+            h('span', { className: 'dsh-lm-muted' }, '固定档位 ' + formatContext(CONTEXT_MIN) + '–' + formatContext(CONTEXT_MAX)),
             changed
               ? uiButton(labelFor('save:' + model.key, '保存', '保存中…'), () => onSaveModel(model), {
                   variant: 'primary',
@@ -3556,10 +3579,13 @@ const LOCAL_MODELS_MODULE = {
               h(
                 'label',
                 { className: 'dsh-lm-field' },
-                h('span', { className: 'dsh-lm-muted' }, '上下文（2048–32768）'),
+                h('span', { className: 'dsh-lm-muted' }, '上下文（' + CONTEXT_MIN + '–' + CONTEXT_MAX + '，按固定档位对齐）'),
                 h('input', {
                   id: 'import-ctx',
                   type: 'number',
+                  min: CONTEXT_MIN,
+                  max: CONTEXT_MAX,
+                  title: '范围 ' + CONTEXT_MIN + '–' + CONTEXT_MAX + '；保存时吸附到最近固定档位',
                   className: 'dsh-lm-input',
                   value: form.contextWindow,
                   onChange: (event) => updateForm({ contextWindow: event && event.target ? event.target.value : '' }),

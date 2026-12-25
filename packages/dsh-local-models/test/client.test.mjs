@@ -237,6 +237,18 @@ function callChange(input, value) {
   input.props.onChange({ target: { value } })
 }
 
+const CONTEXT_TIERS = [2048, 4096, 8192, 16384, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576]
+function callContextChange(input, tokens) {
+  const index = CONTEXT_TIERS.indexOf(Number(tokens))
+  if (index < 0) throw new Error('not a context tier: ' + tokens)
+  input.props.onChange({ target: { value: String(index) } })
+}
+function ctxTokens(tree) {
+  const el = findAll(tree, (n) => n.props && n.props['data-role'] === 'ctx-value')[0]
+  const match = /（(\d+)）/.exec(el ? textOf(el) : '')
+  return match ? Number(match[1]) : null
+}
+
 function callCheck(input, checked) {
   input.props.onChange({ target: { checked } })
 }
@@ -1019,7 +1031,7 @@ test('保存上下文：提交去掉 runtime 的 model + 新 contextWindow；非
   const input = () => inputById(client.tree(), 'local-models-ctx-qwen3.5-4b')
   assert.equal(buttonsByText(detail(), '保存').length, 0, '未改动不渲染保存按钮')
 
-  callChange(input(), '16384')
+  callContextChange(input(), 16384)
   await flush()
   assert.equal(buttonIn(detail(), '保存').props.disabled, false)
   buttonIn(detail(), '保存').props.onClick()
@@ -1034,12 +1046,10 @@ test('保存上下文：提交去掉 runtime 的 model + 新 contextWindow；非
   assert.match(client.text(), /已保存上下文/)
   assert.equal(buttonsByText(detail(), '保存').length, 0, '保存后回落为未改动状态')
 
-  callChange(input(), 'abc')
+  // 越界/非法滑块索引不会写入草稿，也不会产生可保存改动
+  input().props.onChange({ target: { value: 'abc' } })
   await flush()
-  buttonIn(detail(), '保存').props.onClick()
-  await flush()
-  assert.equal(client.controls.requests.filter((req) => req.route === 'save-model').length, 1, '非法值不发请求')
-  assert.match(client.text(), /上下文长度需为数字，范围 2048–32768/)
+  assert.equal(buttonsByText(detail(), '保存').length, 0, '非法档位索引不产生未保存改动')
   assert.equal(client.controls.db.models[0].contextWindow, 16384)
 })
 
@@ -1814,7 +1824,7 @@ test('已失效工具：分组标注原因，点击「移除失效项」从白�
 test('未保存改动拦截：启动前弹窗，取消不发请求；保存并继续先保存再启动', async () => {
   const client = await bootClient()
   const tree = () => client.tree()
-  callChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), '16384')
+  callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), '16384')
   await flush()
   assert.match(roleText(tree(), 'whitelist-status'), /有未保存改动：上下文/)
 
@@ -1922,7 +1932,7 @@ function advancedEditor(tree) {
 
 async function markAllDirty(client) {
   const tree = () => client.tree()
-  callChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), '16384')
+  callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), '16384')
   callCheck(toolInput(tree(), 'dsh_browser_click'), true)
   await flush()
   const adv = advancedEditor(tree())
@@ -1987,22 +1997,20 @@ test('切卡/刷新/启动 × 取消/放弃/保存 九条分支，且草稿按�
       assert.equal(saves.length > 0, branch === 'save', `${action}/${branch} 保存调用不符`)
 
       if (action === 'start') {
-        const ctx = inputById(tree(), 'local-models-ctx-qwen3.5-4b')
-        assert.equal(ctx.props.value, branch === 'discard' ? '32768' : '16384', `${action}/${branch} 上下文草稿不符`)
+        assert.equal(ctxTokens(tree()), branch === 'discard' ? 32768 : 16384, `${action}/${branch} 上下文草稿不符`)
       } else if (action === 'switch') {
         if (branch === 'cancel') {
-          assert.equal(inputById(tree(), 'local-models-ctx-qwen3.5-4b').props.value, '16384', '取消后仍留在原模型且草稿保留')
+          assert.equal(ctxTokens(tree()), 16384, '取消后仍留在原模型且草稿保留')
         } else {
-          assert.equal(inputById(tree(), 'local-models-ctx-qwen3.5-9b').props.value, '32768', '9B 草稿不能串入 4B 的值')
+          assert.equal(ctxTokens(tree()), 32768, '9B 草稿不能串入 4B 的值')
           const back = findAll(tree(), (n) => n.type === 'button' && n.props['data-model-id'] === 'qwen3.5-4b')[0]
           back.props.onClick()
           await flush()
           assert.equal(unsavedDialog(client), undefined, '切回原模型不应再弹拦截')
-          assert.equal(inputById(tree(), 'local-models-ctx-qwen3.5-4b').props.value, branch === 'discard' ? '32768' : '16384')
+          assert.equal(ctxTokens(tree()), branch === 'discard' ? 32768 : 16384)
         }
       } else {
-        const ctx = inputById(tree(), 'local-models-ctx-qwen3.5-4b')
-        assert.equal(ctx.props.value, branch === 'discard' ? '32768' : '16384')
+        assert.equal(ctxTokens(tree()), branch === 'discard' ? 32768 : 16384)
       }
     }
   }
@@ -2047,7 +2055,7 @@ test('mmproj 文件失效：标红且禁用启动/保存，重新选择后可保
   assert.match(clientSource, /data-role': 'mmproj-invalid'/)
 
   // 只改上下文时，保存并继续应被拒绝
-  callChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), '16384')
+  callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), '16384')
   await flush()
   buttonIn(detail(), '启动').props.onClick()
   await flush()
@@ -2138,7 +2146,7 @@ test('mmproj 失效出口：解除绑定按纯文本使用；未启用视觉的�
   const t1 = () => legacy.tree()
   assert.equal(buttonIn(cardById(t1(), 'local-models-detail'), '启动').props.disabled, false)
   assert.ok(findAll(t1(), (n) => n.props && n.props['data-role'] === 'mmproj-missing-legacy'))
-  callChange(inputById(t1(), 'local-models-ctx-qwen3.5-4b'), '16384')
+  callContextChange(inputById(t1(), 'local-models-ctx-qwen3.5-4b'), '16384')
   await flush()
   buttonIn(cardById(t1(), 'local-models-detail'), '启动').props.onClick()
   await flush()
@@ -2304,27 +2312,36 @@ test('部分保存失败带错误码时：嵌入文案走共享 formatErrorMessa
   assert.equal(text.includes('raw backend error'), false)
 })
 
-test('上下文对齐：32769 / 100 保存后归一到 32768 / 2048；4K 预设可一键填入', async () => {
+test('上下文固定档位：2K–1M 离散滑块，快捷档与对齐生效', async () => {
   const client = await bootClient()
   const detail = () => cardById(client.tree(), 'local-models-detail')
   const input = () => inputById(client.tree(), 'local-models-ctx-qwen3.5-4b')
   assert.equal(input().props.type, 'range')
-  assert.equal(input().props.step, 1024)
-  assert.equal(input().props.min, 2048)
-  assert.equal(input().props.max, 32768)
+  assert.equal(input().props.min, 0)
+  assert.equal(input().props.max, CONTEXT_TIERS.length - 1)
+  assert.equal(Number(input().props.value), CONTEXT_TIERS.indexOf(32768))
   assert.match(roleText(client.tree(), 'ctx-value'), /32K（32768）/)
-  callChange(input(), '32769')
-  await flush()
+
   buttonIn(detail(), '4K').props.onClick()
   await flush()
-  assert.equal(input().props.value, '4096')
-  callChange(input(), '32769')
+  assert.equal(Number(input().props.value), CONTEXT_TIERS.indexOf(4096))
+  assert.equal(ctxTokens(client.tree()), 4096)
+
+  callContextChange(input(), 262144)
   await flush()
+  assert.match(roleText(client.tree(), 'ctx-value'), /256K（262144）/)
   buttonIn(detail(), '保存').props.onClick()
   await flush()
-  assert.equal(client.controls.db.models[0].contextWindow, 32768)
-  assert.equal(input().props.value, '32768')
-  callChange(input(), '100')
+  assert.equal(client.controls.db.models[0].contextWindow, 262144)
+
+  callContextChange(input(), 1048576)
+  await flush()
+  assert.match(roleText(client.tree(), 'ctx-value'), /1M（1048576）/)
+  buttonIn(detail(), '保存').props.onClick()
+  await flush()
+  assert.equal(client.controls.db.models[0].contextWindow, 1048576)
+
+  callContextChange(input(), 2048)
   await flush()
   buttonIn(detail(), '保存').props.onClick()
   await flush()
