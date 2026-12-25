@@ -2190,6 +2190,8 @@ test('自动探测与明确清空：多候选/软链提示；取消视觉或清�
   const note = findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-auto-mmproj')[0]
   assert.match(textOf(note), /2 个候选/)
   assert.match(textOf(note), /符号链接已跳过/)
+  const effective = () => textOf(findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-effective-mmproj')[0])
+  assert.match(effective(), /当前将启用视觉：D:\/models\/demo-mmproj-a\.gguf/)
   const toggle = inputById(tree(), 'import-use-auto-mmproj')
   assert.equal(toggle.props.checked, true)
   assert.ok(inputById(tree(), 'import-step2-mmproj-file'), '确认页应可手动选择 mmproj')
@@ -2197,6 +2199,7 @@ test('自动探测与明确清空：多候选/软链提示；取消视觉或清�
   // 取消视觉：导入请求不带 mmprojPath，且不再自动探测
   callChange(toggle, false)
   await flush()
+  assert.match(effective(), /当前按纯文本导入（不启用视觉）/)
   buttonIn(dialog(), '开始导入').props.onClick()
   await flush()
   const importReq = client.controls.requests.filter((r) => r.route === 'models-import').at(-1)
@@ -2221,6 +2224,7 @@ test('明确清空 mmproj 路径：检查与导入都关闭自动探测，不回
   const inspectReq = client.controls.requests.filter((r) => r.route === 'models-inspect').at(-1)
   assert.equal(inspectReq.body.autoDetectMmproj, false)
   assert.equal(findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-auto-mmproj').length, 0)
+  assert.match(textOf(findAll(dialog(), (n) => n.props && n.props['data-role'] === 'import-effective-mmproj')[0]), /当前按纯文本导入/)
   buttonIn(dialog(), '开始导入').props.onClick()
   await flush()
   const importReq = client.controls.requests.filter((r) => r.route === 'models-import').at(-1)

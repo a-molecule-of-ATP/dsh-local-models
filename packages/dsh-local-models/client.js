@@ -1952,6 +1952,7 @@ const LOCAL_MODELS_MODULE = {
           mmprojTouched: true,
           useAutoMmproj: false,
           mmprojPath: picked,
+          autoNote: null,
           form: cur.form ? { ...cur.form, profileId: 'vision-ocr' } : null,
           error: null,
         })
@@ -3405,6 +3406,9 @@ const LOCAL_MODELS_MODULE = {
           const meta = insp.metadata && typeof insp.metadata === 'object' ? insp.metadata : {}
           const form = w.form
           const updateForm = (patch) => patchWizard({ form: { ...form, ...patch }, error: null })
+          const effectiveMmproj = w.useAutoMmproj === true && w.autoMmprojPath
+            ? w.autoMmprojPath
+            : (w.mmprojTouched === true ? String(w.mmprojPath || '').trim() : '')
           bodyNode = h(
             'div',
             { className: 'dsh-lm-modal-body-col' },
@@ -3477,6 +3481,13 @@ const LOCAL_MODELS_MODULE = {
               '入库方式：自动（同盘硬链接不占额外空间；跨盘自动流式复制，大文件可能需要数分钟）。导入后文件由模型库管理，删除模型时可选择同时删除库内文件。',
             ),
             w.autoNote ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'import-auto-mmproj' }, w.autoNote) : null,
+            h(
+              'div',
+              { className: 'dsh-lm-muted', 'data-role': 'import-effective-mmproj' },
+              effectiveMmproj
+                ? '当前将启用视觉：' + effectiveMmproj + (w.mmprojTouched === true && w.useAutoMmproj !== true ? '（手动选择）' : '')
+                : '当前按纯文本导入（不启用视觉）',
+            ),
             (insp.autoDetectedMmproj || (Array.isArray(insp.autoMmprojSkippedSymlinks) && insp.autoMmprojSkippedSymlinks.length > 0))
               ? h(
                   'div',
