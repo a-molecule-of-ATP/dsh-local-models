@@ -22,6 +22,7 @@ import {
 } from './model-library.js'
 import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, stateDir, validateModel } from './store.js'
 import { buildWhitelistModels, TOOL_PROFILE_MODELS } from './whitelist.js'
+import { buildLocalPresetDefinition, LOCAL_PRESET_ID, LOCAL_PRESET_NAME } from './local-preset.js'
 
 export const name = 'dsh-local-models'
 export const inject = ['llm']
@@ -109,6 +110,161 @@ export function apply(ctx, config) {
     }
   }
 
+  // 「本地模型」会话 preset：运行时通过 agentPresets 服务注册，compaction-basic 的
+  // modelPolicies 随本地模型配置重建；不改用户 profile、不动官方 preset。
+  const presetState = { registered: false, error: null }
+  let unregisterPreset = null
+  let presetChain = Promise.resolve()
+  // HMR 重载时旧实例的清理可能晚于新实例 apply，用跨模块实例的全局槽兜底注销旧定义。
+  const PRESET_UNREGISTER_SLOT = Symbol.for('dsh-local-models.preset-unregister')
+  const takeStoredUnregister = () => {
+    try {
+      const fn = globalThis[PRESET_UNREGISTER_SLOT]
+      if (typeof fn === 'function') {
+        globalThis[PRESET_UNREGISTER_SLOT] = null
+        return fn
+      }
+    } catch {
+      /* ignore */
+    }
+    return null
+  }
+  const storeUnregister = (fn) => {
+    try {
+      globalThis[PRESET_UNREGISTER_SLOT] = typeof fn === 'function' ? fn : null
+    } catch {
+      /* ignore */
+    }
+  }
+  const clearStoredUnregister = (onlyIf) => {
+    try {
+      if (globalThis[PRESET_UNREGISTER_SLOT] === onlyIf) globalThis[PRESET_UNREGISTER_SLOT] = null
+    } catch {
+      /* ignore */
+    }
+  }
+  // 只注销本实例自己注册的定义；不碰 global 槽里可能已被新实例替换的新定义。
+  const releaseLocalPreset = async () => {
+    const local = unregisterPreset
+    unregisterPreset = null
+    if (typeof local === 'function') {
+      try {
+        await local()
+      } catch {
+        /* ignore */
+      }
+      clearStoredUnregister(local)
+    }
+    presetState.registered = false
+  }
+  // 重新注册前：清掉本实例与遗留在 global 槽里的旧定义（HMR 旧实例未及清理时）。
+  const releasePresetForRefresh = async () => {
+    await releaseLocalPreset()
+    const stale = takeStoredUnregister()
+    if (typeof stale === 'function') {
+      try {
+        await stale()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  const presetDefaultPath = () => path.join(stateDir(), 'preset-default.json')
+  const readPreviousDefault = () => {
+    try {
+      const raw = JSON.parse(fs.readFileSync(presetDefaultPath(), 'utf8'))
+      return raw && typeof raw.previous === 'string' && raw.previous.length > 0 ? raw.previous : null
+    } catch {
+      return null
+    }
+  }
+  const writePreviousDefault = (previous) => {
+    try {
+      fs.mkdirSync(stateDir(), { recursive: true })
+      fs.writeFileSync(presetDefaultPath(), JSON.stringify({ previous }, null, 2), 'utf8')
+    } catch (error) {
+      log(`preset previous default save failed: ${error?.message ?? error}`)
+    }
+  }
+  const agentPresetsService = () => {
+    try {
+      return typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const settingsService = () => {
+    try {
+      return typeof ctx.get === 'function' ? ctx.get('settings') : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const refreshPreset = () => {
+    presetChain = presetChain.then(async () => {
+      const svc = agentPresetsService()
+      if (!svc || typeof svc.register !== 'function') {
+        presetState.registered = false
+        presetState.error = '未找到 agentPresets 服务'
+        return
+      }
+      try {
+        await releasePresetForRefresh()
+        const definition = buildLocalPresetDefinition(getConfig().models)
+        let registerError = null
+        try {
+          unregisterPreset = await svc.register(definition)
+        } catch (error) {
+          registerError = error
+        }
+        // 自愈：HMR 丢弃旧实例且未执行其注销时（旧代码无全局槽），本 id 会残留定义；
+        // 若注册报重复且注册表暴露 definitions，删掉同 id 残留后重试一次。
+        if (registerError && /Duplicate agent preset/i.test(String(registerError?.message ?? registerError))) {
+          const defs = svc.definitions
+          if (defs && typeof defs.has === 'function' && defs.has(LOCAL_PRESET_ID) && typeof defs.delete === 'function') {
+            defs.delete(LOCAL_PRESET_ID)
+            log('local preset stale definition dropped')
+            registerError = null
+            try {
+              unregisterPreset = await svc.register(definition)
+            } catch (error) {
+              registerError = error
+            }
+          }
+        }
+        if (registerError) throw registerError
+        storeUnregister(unregisterPreset)
+        presetState.registered = true
+        presetState.error = null
+        log(`local preset registered: ${LOCAL_PRESET_ID} (${definition.plugins.length} plugins)`)
+      } catch (error) {
+        presetState.registered = false
+        presetState.error = String(error?.message ?? error)
+        log(`local preset register failed: ${presetState.error}`)
+      }
+    }).catch((error) => {
+      log(`local preset refresh failed: ${error?.message ?? error}`)
+    })
+    return presetChain
+  }
+  const presetView = () => {
+    const svc = agentPresetsService()
+    let defaultId = null
+    try {
+      if (svc && typeof svc.defaultId === 'string') defaultId = svc.defaultId
+    } catch {
+      defaultId = null
+    }
+    return {
+      id: LOCAL_PRESET_ID,
+      name: LOCAL_PRESET_NAME,
+      registered: presetState.registered === true,
+      error: presetState.error,
+      defaultId,
+      isDefault: defaultId === LOCAL_PRESET_ID,
+    }
+  }
+
   const manager = {
     async getState(options = {}) {
       const cfg = getConfig()
@@ -162,6 +318,7 @@ export function apply(ctx, config) {
           backends: listEngineBackends(),
         },
         gpu,
+        preset: presetView(),
         idleMinutes: cfg.idleMinutes,
         autoStartOnRequest: cfg.autoStartOnRequest,
         toolProfiles: cfg.toolProfiles ?? {},
@@ -252,6 +409,29 @@ export function apply(ctx, config) {
       await supervisor.stop(id)
     },
 
+    async setPresetDefault(enabled) {
+      if (presetState.registered !== true) throw new Error('本地模型 preset 尚未注册，无法切换默认 preset')
+      const settings = settingsService()
+      if (!settings || typeof settings.describe !== 'function' || typeof settings.update !== 'function') {
+        throw new Error('当前宿主未提供 settings 服务，无法切换默认 preset')
+      }
+      const rows = settings.describe(undefined)
+      const row = Array.isArray(rows) ? rows.find((item) => item && item.ns === 'agent-preset-registry') : undefined
+      if (!row) throw new Error('未找到 agent-preset-registry 配置项，无法切换默认 preset')
+      const activeDefault = presetView().defaultId
+      if (enabled === true) {
+        if (activeDefault === LOCAL_PRESET_ID) return this.getState()
+        if (typeof activeDefault === 'string' && activeDefault.length > 0) writePreviousDefault(activeDefault)
+        await settings.update('agent-preset-registry', { selectedDefault: LOCAL_PRESET_ID }, row.revision)
+      } else {
+        if (activeDefault !== LOCAL_PRESET_ID) return this.getState()
+        const previous = readPreviousDefault() || 'ptc'
+        await settings.update('agent-preset-registry', { selectedDefault: previous }, row.revision)
+      }
+      log(`preset default -> ${enabled === true ? LOCAL_PRESET_ID : 'previous'}`)
+      return this.getState()
+    },
+
     async saveModel(input) {
       const model = validateModel(input)
       // mmproj 已绑定但文件被删/移动：保存与启动都拦截，要求重选或解除绑定。
@@ -272,6 +452,7 @@ export function apply(ctx, config) {
       else cfg.models.push(model)
       saveConfig(cfg)
       notifyModelsUpdated()
+      void refreshPreset()
       return this.getState()
     },
 
@@ -290,6 +471,7 @@ export function apply(ctx, config) {
       cfg.models = cfg.models.filter((model) => model.id !== id)
       saveConfig(cfg)
       notifyModelsUpdated()
+      void refreshPreset()
       return this.getState()
     },
 
@@ -512,6 +694,15 @@ export function apply(ctx, config) {
   const registration = ctx.llm.registerAdapter([PROVIDER_ID], adapter)
   log('after registerAdapter')
 
+  // 注册「本地模型」会话 preset（含 compaction modelPolicies）；agentPresets 可能稍后才就绪，用 inject 兜底。
+  try {
+    if (agentPresetsService()) void refreshPreset()
+    else if (typeof ctx.inject === 'function') ctx.inject(['agentPresets'], () => { void refreshPreset() })
+    else log('local preset skipped: agentPresets unavailable')
+  } catch (error) {
+    log(`local preset boot failed: ${error?.message ?? error}`)
+  }
+
   try {
     if (typeof ctx.llm.registerConfigurableProviders === 'function') {
       const ns = (() => {
@@ -600,9 +791,11 @@ export function apply(ctx, config) {
   const dispose = () => {
     if (disposed) return
     disposed = true
+    log('dispose start')
     clearInterval(idleTimer)
     engineManager.dispose()
     void supervisor.stopAll().catch(() => {})
+    void releaseLocalPreset().then(() => log('local preset released'))
     try {
       if (typeof registration === 'function') registration()
       else if (typeof registration?.dispose === 'function') registration.dispose()

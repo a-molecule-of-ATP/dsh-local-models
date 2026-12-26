@@ -409,6 +409,7 @@ function serializeState(db) {
     errorTemplates: ERROR_TEMPLATES,
     engine: db.engine,
     gpu: db.gpu,
+    preset: db.preset || null,
     idleMinutes: db.idleMinutes,
     autoStartOnRequest: db.autoStartOnRequest,
     toolProfiles: db.toolProfiles,
@@ -444,6 +445,7 @@ function makeSandbox() {
       ],
     },
     gpu: { name: 'Fake GPU', totalMiB: 8188, freeMiB: 7412 },
+    preset: { id: 'local-models', name: '本地模型', registered: true, isDefault: false, defaultId: 'ptc', error: null },
     idleMinutes: 10,
     autoStartOnRequest: true,
     toolProfiles: {},
@@ -697,6 +699,18 @@ function makeSandbox() {
         }
         if (Array.isArray(body.toolPresets)) db.toolPresets = body.toolPresets
         if (Array.isArray(body.sectionPresets)) db.sectionPresets = body.sectionPresets
+        return respond({ ok: true, state: clone(serializeState(db)) })
+      }
+      if (route === 'preset-default') {
+        if (!body || typeof body.enabled !== 'boolean') return respond({ ok: false, error: 'enabled 需为布尔值' })
+        if (db.preset.registered !== true) return respond({ ok: false, error: '本地模型 preset 尚未注册，无法切换默认 preset' })
+        if (body.enabled) {
+          if (!db.preset.isDefault) db.preset.previousDefault = db.preset.defaultId
+          db.preset.defaultId = 'local-models'
+        } else {
+          db.preset.defaultId = db.preset.previousDefault || 'ptc'
+        }
+        db.preset.isDefault = db.preset.defaultId === 'local-models'
         return respond({ ok: true, state: clone(serializeState(db)) })
       }
       return respond({ ok: false, error: 'unknown route ' + route }, 404)
@@ -2755,4 +2769,47 @@ test('R1-8B + 8GB 场景：动态档位含 18K/20K/22K，推荐最大 20K，24K 
   buttonByText(detail(), '保存').props.onClick()
   await flush()
   assert.equal(client.controls.db.models[1].contextWindow, 24576)
+})
+
+test('本地模型 preset 卡片：注册状态、设为默认开关调用 preset-default 并回显', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const checkbox = () => inputById(tree(), 'local-models-default-preset')
+  const card = () => cardById(tree(), 'local-models-preset-card')
+  assert.ok(card(), '应显示 preset 卡片')
+  assert.match(textOf(card()), /「本地模型」会话 preset/)
+  assert.match(textOf(card()), /已注册/)
+  assert.match(textOf(card()), /设为新会话默认 preset/)
+  assert.equal(textOf(card()).includes('当前默认'), false)
+  assert.equal(checkbox().props.checked, false)
+  assert.equal(checkbox().props.disabled, false)
+
+  checkbox().props.onChange({ target: { checked: true } })
+  await flush()
+  const onReq = client.controls.requests.filter((r) => r.route === 'preset-default')
+  assert.equal(onReq.length, 1)
+  assert.deepEqual(onReq[0].body, { enabled: true })
+  assert.ok(textOf(card()).includes('当前默认'))
+  assert.equal(checkbox().props.checked, true)
+
+  checkbox().props.onChange({ target: { checked: false } })
+  await flush()
+  const offReq = client.controls.requests.filter((r) => r.route === 'preset-default')
+  assert.equal(offReq.length, 2)
+  assert.deepEqual(offReq[1].body, { enabled: false })
+  assert.equal(checkbox().props.checked, false)
+  assert.equal(textOf(card()).includes('当前默认'), false)
+})
+
+test('本地模型 preset 卡片：未注册时禁用开关并说明原因', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.preset = { id: 'local-models', name: '本地模型', registered: false, isDefault: false, defaultId: 'ptc', error: '未找到 agentPresets 服务' }
+    },
+  })
+  const card = cardById(client.tree(), 'local-models-preset-card')
+  assert.ok(card)
+  assert.match(textOf(card), /未注册/)
+  assert.match(textOf(card), /未找到 agentPresets 服务/)
+  assert.equal(inputById(client.tree(), 'local-models-default-preset').props.disabled, true)
 })

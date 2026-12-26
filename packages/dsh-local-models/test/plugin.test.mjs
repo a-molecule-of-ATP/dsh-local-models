@@ -94,7 +94,7 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
       defaultEffort: 'off',
     })
 
-    assert.equal(routes.length, 12, '应注册 12 条 bridge 路由')
+    assert.equal(routes.length, 13, '应注册 13 条 bridge 路由')
     for (const route of routes) {
       assert.equal(route.kind, 'exact')
       assert.equal(route.auth, 'anonymous')
@@ -291,6 +291,143 @@ test('save-settings：toolProfiles 覆盖与恢复默认写回 config.json', asy
     assert.deepEqual(reset.state.toolProfiles, {})
     const savedPresets = await post({})
     assert.equal(savedPresets.state.whitelist.toolPresets.length, 1)
+  } finally {
+    for (const dispose of cleanups) { try { dispose() } catch { /* ignore */ } }
+    if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
+    removeDir(tempDir)
+  }
+})
+
+test('本地模型 preset：apply 注册含 compaction modelPolicies；save-model 后重建；preset-default 经 settings 写入并可恢复', async () => {
+  const previous = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  const tempDir = makeTempDir('dsh-local-models-preset-')
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = tempDir
+  const cleanups = []
+  const registered = []
+  const registry = {
+    defaultId: 'ptc',
+    async register(definition) {
+      registered.push(definition)
+      return async () => {
+        const at = registered.indexOf(definition)
+        if (at >= 0) registered.splice(at, 1)
+      }
+    },
+  }
+  const settingsWrites = []
+  const settings = {
+    describe() {
+      return [{
+        ns: 'agent-preset-registry',
+        revision: 3,
+        value: { selectedDefault: registry.defaultId },
+      }]
+    },
+    async update(ns, patch, revision) {
+      settingsWrites.push({ ns, patch, revision })
+      if (typeof patch.selectedDefault === 'string') registry.defaultId = patch.selectedDefault
+    },
+  }
+  try {
+    const routes = []
+    const ctx = {
+      llm: { registerAdapter() { return () => {} } },
+      inject(deps, callback) {
+        callback({
+          webServer: { register(route) { routes.push(route) } },
+          effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
+        })
+      },
+      effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
+      get(name) {
+        if (name === 'agentPresets') return registry
+        if (name === 'settings') return settings
+        return undefined
+      },
+      emit() {},
+    }
+    const smoke = {
+      id: 'smoke-model',
+      name: 'Smoke Model',
+      gguf: 'C:/fake/smoke.gguf',
+      mmproj: null,
+      contextWindow: 8192,
+      maxTokens: 2048,
+      vision: false,
+      thinking: 'toggle',
+      extraArgs: [],
+    }
+    plugin.apply(ctx, { models: [smoke] })
+    const settle = async () => {
+      for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    const flatten = (entries, out = []) => {
+      for (const entry of entries) {
+        out.push(entry)
+        if (Array.isArray(entry.config)) flatten(entry.config, out)
+      }
+      return out
+    }
+    const compactionBasic = (definition) => flatten(definition.plugins).find((entry) => entry.id === 'compaction-basic')
+    const post = (name, payload) => new Promise((resolve) => {
+      const route = routes.find((r) => r.path === `/api/dsh-local-models/${name}`)
+      const req = {
+        method: 'POST',
+        socket: { remoteAddress: '127.0.0.1' },
+        headers: { host: '127.0.0.1' },
+        on(event, fn) {
+          if (event === 'data') queueMicrotask(() => fn(Buffer.from(JSON.stringify(payload))))
+          if (event === 'end') queueMicrotask(() => fn())
+        },
+      }
+      const res = { statusCode: 0, setHeader() {}, end(text) { resolve(JSON.parse(text)) } }
+      route.handler(req, res)
+    })
+
+    await settle()
+    assert.equal(registered.length, 1, 'apply 应通过 agentPresets.register 注册本地模型 preset')
+    const definition = registered[0]
+    assert.equal(definition.id, 'local-models')
+    assert.equal(definition.name, '本地模型')
+    assert.deepEqual(compactionBasic(definition).config.modelPolicies, [
+      { provider: 'local-native', model: 'smoke-model', headroomTokens: 2048, maxTokens: 2048 },
+    ])
+
+    const initial = await post('state', {})
+    assert.equal(initial.ok, true)
+    assert.equal(initial.state.preset.registered, true)
+    assert.equal(initial.state.preset.isDefault, false)
+    assert.equal(initial.state.preset.defaultId, 'ptc')
+
+    const enabled = await post('preset-default', { enabled: true })
+    assert.equal(enabled.ok, true)
+    assert.deepEqual(settingsWrites.at(-1), {
+      ns: 'agent-preset-registry',
+      patch: { selectedDefault: 'local-models' },
+      revision: 3,
+    })
+    assert.equal(enabled.state.preset.isDefault, true)
+    assert.equal(enabled.state.preset.defaultId, 'local-models')
+
+    const disabled = await post('preset-default', { enabled: false })
+    assert.equal(disabled.ok, true)
+    assert.deepEqual(settingsWrites.at(-1), {
+      ns: 'agent-preset-registry',
+      patch: { selectedDefault: 'ptc' },
+      revision: 3,
+    })
+    assert.equal(disabled.state.preset.isDefault, false)
+    assert.equal(disabled.state.preset.defaultId, 'ptc')
+
+    // 保存模型后按新配置重建 preset（旧定义注销、新 policies 生效）
+    const saved = await post('save-model', { model: { ...smoke, contextWindow: 16384, maxTokens: 3072 } })
+    assert.equal(saved.ok, true)
+    await settle()
+    assert.equal(registered.length, 1, '重建后只保留一份注册定义')
+    assert.deepEqual(compactionBasic(registered[0]).config.modelPolicies, [
+      { provider: 'local-native', model: 'smoke-model', headroomTokens: 3072, maxTokens: 3072 },
+    ])
   } finally {
     for (const dispose of cleanups) { try { dispose() } catch { /* ignore */ } }
     if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
