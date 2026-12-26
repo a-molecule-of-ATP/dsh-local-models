@@ -113,6 +113,7 @@ const LOCAL_MODELS_MODULE = {
 
     // DSH 0.3.0-rc.4 实际定义的主题令牌（已对照 app.asar 核对）；不要引入未定义变量。
     // 仅有的非令牌颜色是勾号/横杠的白色与下拉阴影的 rgba 黑，集中在本样式表内。
+    // ── 样式区：.dsh-lm-* 作用域，仅使用顶部说明中的 --dsw-alias-* 令牌
     const CSS_TEXT = `
 .dsh-lm-page { display: flex; flex-direction: column; gap: 14px; padding: 20px 24px 56px; box-sizing: border-box; width: 100%; max-width: 1100px; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.5; }
 .dsh-lm-page * { box-sizing: border-box; }
@@ -372,6 +373,7 @@ const LOCAL_MODELS_MODULE = {
 .dsh-lm-managed { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 9px; border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent); }
 `
 
+    // ── 纯函数区：错误文案、上下文档位、state 归一化与数据校验
     function describeError(error) {
       if (error && error.code) {
         const text = serverErrorText(error.code, error.params)
@@ -477,6 +479,14 @@ const LOCAL_MODELS_MODULE = {
       const set = new Set(left)
       for (const item of right) if (!set.has(item)) return false
       return true
+    }
+
+    // 删除某个模型对应的草稿条目；原对象未持有该 key 时保持引用不变，避免无谓重渲染。
+    function dropDraftEntry(prev, modelKey) {
+      if (!prev || !Object.prototype.hasOwnProperty.call(prev, modelKey)) return prev
+      const next = { ...prev }
+      delete next[modelKey]
+      return next
     }
 
     function formatContext(value) {
@@ -1019,6 +1029,7 @@ const LOCAL_MODELS_MODULE = {
       return { ggufPath, mmprojPath, note: notes.join('；') }
     }
 
+    // ── 通用 UI 原子：下拉、按钮、显存预算条
     function groupItems(items) {
       const groups = []
       const byKey = new Map()
@@ -1257,6 +1268,7 @@ const LOCAL_MODELS_MODULE = {
       )
     }
 
+    // ── 高级模型设置编辑器（opt-in 聊天模板 / 图片 tokens / extraArgs）
     function ModelAdvancedEditor({ model, form, busyAny, onChange, onSave }) {
       const [openDrop, setOpenDrop] = React.useState(null)
       const [confirmStop, setConfirmStop] = React.useState(false)
@@ -1473,6 +1485,7 @@ const LOCAL_MODELS_MODULE = {
       )
     }
 
+    // ── 主面板：引擎卡、模型条与详情、白名单、向导与弹窗
     function LocalModelsTab() {
       const [data, setData] = React.useState(null)
       const [loading, setLoading] = React.useState(true)
@@ -1740,16 +1753,10 @@ const LOCAL_MODELS_MODULE = {
         const model = selectedModel
         if (!model) return
         setDrafts((prev) => {
-          if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
-          const next = { ...prev }
-          delete next[model.key]
-          return next
+          return dropDraftEntry(prev, model.key)
         })
         setAdvForms((prev) => {
-          if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
-          const next = { ...prev }
-          delete next[model.key]
-          return next
+          return dropDraftEntry(prev, model.key)
         })
         if (wlDirty && wlModelId) {
           const base = defaultDraftFor(wlModelId)
@@ -1788,10 +1795,7 @@ const LOCAL_MODELS_MODULE = {
               if (ctxDirty) setDrafts((prev) => ({ ...(prev || {}), [model.key]: String(ctxValue) }))
               if (advDirty) {
                 setAdvForms((prev) => {
-                  if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
-                  const next = { ...prev }
-                  delete next[model.key]
-                  return next
+            return dropDraftEntry(prev, model.key)
                 })
               }
             }
@@ -2016,10 +2020,7 @@ const LOCAL_MODELS_MODULE = {
             setDeleteTarget(null)
             setDeleteFiles(false)
             setDrafts((prev) => {
-              if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
-              const next = { ...prev }
-              delete next[model.key]
-              return next
+                return dropDraftEntry(prev, model.key)
             })
           }
           return { message: '已删除：' + model.name }
@@ -2317,10 +2318,7 @@ const LOCAL_MODELS_MODULE = {
           await call('save-model', { model: { ...base, ...patch } })
           if (mountedRef.current) {
             setAdvForms((prev) => {
-              if (!prev || !Object.prototype.hasOwnProperty.call(prev, model.key)) return prev
-              const next = { ...prev }
-              delete next[model.key]
-              return next
+                return dropDraftEntry(prev, model.key)
             })
           }
           return { message: '已保存高级设置：' + model.name }
@@ -2772,11 +2770,7 @@ const LOCAL_MODELS_MODULE = {
                     '撤销',
                     () => {
                       setCtxConfirmKey(null)
-                      setDrafts((prev) => {
-                        const next = { ...(prev || {}) }
-                        delete next[model.key]
-                        return next
-                      })
+                      setDrafts((prev) => dropDraftEntry(prev, model.key))
                     },
                     { small: true, disabled: busyAny, title: '恢复到上次保存的上下文长度' },
                   )

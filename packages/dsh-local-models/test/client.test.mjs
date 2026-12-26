@@ -1946,7 +1946,7 @@ test('运行中模型不做显存预算判定：显示按 PID 实测占用，无
   assert.equal(findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-over').length, 0)
   assert.equal(findAll(detail, (n) => n.props && n.props['data-role'] === 'ctx-preview-note').length, 0)
   // 后端 /state 对运行中模型同样跳过静态估算
-  const serverSource = await (await import('node:fs/promises')).readFile(new URL('../lib/index.js', import.meta.url), 'utf8')
+  const serverSource = await (await import('node:fs/promises')).readFile(new URL('../lib/manager.js', import.meta.url), 'utf8')
   assert.match(serverSource, /const isActive = runningModelId === model\.id/)
   assert.match(serverSource, /isActive\s*\?\s*\{\s*running: true/)
 })
@@ -2190,7 +2190,7 @@ test('显存实时性：聚焦/可见/手动刷新强制重探测并防抖；前
   assert.equal(forceStates().length, before + 3, '超过防抖间隔后手动刷新应强制刷新')
 
   // 文案由 lib/error-codes.js 单一来源维护，客户端按错误码套用 /state 下发的模板。
-  const serverSource = fs.readFileSync(fileURLToPath(new URL('../lib/index.js', import.meta.url)), 'utf8')
+  const serverSource = fs.readFileSync(fileURLToPath(new URL('../lib/manager.js', import.meta.url)), 'utf8')
   assert.ok(clientSource.includes('ERROR_CODES.VRAM_INSUFFICIENT'))
   assert.ok(clientSource.includes('ERROR_CODES.MMPROJ_MISSING'))
   assert.ok(serverSource.includes('ERROR_CODES.VRAM_INSUFFICIENT'))

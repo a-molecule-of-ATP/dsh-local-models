@@ -1,0 +1,393 @@
+// 本地模型 manager：状态装配、模型与设置读写、导入/引擎任务、日志尾部。
+// 从 lib/index.js 拆出；对外接口与 bridge 路由保持不变。
+import fs from 'node:fs'
+import path from 'node:path'
+import { listEngineBackends } from './engine-plans.js'
+import { runtimeRoot } from './engine-install.js'
+import { budgetBasis, deriveGgufCapabilities, estimateModelVram, readGgufMetadata } from './gguf.js'
+import { detectGpu, gpuProcessMemoryMiB } from './gpu.js'
+import { chatTemplateFileExists } from './chat-template.js'
+import { readCatalog } from './catalog.js'
+import { ERROR_CODES, ERROR_TEMPLATES, localModelsError } from './error-codes.js'
+import {
+  importLocalGguf,
+  importOllamaModel,
+  inspectGgufFile,
+  isLibraryModelDir,
+  removeLibraryModel,
+  scanOllamaModels as scanOllamaLibrary,
+} from './model-library.js'
+import { logPath, MODEL_ID_RE, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, validateModel } from './store.js'
+import { buildWhitelistModels, TOOL_PROFILE_MODELS } from './whitelist.js'
+
+export function createManager({ ctx, getConfig, log, supervisor, engineManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration }) {
+  const findModel = (id) => getConfig().models.find((model) => model.id === id)
+  const manager = {
+    async getState(options = {}) {
+      const cfg = getConfig()
+      const runtimes = supervisor.listRuntime()
+      const gpu = await detectGpu({ force: options?.forceGpu === true })
+      const runningModelId = Object.entries(runtimes).find(([, rt]) => rt.state === 'running' || rt.state === 'starting')?.[0] ?? null
+      const enginePath = String(cfg.enginePath ?? '')
+      let engineExists = false
+      if (enginePath.length > 0) {
+        try {
+          engineExists = fs.existsSync(enginePath)
+        } catch {
+          engineExists = false
+        }
+      }
+      const fileExists = (value) => {
+        if (typeof value !== 'string' || value.trim().length === 0) return null
+        try {
+          return fs.existsSync(value)
+        } catch {
+          return false
+        }
+      }
+      // 读取 GGUF 元数据里的原生上下文长度（如 qwen3.5-4b 的 262144）与模板工具声明能力，
+      // 仅用于界面标注/提示，不影响已保存配置。
+      const ggufCapabilitiesOf = (model) => {
+        try {
+          if (typeof model.gguf !== 'string' || model.gguf.trim().length === 0) return null
+          if (!fs.existsSync(model.gguf)) return null
+          const meta = readGgufMetadata(model.gguf)
+          const value = Number(meta?.contextLength)
+          return {
+            nativeContextLength: Number.isFinite(value) && value > 0 ? Math.trunc(value) : null,
+            nativeToolTemplate: deriveGgufCapabilities(meta).nativeToolTemplate,
+          }
+        } catch {
+          return null
+        }
+      }
+      // 预算一律按当前实时空闲显存估算：运行中 llama-server 的占用已在 nvidia-smi 中扣过，
+      // 不再加回估算占用；切换模型时先停旧，再重新探测实时空闲校验。
+      const calibration = readCalibration()
+      const basis = budgetBasis(gpu)
+      return {
+        version: 1,
+        errorCodes: ERROR_CODES,
+        errorTemplates: ERROR_TEMPLATES,
+        engine: {
+          path: enginePath,
+          exists: engineExists,
+          runningModelId,
+          runtimeRoot: runtimeRoot(),
+          managed: engineManager.managed(),
+          job: engineManager.snapshot(),
+          backends: listEngineBackends(),
+        },
+        gpu,
+        preset: presetView(),
+        idleMinutes: cfg.idleMinutes,
+        autoStartOnRequest: cfg.autoStartOnRequest,
+        toolProfiles: cfg.toolProfiles ?? {},
+        whitelist: {
+          models: buildWhitelistModels(cfg.models),
+          catalog: readCatalog(),
+          toolPresets: cfg.toolPresets ?? [],
+          sectionPresets: cfg.sectionPresets ?? [],
+        },
+        models: cfg.models.map((model) => {
+          const runtime = runtimes[model.id] ?? supervisor.snapshot(model.id)
+          const caps = ggufCapabilitiesOf(model)
+          const isActive = runningModelId === model.id ||
+            runtime.state === 'running' || runtime.state === 'starting' || runtime.state === 'stopping'
+          // 运行中模型已由 llama-server 实际占用显存（已在 nvidia-smi 实时空闲里扣除），
+          // 不再套用「全量 offload 静态估算 vs 实时空闲」的启动预算判定，避免假超限；
+          // 只展示按 PID 查询的进程实测占用。
+          const measuredTotalMiB = runtime.pid !== null && runtime.pid !== undefined
+            ? gpuProcessMemoryMiB(runtime.pid, gpu?.processes)
+            : null
+          const budget = isActive
+            ? {
+                running: true,
+                measuredTotalMiB,
+                estimatedMiB: null,
+                fits: null,
+                strictFits: null,
+                headroomMiB: null,
+                fitContextWindow: null,
+                suggestedContextWindow: null,
+                freeMiB: gpu?.freeMiB ?? null,
+                totalMiB: gpu?.totalMiB ?? null,
+                note: '模型运行中，显存由 llama-server 实际占用；停止后再按实时空闲估算启动预算。',
+              }
+            : {
+                ...estimateModelVram(model, basis.gpu, { calibration }),
+                basisFreeMiB: basis.basisFreeMiB,
+                liveFreeMiB: basis.liveFreeMiB,
+              }
+          return {
+            ...model,
+            mmprojExists: fileExists(model.mmproj),
+            nativeContextLength: caps ? caps.nativeContextLength : null,
+            nativeToolTemplate: caps ? caps.nativeToolTemplate : null,
+            chatTemplateFileExists: model.chatTemplateFile ? chatTemplateFileExists(model.chatTemplateFile) : null,
+            budget,
+            runtime,
+          }
+        }),
+      }
+    },
+
+    async start(id) {
+      const model = findModel(id)
+      if (!model) throw new Error(`没有这个模型：${id}`)
+      if (model.vision === true && typeof model.mmproj === 'string' && model.mmproj.trim().length > 0) {
+        let exists = false
+        try {
+          exists = fs.existsSync(model.mmproj)
+        } catch {
+          exists = false
+        }
+        if (!exists) throw localModelsError(ERROR_CODES.MMPROJ_MISSING)
+      }
+      // 切换模型时先停掉其它运行中的模型，再按停完后的实时空闲显存校验；
+      // 若顺序颠倒，运行中模型占用的显存会被算进「空闲不足」，导致连重启当前模型都被误拒。
+      await stopOtherModels(id)
+      const calibration = readCalibration()
+      let estimate = estimateModelVram(model, await detectGpu({ force: true }), { calibration })
+      if (estimate.fits === false) {
+        // 进程退出后显存释放可能有短暂延迟，等 400ms 再强制重探测一次。
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        estimate = estimateModelVram(model, await detectGpu({ force: true }), { calibration })
+      }
+      if (estimate.fits === false) {
+        throw localModelsError(ERROR_CODES.VRAM_INSUFFICIENT, {
+          estimatedMiB: estimate.estimatedMiB,
+          freeMiB: estimate.freeMiB,
+        })
+      }
+      lastUsed.set(id, Date.now())
+      return supervisor.start(model)
+    },
+
+    async stop(id) {
+      if (id === undefined) {
+        await supervisor.stopAll()
+        return
+      }
+      if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
+      await supervisor.stop(id)
+    },
+
+    async saveModel(input) {
+      const model = validateModel(input)
+      // mmproj 已绑定但文件被删/移动：保存与启动都拦截，要求重选或解除绑定。
+      if (model.vision === true && typeof model.mmproj === 'string' && model.mmproj.trim().length > 0) {
+        let exists = false
+        try {
+          exists = fs.existsSync(model.mmproj)
+        } catch {
+          exists = false
+        }
+        if (!exists) throw localModelsError(ERROR_CODES.MMPROJ_MISSING)
+      }
+      const cfg = getConfig()
+      const rt = supervisor.snapshot(model.id)
+      if (rt.state !== 'stopped' && rt.state !== 'error') await supervisor.stop(model.id)
+      const index = cfg.models.findIndex((item) => item.id === model.id)
+      if (index >= 0) cfg.models[index] = model
+      else cfg.models.push(model)
+      saveConfig(cfg)
+      notifyModelsUpdated()
+      void refreshPreset()
+      return this.getState()
+    },
+
+    async deleteModel(id, options = {}) {
+      if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
+      const cfg = getConfig()
+      const target = cfg.models.find((model) => model.id === id)
+      if (!target) throw new Error(`没有这个模型：${id}`)
+      const rt = supervisor.snapshot(id)
+      if (rt.state !== 'stopped' && rt.state !== 'error') await supervisor.stop(id)
+      // 仅当 gguf 位于本插件模型库 models/<id>/ 且显式要求时清理文件；外部路径只删配置项。
+      if (options?.removeFiles === true && isLibraryModelDir(target.gguf, id)) {
+        const removed = removeLibraryModel(id)
+        if (removed) log(`removed library model: ${id}`)
+      }
+      cfg.models = cfg.models.filter((model) => model.id !== id)
+      saveConfig(cfg)
+      notifyModelsUpdated()
+      void refreshPreset()
+      return this.getState()
+    },
+
+    async scanOllamaModels() {
+      return scanOllamaLibrary()
+    },
+
+    async inspectModel(payload = {}) {
+      const input = payload && typeof payload === 'object' ? payload : {}
+      const kind = input.kind === 'ollama' ? 'ollama' : 'gguf'
+      if (kind === 'ollama') {
+        const scan = scanOllamaLibrary()
+        const wantedId = String(input.id ?? '').trim()
+        const wantedManifest = String(input.entry?.manifestPath ?? input.manifestPath ?? '').trim()
+        const hit = scan.models.find((item) => (wantedId && item.id === wantedId) || (wantedManifest && item.manifestPath === path.resolve(wantedManifest)))
+        if (!hit) throw new Error(`未找到可用的 Ollama 模型：${wantedId || wantedManifest || '(未指定)'}`)
+        const inspection = inspectGgufFile(hit.blobs.model, { mmprojPath: hit.blobs.projector })
+        return {
+          ...inspection,
+          kind: 'ollama',
+          entry: hit,
+          name: hit.name,
+          tag: hit.tag,
+          ref: hit.ref,
+          id: hit.id,
+        }
+      }
+      const file = input.path ?? input.modelPath
+      if (typeof file !== 'string' || file.trim().length === 0) throw new Error('缺少 GGUF 文件路径')
+      const inspection = inspectGgufFile(file, {
+        mmprojPath: input.mmprojPath ?? null,
+        autoDetectMmproj: input.autoDetectMmproj !== false,
+      })
+      return { ...inspection, kind: 'gguf', suggestedName: path.basename(inspection.files.model).replace(/-\d{5}-of-\d{5}\.gguf$/i, '').replace(/\.gguf$/i, '') }
+    },
+
+    async importModel(payload = {}) {
+      const input = payload && typeof payload === 'object' ? payload : {}
+      const kind = input.kind === 'ollama' ? 'ollama' : 'gguf'
+      const cfg = getConfig()
+      const takenIds = cfg.models.map((model) => model.id)
+      const copyRaw = input.copy !== undefined ? input.copy : input.transfer
+      const transfer = copyRaw === true || copyRaw === 'copy'
+        ? 'copy'
+        : copyRaw === 'link'
+          ? 'link'
+          : 'auto'
+      const common = {
+        id: typeof input.id === 'string' ? input.id.trim() : undefined,
+        name: typeof input.name === 'string' ? input.name.trim() : undefined,
+        profileId: input.profileId,
+        transfer,
+        takenIds,
+      }
+      let result
+      if (kind === 'ollama') {
+        let entry = input.entry && typeof input.entry === 'object' ? input.entry : null
+        if (!entry && typeof input.manifestPath === 'string' && input.manifestPath.trim()) entry = { manifestPath: input.manifestPath.trim() }
+        if (!entry) {
+          const wantedId = String(input.id ?? '').trim()
+          const hit = scanOllamaLibrary().models.find((item) => item.id === wantedId)
+          if (hit) entry = hit
+        }
+        if (!entry) throw new Error('缺少 Ollama 模型条目（先扫描并选择要导入的模型）')
+        result = await importOllamaModel(entry, common)
+      } else {
+        const modelPath = input.path ?? input.modelPath
+        if (typeof modelPath !== 'string' || modelPath.trim().length === 0) throw new Error('缺少 GGUF 文件路径')
+        result = await importLocalGguf({
+          modelPath,
+          mmprojPath: input.mmprojPath ?? null,
+          autoDetectMmproj: input.autoDetectMmproj !== false,
+        }, common)
+      }
+      try {
+        await this.saveModel(result.model)
+      } catch (error) {
+        try { if (isLibraryModelDir(result.model.gguf, result.id)) removeLibraryModel(result.id) } catch { /* best-effort rollback */ }
+        throw error
+      }
+      const state = await this.getState()
+      log(`model imported: ${result.id} (${kind}, copied=${result.copied === true})`)
+      return {
+        state,
+        model: result.model,
+        imported: {
+          id: result.id,
+          dir: result.dir,
+          copied: result.copied === true,
+          kind,
+          name: result.model.name,
+        },
+      }
+    },
+
+    async startEngineInstall(payload = {}) {
+      engineManager.start({
+        version: payload?.version,
+        backend: payload?.backend,
+        confirm: payload?.confirm === true,
+      })
+      return this.getState()
+    },
+
+    async cancelEngineInstall() {
+      engineManager.cancel()
+      return this.getState()
+    },
+
+    async saveSettings(patch) {
+      let cfg = getConfig()
+      if (patch.enginePath !== undefined) cfg.enginePath = String(patch.enginePath ?? '').trim()
+      if (patch.idleMinutes !== undefined) {
+        const value = Number(patch.idleMinutes)
+        if (!Number.isFinite(value)) throw new Error('idleMinutes 必须是数字')
+        cfg.idleMinutes = Math.min(1440, Math.max(0, Math.trunc(value)))
+      }
+      if (patch.autoStartOnRequest !== undefined) cfg.autoStartOnRequest = Boolean(patch.autoStartOnRequest)
+      if (patch.toolProfiles !== undefined) {
+        if (patch.toolProfiles === null) {
+          cfg.toolProfiles = {}
+        } else if (typeof patch.toolProfiles === 'object' && !Array.isArray(patch.toolProfiles)) {
+          const merged = { ...(cfg.toolProfiles ?? {}) }
+          const configuredIds = new Set(cfg.models.map((model) => model.id))
+          for (const [key, value] of Object.entries(patch.toolProfiles)) {
+            if (!TOOL_PROFILE_MODELS.includes(key) && !configuredIds.has(key)) throw new Error(`未知本地模型配置：${key}`)
+            if (value === null || value === undefined) {
+              delete merged[key]
+            } else if (typeof value !== 'object' || Array.isArray(value)) {
+              throw new Error(`模型 ${key} 的工具配置必须是对象`)
+            } else if (Array.isArray(value.allow) && value.allow.length === 0) {
+              // 空 allow 语义 = 删除覆盖、回退默认（面板禁止直接保存空工具集）。
+              delete merged[key]
+            } else {
+              merged[key] = value
+            }
+          }
+          cfg.toolProfiles = normalizeToolProfiles(merged)
+        } else {
+          throw new Error('toolProfiles 必须是对象')
+        }
+      }
+      if (patch.toolPresets !== undefined) {
+        if (!Array.isArray(patch.toolPresets)) throw new Error('toolPresets 必须是数组')
+        cfg.toolPresets = normalizeToolPresets(patch.toolPresets)
+      }
+      if (patch.sectionPresets !== undefined) {
+        if (!Array.isArray(patch.sectionPresets)) throw new Error('sectionPresets 必须是数组')
+        cfg.sectionPresets = normalizeSectionPresets(patch.sectionPresets)
+      }
+      cfg = saveConfig(cfg)
+      return this.getState()
+    },
+
+    async logTail(id, bytes) {
+      if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
+      const size = Math.min(65536, Math.max(0, Number(bytes) || 8192))
+      const file = logPath(id)
+      try {
+        const stat = fs.statSync(file)
+        const want = Math.min(size, stat.size)
+        if (want === 0) return ''
+        const fd = fs.openSync(file, 'r')
+        try {
+          const buffer = Buffer.allocUnsafe(want)
+          fs.readSync(fd, buffer, 0, want, stat.size - want)
+          return buffer.toString('utf8')
+        } finally {
+          fs.closeSync(fd)
+        }
+      } catch {
+        return ''
+      }
+    },
+  }
+
+  return manager
+}
