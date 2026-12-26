@@ -186,6 +186,7 @@ export const IMPORT_MAX_CONTEXT = 32768
  * - thinking：R1 名称/架构 → always；模板或元数据出现思考开关/推理内容线索 → toggle；否则 none
  * - reasoningContent：模板声明 reasoning_content 或模型为 R1
  * - toolCall：模板含 tool_call / tool_calls / function_call
+ * - nativeToolTemplate：模板自带 `{% if tools %}` 声明块；缺失时 llama.cpp 会退化并无法发起真实工具调用
  */
 export function deriveGgufCapabilities(metadata) {
   const raw = metadata?.raw && typeof metadata.raw === 'object' ? metadata.raw : {}
@@ -207,6 +208,7 @@ export function deriveGgufCapabilities(metadata) {
   const thinking = isR1 ? 'always' : (thinkHint ? 'toggle' : 'none')
   const reasoningContent = isR1 || /reasoning_content/.test(templateLower)
   const toolCall = /tool_call|tool_calls|function_call/.test(templateLower)
+  const nativeToolTemplate = /\{%-?\s*if\s+tools\b/i.test(templateRaw)
   const contextLength = Number.isFinite(Number(metadata?.contextLength)) && Number(metadata.contextLength) > 0
     ? Math.trunc(Number(metadata.contextLength))
     : null
@@ -218,6 +220,7 @@ export function deriveGgufCapabilities(metadata) {
     reasoning: thinking !== 'none',
     reasoningContent,
     toolCall,
+    nativeToolTemplate,
     contextLength,
   }
 }

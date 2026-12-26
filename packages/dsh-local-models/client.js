@@ -715,6 +715,9 @@ const LOCAL_MODELS_MODULE = {
         parallel: finiteNumber(source.parallel),
         imageMinTokens: finiteNumber(source.imageMinTokens),
         imageMaxTokens: finiteNumber(source.imageMaxTokens),
+        chatTemplateFile: asString(source.chatTemplateFile),
+        chatTemplateFileExists: source.chatTemplateFileExists === undefined ? null : source.chatTemplateFileExists === true,
+        nativeToolTemplate: source.nativeToolTemplate === undefined ? null : source.nativeToolTemplate === true,
         mmprojExists: source.mmprojExists === undefined ? null : source.mmprojExists === true,
         budget: source.budget && typeof source.budget === 'object' ? source.budget : null,
         runtime: {
@@ -902,6 +905,7 @@ const LOCAL_MODELS_MODULE = {
         parallel: raw.parallel === undefined || raw.parallel === null ? '1' : String(raw.parallel),
         imageMinTokens: raw.imageMinTokens === undefined || raw.imageMinTokens === null ? '' : String(raw.imageMinTokens),
         imageMaxTokens: raw.imageMaxTokens === undefined || raw.imageMaxTokens === null ? '' : String(raw.imageMaxTokens),
+        chatTemplateFile: asString(raw.chatTemplateFile),
         extraArgs: Array.isArray(raw.extraArgs) ? raw.extraArgs.join('\n') : '',
       }
     }
@@ -922,6 +926,7 @@ const LOCAL_MODELS_MODULE = {
         parallel: Number(form.parallel),
         imageMinTokens: form.imageMinTokens === '' ? null : Number(form.imageMinTokens),
         imageMaxTokens: form.imageMaxTokens === '' ? null : Number(form.imageMaxTokens),
+        chatTemplateFile: String(form.chatTemplateFile || '').trim() || null,
         extraArgs: String(form.extraArgs || '').split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0),
       }
     }
@@ -1402,6 +1407,33 @@ const LOCAL_MODELS_MODULE = {
               ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'mmproj-invalid-legacy' }, '历史绑定的 mmproj 文件已失效；当前未启用视觉，不影响纯文本使用，可点「解除绑定」清理。')
               : null,
             form.vision && !mmprojPath ? h('div', { className: 'dsh-lm-warn-text' }, '视觉模型缺少 mmproj：请先选择文件，或取消勾选视觉模型。') : null,
+          ),
+          h(
+            'div',
+            { key: prefix + 'chatTemplateFile', className: 'dsh-lm-field wide' },
+            h('span', { className: 'dsh-lm-muted' }, '聊天模板覆盖（opt-in，默认关闭；留空用 GGUF 内嵌模板）'),
+            h('input', {
+              id: prefix + 'chatTemplateFile',
+              type: 'text',
+              placeholder: 'builtin:r1-tool-calls 或 .jinja 模板文件完整路径',
+              value: form.chatTemplateFile,
+              disabled: busyAny,
+              className: 'dsh-lm-input' + (busyAny ? ' is-disabled' : ''),
+              onChange: (event) => update('chatTemplateFile', event && event.target ? event.target.value : ''),
+            }),
+            model.nativeToolTemplate === false
+              ? h(
+                  'div',
+                  { className: 'dsh-lm-row', 'data-role': 'native-tool-template-warning' },
+                  h('span', { className: 'dsh-lm-warn-text' }, '内嵌模板未声明 tools：模型可能无法发起真实工具调用（只在正文模拟）。启用内置补丁仅追加启动参数 --chat-template-file，不修改 GGUF。'),
+                  form.chatTemplateFile !== 'builtin:r1-tool-calls'
+                    ? uiButton('填入 R1 工具模板补丁', () => update('chatTemplateFile', 'builtin:r1-tool-calls'), { small: true, disabled: busyAny })
+                    : null,
+                )
+              : null,
+            String(form.chatTemplateFile || '').trim().length > 0 && model.chatTemplateFileExists === false
+              ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'chat-template-missing' }, '所选聊天模板文件不存在；启动前需修正路径。')
+              : null,
           ),
           h(
             'label',

@@ -5,7 +5,8 @@ import { createAdapter, PROVIDER_ID } from './adapter.js'
 import { createBridgeRoutes } from './bridge.js'
 import { readCatalog } from './catalog.js'
 import { detectGpu, gpuProcessMemoryMiB } from './gpu.js'
-import { budgetBasis, calibrationKey, estimateModelVram, readGgufMetadata } from './gguf.js'
+import { budgetBasis, calibrationKey, deriveGgufCapabilities, estimateModelVram, readGgufMetadata } from './gguf.js'
+import { chatTemplateFileExists } from './chat-template.js'
 import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
 import { listEngineBackends } from './engine-plans.js'
@@ -380,14 +381,18 @@ export function apply(ctx, config) {
           return false
         }
       }
-      // 读取 GGUF 元数据里的原生上下文长度（如 qwen3.5-4b 的 262144），用于界面标注，不影响已保存配置。
-      const nativeContextLengthOf = (model) => {
+      // 读取 GGUF 元数据里的原生上下文长度（如 qwen3.5-4b 的 262144）与模板工具声明能力，
+      // 仅用于界面标注/提示，不影响已保存配置。
+      const ggufCapabilitiesOf = (model) => {
         try {
           if (typeof model.gguf !== 'string' || model.gguf.trim().length === 0) return null
           if (!fs.existsSync(model.gguf)) return null
           const meta = readGgufMetadata(model.gguf)
           const value = Number(meta?.contextLength)
-          return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null
+          return {
+            nativeContextLength: Number.isFinite(value) && value > 0 ? Math.trunc(value) : null,
+            nativeToolTemplate: deriveGgufCapabilities(meta).nativeToolTemplate,
+          }
         } catch {
           return null
         }
@@ -422,6 +427,7 @@ export function apply(ctx, config) {
         },
         models: cfg.models.map((model) => {
           const runtime = runtimes[model.id] ?? supervisor.snapshot(model.id)
+          const caps = ggufCapabilitiesOf(model)
           const isActive = runningModelId === model.id ||
             runtime.state === 'running' || runtime.state === 'starting' || runtime.state === 'stopping'
           // 运行中模型已由 llama-server 实际占用显存（已在 nvidia-smi 实时空闲里扣除），
@@ -452,7 +458,9 @@ export function apply(ctx, config) {
           return {
             ...model,
             mmprojExists: fileExists(model.mmproj),
-            nativeContextLength: nativeContextLengthOf(model),
+            nativeContextLength: caps ? caps.nativeContextLength : null,
+            nativeToolTemplate: caps ? caps.nativeToolTemplate : null,
+            chatTemplateFileExists: model.chatTemplateFile ? chatTemplateFileExists(model.chatTemplateFile) : null,
             budget,
             runtime,
           }

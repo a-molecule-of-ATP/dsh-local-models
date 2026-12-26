@@ -112,6 +112,14 @@ export function validateModel(input) {
     }
     if (extraArgs.length > 32) throw new Error('extraArgs 最多 32 项')
   }
+  // opt-in：仅显式配置时落盘，避免给现有 config.json 凭空增加字段。
+  const chatTemplateRaw = input.chatTemplateFile
+  const chatTemplateFile = typeof chatTemplateRaw === 'string' && chatTemplateRaw.trim().length > 0
+    ? chatTemplateRaw.trim()
+    : null
+  if (chatTemplateFile !== null && chatTemplateFile.length > 1024) {
+    throw new Error('chatTemplateFile 路径最长 1024 字符')
+  }
   return {
     id,
     name,
@@ -130,6 +138,7 @@ export function validateModel(input) {
     imageMinTokens,
     imageMaxTokens,
     extraArgs,
+    ...(chatTemplateFile ? { chatTemplateFile } : {}),
   }
 }
 

@@ -2785,3 +2785,34 @@ test('本地模型 preset 卡片：未注册时显示未注册与原因', async 
   assert.match(textOf(card), /未注册/)
   assert.match(textOf(card), /未找到 agentPresets 服务/)
 })
+
+test('聊天模板覆盖（opt-in）：高级设置提供输入与一键填入，保存提交 chatTemplateFile', async () => {
+  assert.match(clientSource, /const prefix = 'local-models-adv-' \+ model\.key \+ '-'/)
+  assert.match(clientSource, /id: prefix \+ 'chatTemplateFile'/)
+  assert.match(clientSource, /data-role': 'native-tool-template-warning'/)
+  assert.match(clientSource, /填入 R1 工具模板补丁/)
+  assert.match(clientSource, /data-role': 'chat-template-missing'/)
+  assert.match(clientSource, /chatTemplateFile: String\(form\.chatTemplateFile \|\| ''\)\.trim\(\) \|\| null/)
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.models.find((m) => m.id === 'deepseek-r1-8b').nativeToolTemplate = false
+    },
+  })
+  const tree = () => client.tree()
+  const tile = findAll(tree(), (n) => n.type === 'button' && n.props['data-model-id'] === 'deepseek-r1-8b')[0]
+  assert.ok(tile)
+  tile.props.onClick()
+  await flush()
+  const adv = advancedEditor(tree())
+  assert.equal(adv.props.model.nativeToolTemplate, false)
+  assert.equal(adv.props.form.chatTemplateFile, '', '默认不启用任何覆盖')
+  adv.props.onChange({ ...adv.props.form, chatTemplateFile: 'builtin:r1-tool-calls' })
+  await flush()
+  const next = advancedEditor(tree())
+  assert.equal(next.props.form.chatTemplateFile, 'builtin:r1-tool-calls')
+  next.props.onSave({ ...next.props.form, chatTemplateFile: 'builtin:r1-tool-calls' })
+  await flush()
+  const saves = client.controls.requests.filter((req) => req.route === 'save-model')
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].body.model.chatTemplateFile, 'builtin:r1-tool-calls')
+})
