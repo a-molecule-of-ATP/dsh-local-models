@@ -55,7 +55,7 @@ function message(role, content, extra = {}) {
 }
 
 /** Adapter wired to a fake target; records ensureRunning/readImage calls. */
-function makeAdapter(models, { port, contextWindow = 8192, ensureRunningError, attachments, touch } = {}) {
+function makeAdapter(models, { port, contextWindow = 8192, ensureRunningError, attachments, touch, log } = {}) {
   const calls = { ensureRunning: [], readImage: [], touch: [] }
   const adapter = createAdapter({
     listModels: () => models,
@@ -78,6 +78,7 @@ function makeAdapter(models, { port, contextWindow = 8192, ensureRunningError, a
           calls.touch.push(id)
         }
       : undefined,
+    ...(typeof log === 'function' ? { log } : {}),
   })
   return { adapter, calls }
 }
@@ -397,10 +398,11 @@ test('视觉模型图片经 deps.attachments.readImage 转成 image_url data URL
   t.after(() => server.close())
 
   const controller = new AbortController()
-  const ref = { attachmentId: 'att_1', mediaType: 'image/png', bytes: 3, width: 1, height: 1 }
+  const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4z8AAAAMBAQCc479ZAAAAAElFTkSuQmCC', 'base64')
+  const ref = { attachmentId: 'att_1', mediaType: 'image/png', bytes: png1x1.length, width: 1, height: 1 }
   const { adapter, calls } = makeAdapter([visionModel], {
     port: server.port,
-    attachments: async (receivedRef) => ({ ref: receivedRef, data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' }),
+    attachments: async (receivedRef) => ({ ref: receivedRef, data: new Uint8Array(png1x1), mediaType: 'image/png' }),
   })
   const chunks = await collect(
     adapter.stream({
@@ -425,10 +427,44 @@ test('视觉模型图片经 deps.attachments.readImage 转成 image_url data URL
   assert.equal(sent.role, 'user')
   assert.ok(Array.isArray(sent.content))
   assert.deepEqual(sent.content[0], { type: 'text', text: '图里是什么？' })
-  assert.deepEqual(sent.content[1], { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } })
+  assert.deepEqual(sent.content[1], { type: 'image_url', image_url: { url: `data:image/png;base64,${png1x1.toString('base64')}` } })
 
   assert.deepEqual(only(chunks, 'text-delta').map((c) => c.text).join(''), '这是一只猫')
   assert.deepEqual(finishOf(chunks).reason, { kind: 'stop' })
+})
+
+test('动图 GIF 经转码抽帧后以多个 RGB PNG image_url 发送，并写入视觉日志', async (t) => {
+  const sharp = (await import('sharp')).default
+  const frames = []
+  for (const color of ['#ff0000', '#00ff00', '#0000ff']) {
+    frames.push(await sharp({ create: { width: 16, height: 8, channels: 3, background: color } }).png().toBuffer())
+  }
+  const gif = await sharp(frames, { join: { animated: true } }).gif({ delay: [100, 100, 100] }).toBuffer()
+  const server = await startFakeServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.end(sseText([sseChunk({ content: '动图里有三帧' }), sseChunk({}, 'stop'), '[DONE]']))
+  })
+  t.after(() => server.close())
+  const logs = []
+  const ref = { attachmentId: 'att_gif', mediaType: 'image/gif', bytes: gif.length, width: 16, height: 24 }
+  const { adapter } = makeAdapter([visionModel], {
+    port: server.port,
+    attachments: async (receivedRef) => ({ ref: receivedRef, data: new Uint8Array(gif), mediaType: 'image/gif' }),
+    log: (line) => logs.push(line),
+  })
+  const chunks = await collect(
+    adapter.stream({
+      provider: 'local-native',
+      model: visionModel.id,
+      messages: [message('user', [{ type: 'image', attachment: ref }, { type: 'text', text: '描述动图' }])],
+    }),
+  )
+  const sent = server.requests[0].body.messages[0]
+  const imageParts = sent.content.filter((part) => part.type === 'image_url')
+  assert.equal(imageParts.length, 3, '三帧动图应下发三个 image_url')
+  for (const part of imageParts) assert.ok(part.image_url.url.startsWith('data:image/png;base64,'))
+  assert.ok(logs.some((line) => line.includes('[vision]') && line.includes('source=image/gif') && line.includes('animated-frames') && line.includes('dataUrls=3')), '日志应记录 GIF 抽帧成功')
+  assert.equal(finishOf(chunks).reason.kind, 'stop')
 })
 
 test('非视觉模型收到图片：不调用 readImage、请求体无 image_url，仍能正常流式返回', async (t) => {

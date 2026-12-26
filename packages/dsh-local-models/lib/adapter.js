@@ -1,3 +1,5 @@
+import { prepareImagesForVision, summarizePrepared } from './image-transcode.js'
+
 export const PROVIDER_ID = 'local-native'
 export const PROVIDER_NAME = '本地模型（llama.cpp）'
 
@@ -77,9 +79,10 @@ export function buildRequestBody(model, options, extra = {}) {
         if (block.text.length > 0) parts.push({ type: 'text', text: block.text })
       } else if (block?.type === 'image' && model.vision) {
         const ref = block.attachment
-        const url = ref && imageUrls ? imageUrls.get(String(ref.attachmentId ?? '')) : undefined
-        if (url) {
-          parts.push({ type: 'image_url', image_url: { url } })
+        const raw = ref && imageUrls ? imageUrls.get(String(ref.attachmentId ?? '')) : undefined
+        const urls = Array.isArray(raw) ? raw.filter((item) => typeof item === 'string' && item.length > 0) : (typeof raw === 'string' && raw.length > 0 ? [raw] : [])
+        if (urls.length > 0) {
+          for (const url of urls) parts.push({ type: 'image_url', image_url: { url } })
         } else {
           parts.push({ type: 'text', text: '[图片未附带：当前请求无法读取该图片]' })
         }
@@ -438,7 +441,19 @@ export function createAdapter(deps) {
       }
       if (typeof deps.touch === 'function') deps.touch(model.id)
 
+      const imageLog = typeof deps.log === 'function' ? deps.log : () => {}
       const imageUrls = new Map()
+      let imageBlocks = 0
+      for (const message of Array.isArray(options.messages) ? options.messages : []) {
+        for (const block of Array.isArray(message?.content) ? message.content : []) {
+          if (block?.type === 'image') imageBlocks += 1
+        }
+      }
+      if (imageBlocks > 0 && !model.vision) {
+        imageLog(`[vision] model=${model.id} 不支持图片输入，${imageBlocks} 个图片块被忽略`)
+      } else if (imageBlocks > 0 && !(deps.attachments && typeof deps.attachments.readImage === 'function')) {
+        imageLog(`[vision] model=${model.id} attachments 服务不可用，${imageBlocks} 个图片块无法读取`)
+      }
       if (model.vision && deps.attachments && typeof deps.attachments.readImage === 'function') {
         for (const message of Array.isArray(options.messages) ? options.messages : []) {
           for (const block of Array.isArray(message?.content) ? message.content : []) {
@@ -449,15 +464,12 @@ export function createAdapter(deps) {
               const read = await deps.attachments.readImage(block.attachment, options.signal)
               const mediaType = String(read?.mediaType ?? read?.ref?.mediaType ?? block.attachment.mediaType ?? 'image/png')
               const bytes = read?.data instanceof Uint8Array ? read.data : new Uint8Array(read?.data ?? [])
-              if (mediaType === 'image/webp' || mediaType === 'image/gif') {
-                const converted = await transcodeImage(bytes, mediaType)
-                if (converted) {
-                  imageUrls.set(key, `data:${converted.mediaType};base64,${Buffer.from(converted.data).toString('base64')}`)
-                }
-              } else {
-                imageUrls.set(key, `data:${mediaType};base64,${Buffer.from(bytes).toString('base64')}`)
-              }
-            } catch {
+              const prepared = await prepareImagesForVision(bytes, mediaType)
+              const urls = prepared.images.map((img) => `data:${img.mediaType};base64,${Buffer.from(img.data).toString('base64')}`)
+              imageUrls.set(key, urls)
+              imageLog(`[vision] model=${model.id} attachment=${key.slice(0, 20)} ${summarizePrepared(prepared)} dataUrls=${urls.length}`)
+            } catch (error) {
+              imageLog(`[vision] model=${model.id} attachment=${key.slice(0, 20)} 图片处理失败: ${error instanceof Error ? error.message : String(error)}`)
               /* leave missing; buildRequestBody emits a placeholder */
             }
           }
@@ -497,19 +509,3 @@ export function createAdapter(deps) {
   }
 }
 
-let sharpPromise
-
-async function transcodeImage(bytes, mediaType) {
-  try {
-    if (sharpPromise === undefined) sharpPromise = import('sharp').catch(() => null)
-    const mod = await sharpPromise
-    const sharp = mod?.default ?? mod
-    if (!sharp) return null
-    const pipeline = sharp(Buffer.from(bytes))
-    return mediaType === 'image/gif'
-      ? { mediaType: 'image/png', data: await pipeline.png().toBuffer() }
-      : { mediaType: 'image/png', data: await pipeline.png().toBuffer() }
-  } catch {
-    return null
-  }
-}

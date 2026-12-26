@@ -12,12 +12,18 @@
     "./package.json": "./package.json"
   },
   "dependencies": {
+    "@deepseek-ai/cosmokit": "1.9.0",
     "@deepseek-ai/schemastery": "3.19.0",
-    "@deepseek-ai/cosmokit": "1.9.0"
+    "sharp": "^0.35.6"
   },
   "bundledDependencies": [
     "@deepseek-ai/schemastery",
-    "@deepseek-ai/cosmokit"
+    "@deepseek-ai/cosmokit",
+    "sharp",
+    "@img/colour",
+    "@img/sharp-win32-x64",
+    "detect-libc",
+    "semver"
   ],
   "files": [
     "lib/",

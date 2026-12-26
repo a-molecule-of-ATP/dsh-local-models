@@ -2,9 +2,9 @@
 node_modules/
 packages/dsh-local-models/node_modules_tmp/
 
-# ── vendored 依赖（需要提交）：@deepseek-ai/schemastery 与 @deepseek-ai/cosmokit ──
+# ── vendored 依赖（需要提交）：@deepseek-ai/* 与 sharp（含 win32-x64 二进制）──
 # 上面的 `node_modules/` 会忽略整棵目录树。git 无法在被忽略的父目录里“重新包含”文件，
-# 所以这里逐层用 `!` 放行父目录，只保留这两个 vendored 包（其余 node_modules 仍然忽略）。
+# 所以这里逐层用 `!` 放行父目录，只保留这些 vendored 包（其余 node_modules 仍然忽略）。
 # 提交前可用 `git status --ignored` 或 `git check-ignore -v <路径>` 确认。
 !packages/dsh-local-models/node_modules/
 packages/dsh-local-models/node_modules/*
@@ -12,6 +12,13 @@ packages/dsh-local-models/node_modules/*
 packages/dsh-local-models/node_modules/@deepseek-ai/*
 !packages/dsh-local-models/node_modules/@deepseek-ai/schemastery/
 !packages/dsh-local-models/node_modules/@deepseek-ai/cosmokit/
+!packages/dsh-local-models/node_modules/@img/
+packages/dsh-local-models/node_modules/@img/*
+!packages/dsh-local-models/node_modules/@img/colour/
+!packages/dsh-local-models/node_modules/@img/sharp-win32-x64/
+!packages/dsh-local-models/node_modules/sharp/
+!packages/dsh-local-models/node_modules/detect-libc/
+!packages/dsh-local-models/node_modules/semver/
 
 # ── 日志与运行产物 ─────────────────────────────────────────────
 *.log

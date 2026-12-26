@@ -107,7 +107,7 @@ node scripts/seed-dev-state.mjs --apply
 - `resolveModel`：返回真实 `contextWindow`、`defaultMaxTokens`、Qwen 的 off/low 思考档；R1 不声明思考档。
 - `stream`：POST `http://127.0.0.1:<port>/v1/chat/completions`，把 OpenAI 兼容 SSE 翻译为 DSH `StreamChunk`。
 - 支持文本 delta、`reasoning_content`、工具调用分片、usage 先于 finish、`stop/length/tool_calls` 映射、abort 与错误 finish。
-- 图片通过 `ctx.attachments.readImage` 读取；JPEG/PNG 直接内联 data URL，WebP/GIF 尝试用 `sharp` 转 PNG，缺失时降级占位文本。
+- 图片通过 `ctx.attachments.readImage` 读取，统一交给 `lib/image-transcode.js` 预处理（动态加载随包内嵌的 `sharp`）：静态 PNG/JPEG 且长边 ≤1536 原样直通；静态 WebP/GIF 转白底 RGB PNG；动图 GIF/WebP/APNG 均匀抽帧（默认最多 6 帧、硬上限 16 帧，长边 ≤1024）后以多个 `image_url` 下发，并写 `[vision]` 日志；sharp 不可用时降级为「图片未附带」占位文本，不影响插件加载与对话。
 
 ## 会话 preset 与长会话压缩
 
@@ -195,7 +195,7 @@ node scripts/seed-dev-state.mjs --apply
 - **CUDA 未生效**：优先用托管下载（`engine-install`，CUDA 13.5 自动包含主包 + cudart 并校验 sha256）；手动引擎请确认同时放了 `ggml-cuda.dll` 与 `cublas64_13.dll / cublasLt64_13.dll / cudart64_13.dll`。面板下载入口尚未接（UI 冻结），当前可经 bridge 或后续 UI 触发。
 - **导入后模型 id 带 `-2`**：说明同 id 已在配置或模型库中存在；显式传 `id` 仍冲突会直接报错，不会覆盖已有模型或配置。
 - **模型启动了但请求失败**：查看标签页错误提示与 `logs/<id>.log`；确认端口为回环、模型文件存在、显存足够。
-- **带透明图片被省略**：插件内没有可解析的 `sharp`；当前会退化为文本占位，不会让整次对话失败。
+- **图片被省略或提示 `[图片未附带]`**：查看 `[vision]` 日志中的失败原因（损坏字节、超像素上限或非 win32-x64 平台缺少对应 sharp 二进制）；当前会退化为文本占位，不会让整次对话失败。
 - **改了上下文但运行状态没变**：保存模型会先停止该模型，再写入新配置；下次启动按新 `-c` 生效，不会静默重启。
 
 ## 测试

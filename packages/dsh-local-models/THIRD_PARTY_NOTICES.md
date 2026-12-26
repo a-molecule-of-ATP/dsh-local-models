@@ -10,17 +10,24 @@
 |---|---|---|---|---|
 | `@deepseek-ai/schemastery` | 3.19.0 | DSH `0.3.0-rc.4`（`deepseek-harness` 仓库 `vendor/schemastery`；作者 Shigma） | MIT | `packages/dsh-local-models/node_modules/@deepseek-ai/schemastery/` |
 | `@deepseek-ai/cosmokit` | 1.9.0 | DSH `0.3.0-rc.4`（`deepseek-harness` 仓库 `vendor/cosmokit`；作者 Shigma） | MIT | `packages/dsh-local-models/node_modules/@deepseek-ai/cosmokit/` |
+| `sharp` | 0.35.6 | npm `sharp`（视觉模型 WebP/GIF/动图转码） | Apache-2.0 | `packages/dsh-local-models/node_modules/sharp/` |
+| `@img/colour` | 1.1.0 | npm `@img/colour`（`sharp` 依赖） | MIT | `packages/dsh-local-models/node_modules/@img/colour/` |
+| `@img/sharp-win32-x64` | 0.35.6 | npm `@img/sharp-win32-x64`（含 libvips 原生二进制，仅 win32-x64） | Apache-2.0 AND LGPL-3.0-or-later | `packages/dsh-local-models/node_modules/@img/sharp-win32-x64/` |
+| `detect-libc` | 2.1.2 | npm `detect-libc`（`sharp` 依赖） | Apache-2.0 | `packages/dsh-local-models/node_modules/detect-libc/` |
+| `semver` | 7.8.6 | npm `semver`（`sharp` 依赖） | ISC | `packages/dsh-local-models/node_modules/semver/` |
 
 说明：
 
-- 两个包均为 **原样复制，未做任何修改**；`lib/`、`src/`、`package.json`、`README.md` 与
+- 上述包均为 **原样复制，未做任何修改**；`lib/`、`src/`、`package.json`、`README.md` 与
   `LICENSE` 都随包保留。
 - `schemastery` 的运行时只依赖 `@deepseek-ai/cosmokit`（`package.json` 里声明的
   `@standard-schema/spec` 仅用于类型），两者一起内置即可自洽运行。
-- 原始 `LICENSE` 文件位于：
-  - `packages/dsh-local-models/node_modules/@deepseek-ai/schemastery/LICENSE`
-  - `packages/dsh-local-models/node_modules/@deepseek-ai/cosmokit/LICENSE`
-- `.gitignore` 默认忽略 `node_modules/`，但通过逐层 `!` 规则显式保留了上述两个 vendored 包
+- `sharp@0.35.6` 通过 `bundledDependencies` 随插件包分发，含 win32-x64 的 libvips 原生二进制；
+  `lib/image-transcode.js` 用动态 `import('sharp')` 加载，非该平台或二进制缺失时优雅降级为占位文本，
+  不会导致插件加载失败。
+- 原始 `LICENSE` 文件位于各对应包的 `node_modules/<包名>/LICENSE`；
+  `@img/sharp-win32-x64` 含 LGPL-3.0-or-later 组件，分发时一并保留其 LICENSE。
+- `.gitignore` 默认忽略 `node_modules/`，但通过逐层 `!` 规则显式保留了上述 vendored 包
   （见仓库根 `.gitignore` 与 `README.md`「vendored 依赖」一节），它们应随仓库一起提交。
 
 ## 许可证文本（MIT）

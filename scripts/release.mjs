@@ -8,7 +8,8 @@
  *      的 version 同步改为该值（只改 version 这一行，其余格式不动）；
  *   3. 分别在两个包目录执行 `npm pack --pack-destination <out>`；
  *   4. 解包校验 tgz 的文件清单：只允许 files 白名单（lib/、locale/、presets/、client.js 等）
- *      以及 dsh-local-models 里 bundled 的 @deepseek-ai/schemastery、@deepseek-ai/cosmokit；
+ *      以及 dsh-local-models 里 bundled 的 @deepseek-ai/schemastery、@deepseek-ai/cosmokit、
+ *      sharp（含 @img/colour、@img/sharp-win32-x64、detect-libc、semver）；
  *      出现 test/、scripts/、docs/、多余 node_modules 等即判失败；
  *   5. 计算 sha256，更新 `<out>/SHA256SUMS`；
  *   6. 打印产出路径与下一步（快照安装 / 切回 link / 发布）命令。
@@ -61,6 +62,11 @@ const PKG_PREFIXES = {
   'dsh-local-models': [
     'node_modules/@deepseek-ai/schemastery/',
     'node_modules/@deepseek-ai/cosmokit/',
+    'node_modules/sharp/',
+    'node_modules/@img/colour/',
+    'node_modules/@img/sharp-win32-x64/',
+    'node_modules/detect-libc/',
+    'node_modules/semver/',
   ],
   'dsh-local-profile': ['presets/'],
 }
@@ -198,6 +204,11 @@ function validateTarball(pkgName, tgzPath) {
       'lib/chat-templates/deepseek-r1-0528-qwen3-8b-tools.jinja',
       'node_modules/@deepseek-ai/schemastery/package.json',
       'node_modules/@deepseek-ai/cosmokit/package.json',
+      'node_modules/sharp/package.json',
+      'node_modules/@img/colour/package.json',
+      'node_modules/@img/sharp-win32-x64/package.json',
+      'node_modules/detect-libc/package.json',
+      'node_modules/semver/package.json',
     )
   }
   for (const req of mandatory) {

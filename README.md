@@ -145,7 +145,8 @@ node scripts/release.mjs --out "<其他目录>" --apply # 输出到别处
 - 校验白名单：只允许 `lib/`、`locale/`、`presets/`、`client.js`、`cordis.patch.yml`、`icon.svg`、`README.md` 等；
   `test/`、`scripts/`、`docs/` 或白名单外的 `node_modules` 一旦进了 tgz 立即失败。
 - `dsh-local-models` 的 `package.json` 把 `@deepseek-ai/schemastery@3.19.0`、`@deepseek-ai/cosmokit@1.9.0`
-  写在 `dependencies` + `bundledDependencies` 里，tgz 自带这两份 vendored 依赖，装到 profile 后可直接 import。
+  与 `sharp@0.35.6`（及 `@img/colour`、`@img/sharp-win32-x64`、`detect-libc`、`semver`）写在
+  `dependencies` + `bundledDependencies` 里，tgz 自带这些 vendored 依赖，装到 profile 后可直接 import。
 - 安装快照到 profile（把两条 `link:` 切成 `file:` 的 tgz 解包副本，改仓库不再影响运行中的 DSH）：
 
   ```bash
@@ -199,18 +200,18 @@ npm run verify
 
 ## vendored 依赖（需要提交）
 
-`packages/dsh-local-models/node_modules/@deepseek-ai/schemastery` 与
-`packages/dsh-local-models/node_modules/@deepseek-ai/cosmokit` 是从 DSH 0.3.0-rc.4 原样复制的
-vendored 包，让插件在宿主之外（如 `npm run verify`）也能解析到同一套 schema 实现。来源与 MIT
-许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)（同一份也在
+`packages/dsh-local-models/node_modules/` 下的 `@deepseek-ai/schemastery`、`@deepseek-ai/cosmokit`
+（从 DSH 0.3.0-rc.4 原样复制，让插件在宿主之外也能解析同一套 schema 实现）与
+`sharp@0.35.6` + `@img/colour` + `@img/sharp-win32-x64` + `detect-libc` + `semver`（视觉模型的
+WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp` 动态加载失败后降级为文本占位）。
+来源与许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)（同一份也在
 `packages/dsh-local-models/THIRD_PARTY_NOTICES.md`，会随 npm 包一起发布）。
 
-- **应提交**：仓库 `.gitignore` 先忽略所有 `node_modules/`，再逐层 `!` 放行
-  `packages/dsh-local-models/node_modules/` → `@deepseek-ai/` → `schemastery/`、`cosmokit/`，
-  因此这两个包里的文件在 `git status` 里可见、会入库；其余 `node_modules` 仍被忽略。
+- **应提交**：仓库 `.gitignore` 先忽略所有 `node_modules/`，再逐层 `!` 放行上述目录，
+  因此这些包里的文件在 `git status` 里可见、会入库；其余 `node_modules` 仍被忽略。
   提交前可用 `git check-ignore -v <路径>` 或 `git status --ignored` 确认。
 - **注意**：不要在仓库根随意执行 `pnpm install` / `npm install`，它可能重建 `node_modules`
-  并清掉 vendored 文件（已入库时可用 `git checkout -- packages/dsh-local-models/node_modules/@deepseek-ai`
+  并清掉 vendored 文件（已入库时可用 `git checkout -- packages/dsh-local-models/node_modules`
   恢复）。
 
 ## 当前限制（Phase 1）
