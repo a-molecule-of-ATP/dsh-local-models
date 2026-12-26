@@ -106,7 +106,6 @@ export function createBridgeHandlers(manager) {
     'models-inspect': async (payload) => ({ inspection: await manager.inspectModel(payload ?? {}) }),
     'models-import': async (payload) => manager.importModel(payload ?? {}),
     'save-settings': async (payload) => ({ state: await manager.saveSettings(payload ?? {}) }),
-    'preset-default': async (payload) => ({ state: await manager.setPresetDefault(payload?.enabled === true) }),
     'engine-install': async (payload) => {
       if (payload?.confirm !== true) throw new Error('下载引擎前需要用户确认（confirm: true）')
       return { state: await manager.startEngineInstall(payload ?? {}) }

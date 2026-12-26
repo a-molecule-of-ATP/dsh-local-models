@@ -112,17 +112,18 @@ node scripts/seed-dev-state.mjs --apply
 ## 会话 preset 与长会话压缩
 
 - **为什么需要**：DSH 的 `compaction-basic` 在 agent preset 内是隔离实例，profile 根级的 `- id: compaction-basic` 配置不会被它读取；其默认 `headroomTokens = maxTokens = 65536` 大于本地模型上下文窗口（20K/32K），导致自动压缩永不触发、手动 `/compact` 也会因摘要被截断而失败。
-- **插件自带的 preset**：`apply()` 时通过宿主 `agentPresets` 服务注册 `local-models`（显示名「本地模型」）。插件清单与内置 `ptc` 对齐（`lib/local-preset.js`），其中 `compaction-basic` 内联按本地模型生成的 `modelPolicies`：
+- **插件自带的 preset**：`apply()` 时通过宿主 `agentPresets` 服务注册 `local-models`（显示名「本地模型」）。插件清单与内置 `ptc` 对齐（`lib/local-preset.js`），其中 `compaction-basic` 内联的 `modelPolicies` **按当前配置里的本地模型动态生成**（不是内置固定名单）：
   每个模型一条 `{ provider: 'local-native', model, headroomTokens, maxTokens }`，取模型 `maxTokens`（封顶 `min(8192, 上下文窗口/4)`，下限 512），`headroomTokens = maxTokens`。
   保存/删除模型后自动注销并重建；不改用户 profile、不动官方 preset；插件释放时注销。
-- **设为默认开关**：面板顶部「本地模型 preset」卡片显示注册状态与「设为新会话默认 preset」复选框。打开后经宿主 `settings` 服务把 `agent-preset-registry.selectedDefault` 写成 `local-models`（仅这一行变更，Hot reload 生效）；关闭时恢复开启前记录的默认值（原值存 `stateDir/preset-default.json`，缺省回退 `ptc`）。
-  注意：新会话（包括云端模型会话）都会默认使用该 preset；云端模型的 `modelPolicies` 不匹配，仍走默认 `65536` 配置，行为不变。不打开开关时也可在新建会话的 preset 菜单里手动选「本地模型」。
+- **按模型自动切换（不改全局默认）**：插件监听宿主 `agent/created`、`session/event`（`model/selection`）与 `agent/disposed`：
+  新建或空白会话选中 `local-native` 模型时，自动调用 `agentPresets.select(agent, 'local-models')`；在首轮开始前切回云端模型时，自动还原到进入前的 preset（默认回退 `agentPresets.defaultId`）。
+  已开始首轮的会话会被 registry 以 `agent-preset/locked` 拒绝，插件静默跳过；`agent-preset-registry.selectedDefault` 与 `default` 始终不改，云端会话保持原有 preset。
 - **手动压缩提示**：手动 `/compact` 会把整段会话重放给模型做摘要；当会话接近上下文窗口上限时剩余输出空间不足，即使压缩策略正确也会报「summarization truncated at the token cap」。请在占用明显低于窗口时手动压缩，或依赖自动压缩（R1 20K 约 12K 触发、4B/9B 32K 约 24K 触发）。
 - **HMR 兜底**：热重载旧实例未及注销时，插件会清理同 id 的残留定义后再注册（`globalThis[Symbol.for('dsh-local-models.preset-unregister')]` 保存当前 unregister）。
 
 ## 面板与白名单
 
-- **布局**：页头 → 引擎状态卡（实时 GPU）→ 引擎与自动启动设置 → 本地模型 preset 卡（注册状态 / 设为新会话默认）→ 横向模型条（点击切换）→ 选中模型详情（预算 / 上下文 / 高级设置 / 启停删）→ 全局设置 → 「允许的工具」「保留的说明段」→ 底部操作条。
+- **布局**：页头 → 引擎状态卡（实时 GPU）→ 引擎与自动启动设置 → 本地模型 preset 卡（注册状态 / 自动切换说明）→ 横向模型条（点击切换）→ 选中模型详情（预算 / 上下文 / 高级设置 / 启停删）→ 全局设置 → 「允许的工具」「保留的说明段」→ 底部操作条。
 - **清单来源**：`state.whitelist.catalog` 读取自 `catalog.json` 并注解来源（`DSH 核心 · 原生内置` / 各插件）、中文释义；
   `locked: true` 表示宿主自注册、`restrict` 拿不掉（如 `cua_run_code`），面板禁用勾选并标注「宿主自注册 · 不可移除」；
   说明：`whitelist.models` 按当前配置模型动态生成——三个内置 id 保持原默认值；自定义模型按 `profileId` 取 `vision-ocr` / `long-reason` / `text-code` 默认集（`validateModel` 缺省：`vision=true` → `vision-ocr`，否则 `text-code`，内置 R1 仍为 `long-reason`）；`toolProfiles` 按模型 id 保存。
@@ -176,7 +177,6 @@ node scripts/seed-dev-state.mjs --apply
 | `/api/dsh-local-models/models-inspect` | `{kind?:'gguf', path, mmprojPath?}` 或 `{kind:'ollama', id?}` | 校验 GGUF/Ollama 并推导能力，返回 `{inspection}`（architecture / contextLength / thinking / vision / 建议上下文） |
 | `/api/dsh-local-models/models-import` | `{kind:'gguf', path, mmprojPath?, id?, name?, profileId?, copy?}` 或 `{kind:'ollama', entry?\|manifestPath?, id?, name?, profileId?, copy?}` | 导入模型库并 `saveModel`；返回 `{state, model, imported:{id,dir,copied,kind,name}}`；同盘硬链接，跨盘或 `copy:true` 复制；分片/命名冲突/空间不足明确报错 |
 | `/api/dsh-local-models/log-tail` | `{id, bytes?}` | 读取日志尾部 |
-| `/api/dsh-local-models/preset-default` | `{enabled: boolean}` | 经宿主 settings 服务切换 `agent-preset-registry.selectedDefault`（`true` 设为 `local-models`，`false` 恢复此前记录的原默认值） |
 
 成功：`{ "ok": true, ... }`；业务错误：`{ "ok": false, "error": "..." }`。
 

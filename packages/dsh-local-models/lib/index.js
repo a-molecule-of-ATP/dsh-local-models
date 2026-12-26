@@ -22,7 +22,7 @@ import {
 } from './model-library.js'
 import { configPath, loadConfig, logPath, MODEL_ID_RE, normalizeConfig, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, stateDir, validateModel } from './store.js'
 import { buildWhitelistModels, TOOL_PROFILE_MODELS } from './whitelist.js'
-import { buildLocalPresetDefinition, LOCAL_PRESET_ID, LOCAL_PRESET_NAME } from './local-preset.js'
+import { buildLocalPresetDefinition, LOCAL_PRESET_ID, LOCAL_PRESET_NAME, LOCAL_PRESET_PROVIDER } from './local-preset.js'
 
 export const name = 'dsh-local-models'
 export const inject = ['llm']
@@ -169,23 +169,6 @@ export function apply(ctx, config) {
       }
     }
   }
-  const presetDefaultPath = () => path.join(stateDir(), 'preset-default.json')
-  const readPreviousDefault = () => {
-    try {
-      const raw = JSON.parse(fs.readFileSync(presetDefaultPath(), 'utf8'))
-      return raw && typeof raw.previous === 'string' && raw.previous.length > 0 ? raw.previous : null
-    } catch {
-      return null
-    }
-  }
-  const writePreviousDefault = (previous) => {
-    try {
-      fs.mkdirSync(stateDir(), { recursive: true })
-      fs.writeFileSync(presetDefaultPath(), JSON.stringify({ previous }, null, 2), 'utf8')
-    } catch (error) {
-      log(`preset previous default save failed: ${error?.message ?? error}`)
-    }
-  }
   const agentPresetsService = () => {
     try {
       return typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined
@@ -193,9 +176,9 @@ export function apply(ctx, config) {
       return undefined
     }
   }
-  const settingsService = () => {
+  const agentsService = () => {
     try {
-      return typeof ctx.get === 'function' ? ctx.get('settings') : undefined
+      return typeof ctx.get === 'function' ? ctx.get('agents') : undefined
     } catch {
       return undefined
     }
@@ -249,19 +232,128 @@ export function apply(ctx, config) {
   }
   const presetView = () => {
     const svc = agentPresetsService()
-    let defaultId = null
-    try {
-      if (svc && typeof svc.defaultId === 'string') defaultId = svc.defaultId
-    } catch {
-      defaultId = null
-    }
     return {
       id: LOCAL_PRESET_ID,
       name: LOCAL_PRESET_NAME,
       registered: presetState.registered === true,
       error: presetState.error,
-      defaultId,
-      isDefault: defaultId === LOCAL_PRESET_ID,
+    }
+  }
+
+  // 按模型自动切换会话 preset：只对 local-native 的空白/新会话启用 local-models，
+  // 切回云端模型时还原进入前的 preset；不改全局默认 selectedDefault。
+  // 已开始首轮的会话会被 registry 以 agent-preset/locked 拒绝，直接跳过。
+  const autoPresetPrevious = new Map() // sessionId -> 进入 local-models 前的 preset id
+  const autoPresetQueues = new Map() // sessionId -> 串行化 Promise 链
+  const isPresetLockedError = (error) => {
+    const code = String(error?.code ?? '')
+    return code === 'agent-preset/locked' || /agent-preset\/locked|has already started/i.test(String(error?.message ?? error))
+  }
+  const isMainSessionAgent = (agent) => {
+    const header = agent && agent.session ? agent.session.header : null
+    if (!header || typeof header !== 'object') return true
+    if (header.parentSession !== undefined && header.parentSession !== null) return false
+    if (typeof header.delegationDepth === 'number' && header.delegationDepth > 0) return false
+    return true
+  }
+  const currentPresetOf = (svc, agent) => {
+    try {
+      const recorded = typeof svc.presetForSession === 'function' ? svc.presetForSession(agent.session) : null
+      if (typeof recorded === 'string' && recorded.length > 0) return recorded
+    } catch {
+      /* ignore */
+    }
+    try {
+      const composed = typeof svc.composedPreset === 'function' ? svc.composedPreset(agent.ctx) : null
+      if (typeof composed === 'string' && composed.length > 0) return composed
+    } catch {
+      /* ignore */
+    }
+    return null
+  }
+  const selectionProviderOf = (agent, selection) => {
+    if (selection && typeof selection.provider === 'string' && selection.provider.length > 0) return selection.provider
+    try {
+      if (agent && agent.model && typeof agent.model.current === 'function') {
+        const current = agent.model.current()
+        if (current && typeof current.provider === 'string' && current.provider.length > 0) return current.provider
+      }
+    } catch {
+      /* ignore */
+    }
+    return null
+  }
+  const enqueuePresetSync = (agent, selection) => {
+    if (!agent || !agent.session || typeof agent.session.id !== 'string') return
+    if (!isMainSessionAgent(agent)) return
+    const sessionId = agent.session.id
+    const previous = autoPresetQueues.get(sessionId) ?? Promise.resolve()
+    const task = previous.then(async () => {
+      const svc = agentPresetsService()
+      if (!svc || typeof svc.select !== 'function') return
+      const provider = selectionProviderOf(agent, selection)
+      const current = currentPresetOf(svc, agent)
+      if (provider === LOCAL_PRESET_PROVIDER) {
+        if (current === LOCAL_PRESET_ID) return
+        try {
+          await svc.select(agent, LOCAL_PRESET_ID)
+          if (typeof current === 'string' && current.length > 0 && current !== LOCAL_PRESET_ID) autoPresetPrevious.set(sessionId, current)
+          log(`session preset -> ${LOCAL_PRESET_ID} (${sessionId})`)
+        } catch (error) {
+          if (!isPresetLockedError(error)) log(`session preset switch skipped: ${error?.code ?? error?.message ?? error}`)
+        }
+        return
+      }
+      if (provider === null || current !== LOCAL_PRESET_ID) return
+      const fallback = typeof svc.defaultId === 'string' && svc.defaultId.length > 0 && svc.defaultId !== LOCAL_PRESET_ID ? svc.defaultId : 'ptc'
+      const target = autoPresetPrevious.get(sessionId) || fallback
+      if (target === LOCAL_PRESET_ID) return
+      try {
+        await svc.select(agent, target)
+        autoPresetPrevious.delete(sessionId)
+        log(`session preset -> ${target} (${sessionId})`)
+      } catch (error) {
+        if (!isPresetLockedError(error)) log(`session preset restore skipped: ${error?.code ?? error?.message ?? error}`)
+      }
+    }).catch((error) => {
+      log(`session preset sync failed: ${error?.message ?? error}`)
+    })
+    const next = task.finally(() => {
+      if (autoPresetQueues.get(sessionId) === next) autoPresetQueues.delete(sessionId)
+    })
+    autoPresetQueues.set(sessionId, next)
+  }
+  const autoPresetOffs = []
+  const registerAutoPresetHooks = () => {
+    if (typeof ctx.on !== 'function') return
+    try {
+      const offCreated = ctx.on('agent/created', ({ agent } = {}) => {
+        if (!agent) return
+        // 等 agent/created 串行派发与创建返回后再切换，避免在创建流程中重装 preset。
+        const timer = setTimeout(() => enqueuePresetSync(agent, null), 0)
+        if (timer && typeof timer.unref === 'function') timer.unref()
+      })
+      if (typeof offCreated === 'function') autoPresetOffs.push(offCreated)
+      const offEvent = ctx.on('session/event', (session, event) => {
+        if (!session || !event || typeof event.type !== 'string') return
+        if (event.type === 'agent-preset/selected') {
+          const id = event.data && typeof event.data.agentPreset === 'string' ? event.data.agentPreset : null
+          if (id && id !== LOCAL_PRESET_ID) autoPresetPrevious.delete(session.id)
+          return
+        }
+        if (event.type !== 'model/selection') return
+        const agents = agentsService()
+        const agent = agents && typeof agents.get === 'function' ? agents.get(session.id) : undefined
+        if (agent) enqueuePresetSync(agent, event.data)
+      })
+      if (typeof offEvent === 'function') autoPresetOffs.push(offEvent)
+      const offDisposed = ctx.on('agent/disposed', ({ agent } = {}) => {
+        const id = agent && agent.session ? agent.session.id : null
+        if (typeof id === 'string') autoPresetPrevious.delete(id)
+      })
+      if (typeof offDisposed === 'function') autoPresetOffs.push(offDisposed)
+    } catch (error) {
+      log(`auto preset hook failed: ${error?.message ?? error}`)
     }
   }
 
@@ -407,29 +499,6 @@ export function apply(ctx, config) {
       }
       if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
       await supervisor.stop(id)
-    },
-
-    async setPresetDefault(enabled) {
-      if (presetState.registered !== true) throw new Error('本地模型 preset 尚未注册，无法切换默认 preset')
-      const settings = settingsService()
-      if (!settings || typeof settings.describe !== 'function' || typeof settings.update !== 'function') {
-        throw new Error('当前宿主未提供 settings 服务，无法切换默认 preset')
-      }
-      const rows = settings.describe(undefined)
-      const row = Array.isArray(rows) ? rows.find((item) => item && item.ns === 'agent-preset-registry') : undefined
-      if (!row) throw new Error('未找到 agent-preset-registry 配置项，无法切换默认 preset')
-      const activeDefault = presetView().defaultId
-      if (enabled === true) {
-        if (activeDefault === LOCAL_PRESET_ID) return this.getState()
-        if (typeof activeDefault === 'string' && activeDefault.length > 0) writePreviousDefault(activeDefault)
-        await settings.update('agent-preset-registry', { selectedDefault: LOCAL_PRESET_ID }, row.revision)
-      } else {
-        if (activeDefault !== LOCAL_PRESET_ID) return this.getState()
-        const previous = readPreviousDefault() || 'ptc'
-        await settings.update('agent-preset-registry', { selectedDefault: previous }, row.revision)
-      }
-      log(`preset default -> ${enabled === true ? LOCAL_PRESET_ID : 'previous'}`)
-      return this.getState()
     },
 
     async saveModel(input) {
@@ -702,6 +771,7 @@ export function apply(ctx, config) {
   } catch (error) {
     log(`local preset boot failed: ${error?.message ?? error}`)
   }
+  registerAutoPresetHooks()
 
   try {
     if (typeof ctx.llm.registerConfigurableProviders === 'function') {
@@ -795,6 +865,15 @@ export function apply(ctx, config) {
     clearInterval(idleTimer)
     engineManager.dispose()
     void supervisor.stopAll().catch(() => {})
+    for (const off of autoPresetOffs.splice(0)) {
+      try {
+        off()
+      } catch {
+        /* ignore */
+      }
+    }
+    autoPresetPrevious.clear()
+    autoPresetQueues.clear()
     void releaseLocalPreset().then(() => log('local preset released'))
     try {
       if (typeof registration === 'function') registration()

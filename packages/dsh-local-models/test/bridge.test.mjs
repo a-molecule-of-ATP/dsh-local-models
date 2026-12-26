@@ -177,10 +177,6 @@ function makeStub(overrides = {}) {
       calls.push(['saveSettings', patch])
       return sampleState
     },
-    async setPresetDefault(enabled) {
-      calls.push(['setPresetDefault', enabled])
-      return sampleState
-    },
     async startEngineInstall(payload) {
       calls.push(['startEngineInstall', payload])
       return sampleState
@@ -209,7 +205,6 @@ test('createBridgeHandlers：路由集合与契约一致', () => {
     'models-import',
     'models-inspect',
     'models-scan-ollama',
-    'preset-default',
     'save-model',
     'save-settings',
     'start',
@@ -264,13 +259,6 @@ test('createBridgeHandlers：各路由成功返回契约规定的 data 形状', 
   const patch = { enginePath: 'D:/engine/llama-server.exe', idleMinutes: 5, autoStartOnRequest: false }
   assert.deepEqual(await handlers['save-settings'](patch), { state: sampleState })
   assert.deepEqual(calls.at(-1), ['saveSettings', patch])
-
-  assert.deepEqual(await handlers['preset-default']({ enabled: true }), { state: sampleState })
-  assert.deepEqual(calls.at(-1), ['setPresetDefault', true])
-  assert.deepEqual(await handlers['preset-default']({ enabled: false }), { state: sampleState })
-  assert.deepEqual(calls.at(-1), ['setPresetDefault', false])
-  assert.deepEqual(await handlers['preset-default']({}), { state: sampleState })
-  assert.deepEqual(calls.at(-1), ['setPresetDefault', false])
 
   assert.deepEqual(await handlers['engine-install']({ confirm: true, backend: 'cpu' }), { state: sampleState })
   assert.deepEqual(calls.at(-1), ['startEngineInstall', { confirm: true, backend: 'cpu' }])
@@ -425,7 +413,7 @@ function rawRequest(port, { method = 'POST', path, headers = {}, body }) {
 test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正确', { skip: !createBridgeRoutes && '当前 lib/bridge.js 未导出 createBridgeRoutes' }, () => {
   const { manager } = makeStub()
   const routes = createBridgeRoutes(manager)
-  assert.equal(routes.length, 13)
+  assert.equal(routes.length, 12)
   for (const route of routes) {
     assert.equal(route.kind, 'exact')
     assert.equal(route.auth, 'anonymous')
@@ -440,7 +428,6 @@ test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正�
     'models-import',
     'models-inspect',
     'models-scan-ollama',
-    'preset-default',
     'save-model',
     'save-settings',
     'start',

@@ -864,11 +864,9 @@ const LOCAL_MODELS_MODULE = {
               id: asString(source.preset.id) || 'local-models',
               name: asString(source.preset.name) || '本地模型',
               registered: source.preset.registered === true,
-              isDefault: source.preset.isDefault === true,
-              defaultId: asString(source.preset.defaultId) || null,
               error: asString(source.preset.error) || null,
             }
-          : { id: 'local-models', name: '本地模型', registered: false, isDefault: false, defaultId: null, error: null },
+          : { id: 'local-models', name: '本地模型', registered: false, error: null },
         models,
       }
     }
@@ -3544,12 +3542,6 @@ const LOCAL_MODELS_MODULE = {
           })()
 
       const presetInfo = data && data.preset ? data.preset : null
-      const onToggleDefaultPreset = (enabled) => {
-        runTask('preset-default', async () => {
-          await call('preset-default', { enabled })
-          return { message: enabled ? '已把「本地模型」设为新会话默认 preset' : '已恢复原默认 preset' }
-        })
-      }
       const presetCard = presetInfo === null
         ? null
         : h(
@@ -3560,28 +3552,12 @@ const LOCAL_MODELS_MODULE = {
               { className: 'dsh-lm-row' },
               h('span', { className: 'dsh-lm-label' }, '「' + (presetInfo.name || '本地模型') + '」会话 preset'),
               pill(presetInfo.registered ? '已注册' : '未注册', presetInfo.registered ? 'success' : 'warning'),
-              presetInfo.isDefault ? pill('当前默认', 'info') : null,
-              h('span', { className: 'dsh-lm-grow' }),
-              h(
-                'label',
-                { className: 'dsh-lm-check' },
-                h('input', {
-                  id: 'local-models-default-preset',
-                  type: 'checkbox',
-                  checked: presetInfo.isDefault === true,
-                  disabled: busyAny || !presetInfo.registered,
-                  onChange: (event) => {
-                    onToggleDefaultPreset(!!(event && event.target && event.target.checked))
-                  },
-                }),
-                h('span', null, '设为新会话默认 preset'),
-              ),
             ),
             h(
               'div',
               { className: 'dsh-lm-muted', 'data-role': 'preset-note' },
               presetInfo.registered
-                ? '插件已注册「本地模型」preset，并按各本地模型的 maxTokens 自动写入长会话压缩策略（headroomTokens / maxTokens）。开启后，新建会话（包括云端模型会话）默认使用这个 preset；云端模型的压缩仍走它们自己的默认配置。'
+                ? '插件已注册「本地模型」preset，并按当前配置里的每个本地模型自动生成压缩策略（headroomTokens / maxTokens）。新建或空白会话选中本地模型（local-native）时会自动切到此 preset，切回云端模型时自动还原；不修改全局默认 preset。'
                 : '插件未能注册会话 preset（需要 DSH 提供 agentPresets 服务）' + (presetInfo.error ? '：' + presetInfo.error : '') + '。',
             ),
           )

@@ -445,7 +445,7 @@ function makeSandbox() {
       ],
     },
     gpu: { name: 'Fake GPU', totalMiB: 8188, freeMiB: 7412 },
-    preset: { id: 'local-models', name: '本地模型', registered: true, isDefault: false, defaultId: 'ptc', error: null },
+    preset: { id: 'local-models', name: '本地模型', registered: true, error: null },
     idleMinutes: 10,
     autoStartOnRequest: true,
     toolProfiles: {},
@@ -699,18 +699,6 @@ function makeSandbox() {
         }
         if (Array.isArray(body.toolPresets)) db.toolPresets = body.toolPresets
         if (Array.isArray(body.sectionPresets)) db.sectionPresets = body.sectionPresets
-        return respond({ ok: true, state: clone(serializeState(db)) })
-      }
-      if (route === 'preset-default') {
-        if (!body || typeof body.enabled !== 'boolean') return respond({ ok: false, error: 'enabled 需为布尔值' })
-        if (db.preset.registered !== true) return respond({ ok: false, error: '本地模型 preset 尚未注册，无法切换默认 preset' })
-        if (body.enabled) {
-          if (!db.preset.isDefault) db.preset.previousDefault = db.preset.defaultId
-          db.preset.defaultId = 'local-models'
-        } else {
-          db.preset.defaultId = db.preset.previousDefault || 'ptc'
-        }
-        db.preset.isDefault = db.preset.defaultId === 'local-models'
         return respond({ ok: true, state: clone(serializeState(db)) })
       }
       return respond({ ok: false, error: 'unknown route ' + route }, 404)
@@ -2771,45 +2759,29 @@ test('R1-8B + 8GB 场景：动态档位含 18K/20K/22K，推荐最大 20K，24K 
   assert.equal(client.controls.db.models[1].contextWindow, 24576)
 })
 
-test('本地模型 preset 卡片：注册状态、设为默认开关调用 preset-default 并回显', async () => {
+test('本地模型 preset 卡片：只展示注册状态与自动切换说明，不再有全局默认开关', async () => {
   const client = await bootClient()
   const tree = () => client.tree()
-  const checkbox = () => inputById(tree(), 'local-models-default-preset')
   const card = () => cardById(tree(), 'local-models-preset-card')
   assert.ok(card(), '应显示 preset 卡片')
   assert.match(textOf(card()), /「本地模型」会话 preset/)
   assert.match(textOf(card()), /已注册/)
-  assert.match(textOf(card()), /设为新会话默认 preset/)
-  assert.equal(textOf(card()).includes('当前默认'), false)
-  assert.equal(checkbox().props.checked, false)
-  assert.equal(checkbox().props.disabled, false)
-
-  checkbox().props.onChange({ target: { checked: true } })
-  await flush()
-  const onReq = client.controls.requests.filter((r) => r.route === 'preset-default')
-  assert.equal(onReq.length, 1)
-  assert.deepEqual(onReq[0].body, { enabled: true })
-  assert.ok(textOf(card()).includes('当前默认'))
-  assert.equal(checkbox().props.checked, true)
-
-  checkbox().props.onChange({ target: { checked: false } })
-  await flush()
-  const offReq = client.controls.requests.filter((r) => r.route === 'preset-default')
-  assert.equal(offReq.length, 2)
-  assert.deepEqual(offReq[1].body, { enabled: false })
-  assert.equal(checkbox().props.checked, false)
-  assert.equal(textOf(card()).includes('当前默认'), false)
+  assert.match(textOf(card()), /每个本地模型自动生成压缩策略/)
+  assert.match(textOf(card()), /自动切到此 preset/)
+  assert.match(textOf(card()), /不修改全局默认 preset/)
+  assert.equal(textOf(card()).includes('设为新会话默认 preset'), false)
+  assert.equal(findAll(card(), (n) => n.props && n.props.id === 'local-models-default-preset').length, 0)
+  assert.equal(client.controls.requests.filter((r) => r.route === 'preset-default').length, 0)
 })
 
-test('本地模型 preset 卡片：未注册时禁用开关并说明原因', async () => {
+test('本地模型 preset 卡片：未注册时显示未注册与原因', async () => {
   const client = await bootClient({
     beforeLoad({ controls }) {
-      controls.db.preset = { id: 'local-models', name: '本地模型', registered: false, isDefault: false, defaultId: 'ptc', error: '未找到 agentPresets 服务' }
+      controls.db.preset = { id: 'local-models', name: '本地模型', registered: false, error: '未找到 agentPresets 服务' }
     },
   })
   const card = cardById(client.tree(), 'local-models-preset-card')
   assert.ok(card)
   assert.match(textOf(card), /未注册/)
   assert.match(textOf(card), /未找到 agentPresets 服务/)
-  assert.equal(inputById(client.tree(), 'local-models-default-preset').props.disabled, true)
 })

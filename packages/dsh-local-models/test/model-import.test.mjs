@@ -86,7 +86,7 @@ test('models-import（GGUF）：入库、保存 config、自定义白名单可�
   const modelPath = writeGguf(path.join(dir, 'custom-vision.gguf'), qwenEntries())
   const mmprojPath = writeGguf(path.join(dir, 'custom-vision-mmproj.gguf'), mmprojEntries())
 
-  assert.equal(app.routes.length, 13)
+  assert.equal(app.routes.length, 12)
   const inspected = await app.post('models-inspect', { kind: 'gguf', path: modelPath, mmprojPath })
   assert.equal(inspected.ok, true)
   assert.equal(inspected.inspection.capabilities.vision, true)

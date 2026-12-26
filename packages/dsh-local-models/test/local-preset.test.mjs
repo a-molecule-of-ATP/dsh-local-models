@@ -99,6 +99,19 @@ test('buildLocalPresetDefinition：注册定义含元信息、完整插件集与
   assert.equal(emptyBasic.config, undefined)
 })
 
+test('buildCompactionPolicies：按配置动态生成，任意模型 id/数量都适用，不依赖内置三模型', () => {
+  const policies = buildCompactionPolicies([
+    { id: 'llama-3.3-70b', contextWindow: 131072, maxTokens: 2048 },
+    { id: 'gemma-3-12b', contextWindow: 65536, maxTokens: 6000 },
+    { id: 'mini-4k', contextWindow: 4096, maxTokens: 4096 },
+  ])
+  assert.deepEqual(policies, [
+    { provider: 'local-native', model: 'llama-3.3-70b', headroomTokens: 2048, maxTokens: 2048 },
+    { provider: 'local-native', model: 'gemma-3-12b', headroomTokens: 6000, maxTokens: 6000 },
+    { provider: 'local-native', model: 'mini-4k', headroomTokens: 1024, maxTokens: 1024 },
+  ])
+})
+
 test('buildLocalPresetDefinition：每次调用返回独立对象，互不共享引用', () => {
   const models = [{ id: 'qwen3.5-4b', contextWindow: 32768, maxTokens: 4096 }]
   const first = buildLocalPresetDefinition(models)

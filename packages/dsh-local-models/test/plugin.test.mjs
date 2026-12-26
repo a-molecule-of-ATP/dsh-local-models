@@ -94,7 +94,7 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
       defaultEffort: 'off',
     })
 
-    assert.equal(routes.length, 13, '应注册 13 条 bridge 路由')
+    assert.equal(routes.length, 12, '应注册 12 条 bridge 路由')
     for (const route of routes) {
       assert.equal(route.kind, 'exact')
       assert.equal(route.auth, 'anonymous')
@@ -299,12 +299,15 @@ test('save-settings：toolProfiles 覆盖与恢复默认写回 config.json', asy
   }
 })
 
-test('本地模型 preset：apply 注册含 compaction modelPolicies；save-model 后重建；preset-default 经 settings 写入并可恢复', async () => {
+test('本地模型 preset：按配置模型动态生成 modelPolicies；仅本地模型空白会话自动切换与还原', async () => {
   const previous = process.env.DSH_LOCAL_MODELS_STATE_DIR
   const tempDir = makeTempDir('dsh-local-models-preset-')
   process.env.DSH_LOCAL_MODELS_STATE_DIR = tempDir
   const cleanups = []
   const registered = []
+  const sessionPreset = new Map()
+  const selectCalls = []
+  const lockedSessions = new Set()
   const registry = {
     defaultId: 'ptc',
     async register(definition) {
@@ -314,20 +317,39 @@ test('本地模型 preset：apply 注册含 compaction modelPolicies；save-mode
         if (at >= 0) registered.splice(at, 1)
       }
     },
+    presetForSession(session) {
+      return sessionPreset.get(session.id) ?? null
+    },
+    composedPreset() {
+      return null
+    },
+    async select(agent, id) {
+      const sessionId = agent.session.id
+      selectCalls.push([sessionId, id])
+      if (lockedSessions.has(sessionId)) {
+        const error = new Error('This session has already started')
+        error.code = 'agent-preset/locked'
+        throw error
+      }
+      sessionPreset.set(sessionId, id)
+      return id
+    },
   }
+  const liveAgents = new Map()
+  const listeners = new Map()
   const settingsWrites = []
   const settings = {
-    describe() {
-      return [{
-        ns: 'agent-preset-registry',
-        revision: 3,
-        value: { selectedDefault: registry.defaultId },
-      }]
-    },
-    async update(ns, patch, revision) {
-      settingsWrites.push({ ns, patch, revision })
-      if (typeof patch.selectedDefault === 'string') registry.defaultId = patch.selectedDefault
-    },
+    describe() { return [] },
+    async update(ns, patch) { settingsWrites.push({ ns, patch }) },
+  }
+  const makeAgent = (id, provider, model, header = {}) => {
+    const agent = {
+      session: { id, header },
+      ctx: {},
+      model: { current: () => ({ provider, model }) },
+    }
+    liveAgents.set(id, agent)
+    return agent
   }
   try {
     const routes = []
@@ -340,12 +362,25 @@ test('本地模型 preset：apply 注册含 compaction modelPolicies；save-mode
         })
       },
       effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
+      on(name, fn) {
+        if (!listeners.has(name)) listeners.set(name, [])
+        listeners.get(name).push(fn)
+        return () => {
+          const list = listeners.get(name) || []
+          const at = list.indexOf(fn)
+          if (at >= 0) list.splice(at, 1)
+        }
+      },
       get(name) {
         if (name === 'agentPresets') return registry
+        if (name === 'agents') return { get: (id) => liveAgents.get(id) }
         if (name === 'settings') return settings
         return undefined
       },
       emit() {},
+    }
+    const emit = (name, ...args) => {
+      for (const fn of [...(listeners.get(name) || [])]) fn(...args)
     }
     const smoke = {
       id: 'smoke-model',
@@ -397,28 +432,42 @@ test('本地模型 preset：apply 注册含 compaction modelPolicies；save-mode
     const initial = await post('state', {})
     assert.equal(initial.ok, true)
     assert.equal(initial.state.preset.registered, true)
-    assert.equal(initial.state.preset.isDefault, false)
-    assert.equal(initial.state.preset.defaultId, 'ptc')
+    assert.equal(initial.state.preset.id, 'local-models')
+    assert.equal(initial.state.preset.name, '本地模型')
+    assert.equal(initial.state.preset.error, null)
+    assert.equal('isDefault' in initial.state.preset, false, '不再暴露全局默认状态')
+    assert.equal(settingsWrites.length, 0, '不再写 agent-preset-registry.selectedDefault')
 
-    const enabled = await post('preset-default', { enabled: true })
-    assert.equal(enabled.ok, true)
-    assert.deepEqual(settingsWrites.at(-1), {
-      ns: 'agent-preset-registry',
-      patch: { selectedDefault: 'local-models' },
-      revision: 3,
-    })
-    assert.equal(enabled.state.preset.isDefault, true)
-    assert.equal(enabled.state.preset.defaultId, 'local-models')
+    // 新建本地模型空白会话：自动切到 local-models
+    const localAgent = makeAgent('s-local', 'local-native', 'smoke-model')
+    sessionPreset.set('s-local', 'ptc')
+    emit('agent/created', { agent: localAgent, source: 'create' })
+    await settle()
+    assert.equal(sessionPreset.get('s-local'), 'local-models')
+    assert.deepEqual(selectCalls.at(-1), ['s-local', 'local-models'])
+    assert.equal(settingsWrites.length, 0)
 
-    const disabled = await post('preset-default', { enabled: false })
-    assert.equal(disabled.ok, true)
-    assert.deepEqual(settingsWrites.at(-1), {
-      ns: 'agent-preset-registry',
-      patch: { selectedDefault: 'ptc' },
-      revision: 3,
-    })
-    assert.equal(disabled.state.preset.isDefault, false)
-    assert.equal(disabled.state.preset.defaultId, 'ptc')
+    // 空白会话改选云端模型：还原到进入前的 preset
+    emit('session/event', localAgent.session, { type: 'model/selection', data: { provider: 'deepseek', model: 'cloud-1' } })
+    await settle()
+    assert.equal(sessionPreset.get('s-local'), 'ptc')
+    assert.deepEqual(selectCalls.at(-1), ['s-local', 'ptc'])
+
+    // 云端模型会话保持原 preset
+    const cloudAgent = makeAgent('s-cloud', 'deepseek', 'cloud-1')
+    sessionPreset.set('s-cloud', 'ptc')
+    const callsBeforeCloud = selectCalls.length
+    emit('agent/created', { agent: cloudAgent, source: 'create' })
+    await settle()
+    assert.equal(selectCalls.length, callsBeforeCloud)
+
+    // 已开始首轮的会话被 registry 锁定：跳过且不影响 preset
+    const lockedAgent = makeAgent('s-locked', 'local-native', 'smoke-model')
+    sessionPreset.set('s-locked', 'ptc')
+    lockedSessions.add('s-locked')
+    emit('agent/created', { agent: lockedAgent, source: 'create' })
+    await settle()
+    assert.equal(sessionPreset.get('s-locked'), 'ptc')
 
     // 保存模型后按新配置重建 preset（旧定义注销、新 policies 生效）
     const saved = await post('save-model', { model: { ...smoke, contextWindow: 16384, maxTokens: 3072 } })
