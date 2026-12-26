@@ -151,10 +151,20 @@ export function mapToolSections(toolDefs = [], sections = []) {
   return map
 }
 
-export function buildCatalog({ installed = [], visible = [], locked = [], sections = [], updatedAt = new Date().toISOString() } = {}) {
+export function buildCatalog({ installed = [], visible = [], locked = [], sections = [], toolMeta = {}, updatedAt = new Date().toISOString() } = {}) {
   const installedSet = new Set(installed.map((name) => String(name ?? '').trim()).filter(Boolean))
   const visibleSet = new Set(visible.map((name) => String(name ?? '').trim()).filter(Boolean))
   const lockedSet = new Set(locked.map((name) => String(name ?? '').trim()).filter(Boolean))
+  const metaOf = (name) => {
+    const entry = toolMeta && typeof toolMeta === 'object' ? toolMeta[name] : null
+    if (!entry || typeof entry !== 'object') return {}
+    const description = typeof entry.description === 'string' ? entry.description.slice(0, 1000) : ''
+    const guidanceSection = typeof entry.guidanceSection === 'string' ? entry.guidanceSection.slice(0, 200) : ''
+    return {
+      ...(description ? { description } : {}),
+      ...(guidanceSection ? { guidanceSection } : {}),
+    }
+  }
   // run_code 是 PTC 根保留的程序入口（restrict 也禁止点名），不作为可选工具写入清单。
   const toolNames = [...new Set([...installedSet, ...visibleSet, ...lockedSet])]
     .filter((name) => name && name !== 'run_code')
@@ -182,6 +192,7 @@ export function buildCatalog({ installed = [], visible = [], locked = [], sectio
       installed: installedSet.has(name),
       visible: visibleSet.has(name),
       ...(lockedSet.has(name) ? { locked: true } : {}),
+      ...metaOf(name),
     })),
     sections: sectionList,
   }
@@ -377,7 +388,9 @@ export function apply(ctx, config = {}) {
         const guidanceSection = typeof guidance?.section === 'string' && guidance.section
           ? guidance.section
           : ''
-        out.push({ name, guidanceSection })
+        // ToolDefinition 继承 ToolSchema，自带宿主 description；新工具也应有可读说明。
+        const description = tool && typeof tool.description === 'string' ? tool.description : ''
+        out.push({ name, description, guidanceSection })
       }
       return out
     } catch {
@@ -388,11 +401,13 @@ export function apply(ctx, config = {}) {
   const writeCatalogNow = () => {
     catalogTimer = null
     try {
+      const toolMeta = Object.fromEntries(catalogInstalledDefs.map((tool) => [tool.name, tool]))
       const signature = JSON.stringify([
         catalogInstalled,
         catalogVisible,
         catalogLocked,
         catalogSections,
+        toolMeta,
       ])
       if (signature === lastCatalogSignature) return
       const payload = buildCatalog({
@@ -400,6 +415,7 @@ export function apply(ctx, config = {}) {
         visible: catalogVisible,
         locked: catalogLocked,
         sections: catalogSections,
+        toolMeta,
       })
       const file = catalogPath()
       fs.mkdirSync(path.dirname(file), { recursive: true })

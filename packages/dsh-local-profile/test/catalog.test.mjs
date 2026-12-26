@@ -101,6 +101,26 @@ test('导出 DEFAULT_PROFILES 与 buildCatalog：默认三模型与清单结构�
   assert.equal(capped.sections[0].chars, 25000)
 })
 
+test('catalog 采集：保存宿主工具的 description 与 guidanceSection 供面板动态归类', async (t) => {
+  const dir = withIsolatedState(t, 'dsh-lp-catalog-meta-')
+  const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
+  const ctx = makeCtx([made.agent])
+  ctx.tools = {
+    getAll: () => [
+      { name: 'read', description: 'Read file' },
+      { name: 'forum_post', description: 'Post to forum', guidance: { section: 'dsh-forum:post' } },
+    ],
+  }
+  apply(ctx, { enabled: true, logPath: path.join(dir, 'profile.log') })
+  await sleep(220)
+  const data = JSON.parse(fs.readFileSync(path.join(dir, 'catalog.json'), 'utf8'))
+  const byName = Object.fromEntries(data.tools.map((tool) => [tool.name, tool]))
+  assert.equal(byName.read.description, 'Read file')
+  assert.equal(byName.forum_post.description, 'Post to forum')
+  assert.equal(byName.forum_post.guidanceSection, 'dsh-forum:post')
+  ctx.dispose()
+})
+
 test('面板覆盖：keepMeta: [] 表示撤回全部独立说明段（context:file-reference 也被置空）', async (t) => {
   const dir = withIsolatedState(t, 'dsh-lp-keep-empty-')
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({

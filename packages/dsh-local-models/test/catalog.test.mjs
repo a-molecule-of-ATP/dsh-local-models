@@ -70,6 +70,34 @@ test('annotateCatalog：来源/中文标注、locked 判定与排序；空输入
   assert.deepEqual(annotateCatalog({ updatedAt: 123 }), { updatedAt: null, tools: [], sections: [] })
 })
 
+test('annotateCatalog：未收录的新工具按宿主 description / guidanceSection 动态归类与显示简述', () => {
+  const out = annotateCatalog({
+    updatedAt: '2026-12-27T00:00:00.000Z',
+    tools: [
+      { name: 'forum_post', installed: true, description: 'Post a message to a forum thread. Returns the new post id.', guidanceSection: 'dsh-forum:post' },
+      { name: 'mcp__github__search', installed: true, description: 'Search GitHub repos.\nUse carefully.' },
+      { name: 'plugin_only', installed: true, description: '', guidanceSection: 'plugin:dsh-foo:bar' },
+      { name: 'forum_read', installed: true },
+      { name: 'forum_reply', installed: true },
+      { name: 'forum_rename', installed: true },
+      { name: 'read', installed: true, description: '宿主英文描述不应覆盖静态中文词典' },
+    ],
+    sections: [],
+  })
+  const byName = Object.fromEntries(out.tools.map((tool) => [tool.name, tool]))
+  assert.equal(byName.forum_post.sourceId, 'plugin:dsh-forum')
+  assert.equal(byName.forum_post.sourceLabel, '插件 · dsh-forum')
+  assert.equal(byName.forum_post.zh, 'Post a message to a forum thread.')
+  assert.equal(byName.mcp__github__search.sourceId, 'mcp:github')
+  assert.equal(byName.mcp__github__search.zh, 'Search GitHub repos.')
+  assert.equal(byName.plugin_only.sourceId, 'plugin:dsh-foo')
+  assert.equal(byName.plugin_only.zh, '')
+  assert.equal(byName.forum_read.sourceId, 'prefix:forum', '无元数据时按同前缀 ≥3 个自动聚组')
+  assert.equal(byName.forum_read.sourceLabel, '插件 · forum*')
+  assert.equal(byName.read.zh, '读取文件内容', '静态中文词典优先')
+  assert.equal(byName.read.sourceId, 'DSH 核心')
+})
+
 test('readCatalog：读取 stateDir/catalog.json，文件缺失/损坏返回空清单，变化后重新加载', () => {
   const previous = process.env.DSH_LOCAL_MODELS_STATE_DIR
   const dir = makeTempDir('dsh-local-models-catalog-')
