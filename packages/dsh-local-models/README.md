@@ -132,7 +132,7 @@ node scripts/seed-dev-state.mjs --apply
 ## 面板与白名单
 
 - **布局**：页头 → 引擎状态卡（实时 GPU）→ 引擎与自动启动设置 → 本地模型 preset 卡（注册状态 / 自动切换说明）→ 横向模型条（点击切换）→ 选中模型详情（预算 / 上下文 / 高级设置 / 启停删）→ 全局设置 → 「允许的工具」「保留的说明段」→ 底部操作条。
-- **清单来源**：`state.whitelist.catalog` 读取自 `catalog.json` 并注解来源（`DSH 核心 · 原生内置` / 各插件）、中文释义；静态中文词典优先，未收录的新工具由 `dsh-local-profile` 采集宿主 `description` 与 `guidance.section`，按 `plugin:*` / `mcp__<server>__*` / 同前缀 ≥3 个自动聚组，并显示宿主描述首句，仍无元数据才归「其他 / 未归类」；
+- **清单来源**：`state.whitelist.catalog` 读取自 `catalog.json` 并注解来源（`DSH 核心 · 原生内置` / 各插件）、中文释义；来源只来自 `lib/whitelist.js` 的显式词典或宿主显式 `guidance.section = "plugin:<id>"` 声明——DSH 0.3 的 `ToolDefinition` / `ToolEntries` 不记录注册者插件，因此**不按工具名猜测归属**；未收录的新工具归「其他 / 未归类」，简述回退宿主 `description` 首句（完整描述在 title 悬浮）。维护者可用 `node scripts/audit-catalog.mjs` 列出未归类工具及宿主描述，批量补进词典；
   `locked: true` 表示宿主自注册、`restrict` 拿不掉（如 `cua_run_code`），面板禁用勾选并标注「宿主自注册 · 不可移除」；
   说明：`whitelist.models` 按当前配置模型动态生成——三个内置 id 保持原默认值；自定义模型按 `profileId` 取 `vision-ocr` / `long-reason` / `text-code` 默认集（`validateModel` 缺省：`vision=true` → `vision-ocr`，否则 `text-code`，内置 R1 仍为 `long-reason`）；`toolProfiles` 按模型 id 保存。
   其余工具只以勾选表示是否启用（`visible` 是最近一次本地模型拼装的全局快照，可能来自另一个档位，不能当作「当前不可用」展示）。

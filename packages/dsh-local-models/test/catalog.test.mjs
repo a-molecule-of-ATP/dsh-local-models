@@ -70,14 +70,14 @@ test('annotateCatalog：来源/中文标注、locked 判定与排序；空输入
   assert.deepEqual(annotateCatalog({ updatedAt: 123 }), { updatedAt: null, tools: [], sections: [] })
 })
 
-test('annotateCatalog：未收录的新工具按宿主 description / guidanceSection 动态归类与显示简述', () => {
+test('annotateCatalog：来源只认显式词典或 plugin: 声明，不按工具名猜测；简述回退宿主 description', () => {
   const out = annotateCatalog({
     updatedAt: '2026-12-27T00:00:00.000Z',
     tools: [
       { name: 'forum_post', installed: true, description: 'Post a message to a forum thread. Returns the new post id.', guidanceSection: 'dsh-forum:post' },
       { name: 'mcp__github__search', installed: true, description: 'Search GitHub repos.\nUse carefully.' },
-      { name: 'plugin_only', installed: true, description: '', guidanceSection: 'plugin:dsh-foo:bar' },
-      { name: 'forum_read', installed: true },
+      { name: 'plugin_only', installed: true, guidanceSection: 'plugin:dsh-foo:bar' },
+      { name: 'forum_read', installed: true, description: '读论坛帖子。' },
       { name: 'forum_reply', installed: true },
       { name: 'forum_rename', installed: true },
       { name: 'read', installed: true, description: '宿主英文描述不应覆盖静态中文词典' },
@@ -85,15 +85,13 @@ test('annotateCatalog：未收录的新工具按宿主 description / guidanceSec
     sections: [],
   })
   const byName = Object.fromEntries(out.tools.map((tool) => [tool.name, tool]))
-  assert.equal(byName.forum_post.sourceId, 'plugin:dsh-forum')
-  assert.equal(byName.forum_post.sourceLabel, '插件 · dsh-forum')
+  assert.equal(byName.forum_post.sourceId, '其他', '非 plugin: 的 guidanceSection 不猜测归属')
   assert.equal(byName.forum_post.zh, 'Post a message to a forum thread.')
-  assert.equal(byName.mcp__github__search.sourceId, 'mcp:github')
+  assert.equal(byName.mcp__github__search.sourceId, '其他', '不按 mcp__ 前缀猜测归属')
   assert.equal(byName.mcp__github__search.zh, 'Search GitHub repos.')
-  assert.equal(byName.plugin_only.sourceId, 'plugin:dsh-foo')
-  assert.equal(byName.plugin_only.zh, '')
-  assert.equal(byName.forum_read.sourceId, 'prefix:forum', '无元数据时按同前缀 ≥3 个自动聚组')
-  assert.equal(byName.forum_read.sourceLabel, '插件 · forum*')
+  assert.equal(byName.plugin_only.sourceId, 'plugin:dsh-foo', '仅接受宿主显式 plugin: 声明')
+  assert.equal(byName.forum_read.sourceId, '其他', '不按同前缀聚组伪造插件名')
+  assert.equal(byName.forum_read.zh, '读论坛帖子。')
   assert.equal(byName.read.zh, '读取文件内容', '静态中文词典优先')
   assert.equal(byName.read.sourceId, 'DSH 核心')
 })

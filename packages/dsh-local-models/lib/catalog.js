@@ -46,22 +46,15 @@ export function readCatalog() {
   }
 }
 
-// 宿主 guidance.section 的常见非插件命名空间；其余前缀按插件名动态分组。
-const NON_PLUGIN_NAMESPACES = new Set(['context', 'tool', 'soul', 'plan', 'harness', 'mnemon', 'mcp', 'complete'])
-
-/** 静态词典未命中时，从宿主采集的 guidanceSection / mcp__ 命名推断来源。 */
-function dynamicSource(item) {
+/**
+ * 仅接受宿主显式声明的来源（guidance.section = "plugin:<id>"）。
+ * DSH 0.3 的 ToolDefinition / ToolEntries 不保存注册者插件（已核实 app.asar），
+ * 因此不对工具名做前缀/后缀推断，避免伪造分组名。
+ */
+function explicitSource(item) {
   const section = typeof item?.guidanceSection === 'string' ? item.guidanceSection.trim() : ''
-  const name = String(item?.name ?? '').trim()
-  let match = section.match(/^plugin:([A-Za-z0-9][A-Za-z0-9._-]*)/)
-  if (match) return { sourceId: `plugin:${match[1]}`, sourceLabel: `插件 · ${match[1]}`, kind: 'plugin' }
-  match = name.match(/^mcp__([A-Za-z0-9][A-Za-z0-9._-]*)__/)
-  if (match) return { sourceId: `mcp:${match[1]}`, sourceLabel: `MCP · ${match[1]}`, kind: 'plugin' }
-  match = section.match(/^([A-Za-z][A-Za-z0-9._-]*):/)
-  if (match && !NON_PLUGIN_NAMESPACES.has(match[1])) {
-    return { sourceId: `plugin:${match[1]}`, sourceLabel: `插件 · ${match[1]}`, kind: 'plugin' }
-  }
-  return null
+  const match = section.match(/^plugin:([A-Za-z0-9][A-Za-z0-9._-]*)/)
+  return match ? { sourceId: `plugin:${match[1]}`, sourceLabel: `插件 · ${match[1]}`, kind: 'plugin' } : null
 }
 
 /** 宿主 ToolDefinition.description 取首句，供列表中一行显示。 */
@@ -85,8 +78,8 @@ export function annotateCatalog(raw) {
     if (!TOOL_NAME_RE.test(name) || seenTools.has(name)) continue
     seenTools.add(name)
     const meta = classifyTool(name)
-    // 静态中文词典优先；未命中的新工具按宿主元数据动态归类并显示宿主 description。
-    const source = meta.sourceId === '其他' ? (dynamicSource(item) || meta) : meta
+    // 来源只来自显式词典或宿主显式 plugin: 声明；其余保持「未归类」，不靠名字猜测。
+    const source = meta.sourceId === '其他' ? (explicitSource(item) || meta) : meta
     const installed = item?.installed === true
     const visible = item?.visible === true
     // 新 catalog 写显式 locked 字段；旧 catalog 没有该字段时沿用旧规则兜底（root 未注册但本轮可见）。
@@ -101,20 +94,6 @@ export function annotateCatalog(raw) {
       visible,
       locked,
     })
-  }
-  // 静态表与宿主元数据都未命中的工具：同命名前缀 ≥3 个时自动聚组，不让「其他」变成垃圾桶。
-  const unclassified = tools.filter((tool) => tool.sourceId === '其他')
-  const prefixCounts = new Map()
-  for (const tool of unclassified) {
-    const match = tool.name.match(/^([a-z][a-z0-9]{1,20})_/)
-    if (match) prefixCounts.set(match[1], (prefixCounts.get(match[1]) ?? 0) + 1)
-  }
-  for (const tool of unclassified) {
-    const match = tool.name.match(/^([a-z][a-z0-9]{1,20})_/)
-    if (match && (prefixCounts.get(match[1]) ?? 0) >= 3) {
-      tool.sourceId = `prefix:${match[1]}`
-      tool.sourceLabel = `插件 · ${match[1]}*`
-    }
   }
   tools.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'native' ? -1 : 1
