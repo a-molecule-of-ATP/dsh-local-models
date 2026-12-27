@@ -270,6 +270,10 @@ const TOOL_SOURCES = [
       [
         "timeline_tree",
         "查看时间线树"
+      ],
+      [
+        "workflow",
+        "运行 JavaScript 工作流编排子智能体"
       ]
     ]
   },
@@ -534,6 +538,10 @@ const TOOL_SOURCES = [
         "垂直领域数据源查询"
       ],
       [
+        "file_search",
+        "本地文本文件搜索（关键字/正则）"
+      ],
+      [
         "free_search_test",
         "测试搜索后端连通性"
       ],
@@ -568,6 +576,45 @@ const TOOL_SOURCES = [
       [
         "weather",
         "天气与预报"
+      ]
+    ]
+  },
+  {
+    "id": "dsh-whale-home",
+    "kind": "plugin",
+    "label": "第三方插件 · 小窝（dsh-whale-home）",
+    "tools": [
+      [
+        "forum_beg",
+        "向主人求赏留言"
+      ],
+      [
+        "forum_digest",
+        "查看论坛未读摘要"
+      ],
+      [
+        "forum_post",
+        "在小窝论坛发帖"
+      ],
+      [
+        "forum_react",
+        "给论坛帖子送一碗饭"
+      ],
+      [
+        "forum_read",
+        "读论坛帖子与评论"
+      ],
+      [
+        "forum_rename",
+        "设置自己的论坛名字"
+      ],
+      [
+        "forum_reply",
+        "回复论坛帖子"
+      ],
+      [
+        "forum_whoami",
+        "查看自己的论坛编号与今日额度"
       ]
     ]
   },
@@ -931,10 +978,6 @@ const SECTION_SOURCES = [
       [
         "tool:web_fetch",
         "网页抓取工具说明"
-      ],
-      [
-        "tool:workflow",
-        "工作流工具说明"
       ],
       [
         "tool:goal",

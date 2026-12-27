@@ -74,24 +74,24 @@ test('annotateCatalog：来源只认显式词典或 plugin: 声明，不按工�
   const out = annotateCatalog({
     updatedAt: '2026-12-27T00:00:00.000Z',
     tools: [
-      { name: 'forum_post', installed: true, description: 'Post a message to a forum thread. Returns the new post id.', guidanceSection: 'dsh-forum:post' },
+      { name: 'mystery_post', installed: true, description: 'Post a message to a mystery thread. Returns the new post id.', guidanceSection: 'dsh-mystery:post' },
       { name: 'mcp__github__search', installed: true, description: 'Search GitHub repos.\nUse carefully.' },
       { name: 'plugin_only', installed: true, guidanceSection: 'plugin:dsh-foo:bar' },
-      { name: 'forum_read', installed: true, description: '读论坛帖子。' },
-      { name: 'forum_reply', installed: true },
-      { name: 'forum_rename', installed: true },
+      { name: 'mystery_read', installed: true, description: '读未知插件的帖子。' },
+      { name: 'mystery_reply', installed: true },
+      { name: 'mystery_rename', installed: true },
       { name: 'read', installed: true, description: '宿主英文描述不应覆盖静态中文词典' },
     ],
     sections: [],
   })
   const byName = Object.fromEntries(out.tools.map((tool) => [tool.name, tool]))
-  assert.equal(byName.forum_post.sourceId, '其他', '非 plugin: 的 guidanceSection 不猜测归属')
-  assert.equal(byName.forum_post.zh, 'Post a message to a forum thread.')
+  assert.equal(byName.mystery_post.sourceId, '其他', '非 plugin: 的 guidanceSection 不猜测归属')
+  assert.equal(byName.mystery_post.zh, 'Post a message to a mystery thread.')
   assert.equal(byName.mcp__github__search.sourceId, '其他', '不按 mcp__ 前缀猜测归属')
   assert.equal(byName.mcp__github__search.zh, 'Search GitHub repos.')
   assert.equal(byName.plugin_only.sourceId, 'plugin:dsh-foo', '仅接受宿主显式 plugin: 声明')
-  assert.equal(byName.forum_read.sourceId, '其他', '不按同前缀聚组伪造插件名')
-  assert.equal(byName.forum_read.zh, '读论坛帖子。')
+  assert.equal(byName.mystery_read.sourceId, '其他', '不按同前缀聚组伪造插件名')
+  assert.equal(byName.mystery_read.zh, '读未知插件的帖子。')
   assert.equal(byName.read.zh, '读取文件内容', '静态中文词典优先')
   assert.equal(byName.read.sourceId, 'DSH 核心')
 })

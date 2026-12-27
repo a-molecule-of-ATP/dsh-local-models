@@ -50,6 +50,15 @@ test('来源/中文标注：原生、插件、未归类与工具段自动跟随�
   const unknown = classifyTool('brand_new_tool')
   assert.deepEqual(unknown, { sourceId: '其他', sourceLabel: '未归类', kind: 'plugin', zh: '' })
 
+  // 2026-12-27 维护者批量补录：小窝论坛 / 搜索聚合 file_search / DSH 核心 workflow
+  assert.equal(classifyTool('forum_post').sourceId, 'dsh-whale-home')
+  assert.equal(classifyTool('forum_post').zh, '在小窝论坛发帖')
+  assert.equal(classifyTool('forum_whoami').sourceId, 'dsh-whale-home')
+  assert.equal(classifyTool('file_search').sourceId, 'dsh-free-search')
+  assert.equal(classifyTool('workflow').sourceId, 'DSH 核心')
+  assert.equal(classifyTool('workflow').kind, 'native')
+  assert.equal(classifySection('tool:workflow').sourceId, 'DSH 核心', '工具说明段跟随已补录的 tool:workflow')
+
   const ref = classifySection('context:file-reference')
   assert.equal(ref.zh, '文件引用元信息（@ 路径说明）')
   assert.deepEqual(classifySection('new:section'), { sourceId: '其他', sourceLabel: '未归类', kind: 'plugin', zh: '' })
