@@ -75,7 +75,7 @@
 .dsh-lm-ctx-value { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dsh-lm-ctx-value strong { font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .dsh-lm-ctx-dirty { font-size: 12px; color: var(--dsw-alias-state-warn-primary); white-space: nowrap; }
-.dsh-lm-ctx-rail { position: relative; padding-bottom: 30px; }
+.dsh-lm-ctx-rail { position: relative; isolation: isolate; padding-bottom: 30px; }
 .dsh-lm-ctx-track { position: absolute; left: 8px; right: 8px; top: 12px; height: 8px; border-radius: 999px; overflow: hidden; pointer-events: none; z-index: 0; background: color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .75), inset 0 -1px 2px rgba(0, 0, 0, .4), 0 1px 0 rgba(255, 255, 255, .05); }
 .dsh-lm-ctx-fill { height: 100%; background: var(--dsw-alias-link); border-radius: 999px; }
 .dsh-lm-ctx-ext { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-state-warn-primary) 80%, transparent) 0 3px, transparent 3px 6px); }
