@@ -94,6 +94,7 @@ test('pre-step：屏蔽 skill-catalog，保留 runtime-context 与用户消息�
     const messages = [
       { role: 'user', source: { kind: 'user' }, content: 'a' },
       { role: 'user', source: { kind: 'skill-catalog' } },
+      { role: 'user', source: { kind: 'agent-instructions', form: 'instructions', baseline: true } },
       { role: 'user', source: { kind: 'runtime-context', name: 'whatever' } },
       { role: 'user', source: { kind: 'user' }, content: 'b' },
     ]
@@ -107,6 +108,35 @@ test('pre-step：屏蔽 skill-catalog，保留 runtime-context 与用户消息�
     assert.equal(result.startsRequestSeries, true)
     ctx.dispose()
   }
+})
+
+test('pre-step：agent-instructions 默认屏蔽，profile 显式 keep 时保留；用户消息不受影响', async (t) => {
+  const makeMessages = () => [
+    { role: 'user', source: { kind: 'user' }, content: 'hello' },
+    { role: 'user', source: { kind: 'agent-instructions', form: 'instructions', baseline: true } },
+  ]
+  // 默认（hide）：去掉 agent-instructions，保留用户消息
+  const hideCtx = makeCtx()
+  apply(hideCtx, { enabled: true, logPath: path.join(os.tmpdir(), 'dsh-lp-instr-hide.log') })
+  const hidden = await hideCtx.handlers.get('agent/pre-step').fn(
+    { modelSelection: localSelection('qwen3.5-9b') },
+    async () => ({ kind: 'enter', messages: makeMessages() }),
+  )
+  assert.deepEqual(hidden.messages.map((m) => m.source.kind), ['user'])
+  hideCtx.dispose()
+  // 显式 keep：原样保留
+  const keepCtx = makeCtx()
+  apply(keepCtx, {
+    enabled: true,
+    logPath: path.join(os.tmpdir(), 'dsh-lp-instr-keep.log'),
+    profiles: [{ id: 'p', match: { provider: 'local-native', model: '*' }, agentInstructions: { mode: 'keep' } }],
+  })
+  const kept = await keepCtx.handlers.get('agent/pre-step').fn(
+    { modelSelection: localSelection('qwen3.5-9b') },
+    async () => ({ kind: 'enter', messages: makeMessages() }),
+  )
+  assert.deepEqual(kept.messages.map((m) => m.source.kind), ['user', 'agent-instructions'])
+  keepCtx.dispose()
 })
 
 test('pre-step：非本地模型完全不处理', async (t) => {

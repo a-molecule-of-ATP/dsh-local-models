@@ -237,6 +237,7 @@ export const DEFAULT_PROFILES = [
     // 用途：图片 OCR、截图识别、带图消息读取、图片元数据定位。只读，不写文件、不发送消息。
     tools: { allow: ['read_image', 'read', 'grep', 'glob'] },
     skillCatalog: { mode: 'hide' },
+    agentInstructions: { mode: 'hide' },
   },
   {
     id: 'long-reason',
@@ -244,6 +245,7 @@ export const DEFAULT_PROFILES = [
     // 用途：长文/长日志压缩、健康指标结构化、群聊摘要。只出压缩要点，不下结论。
     tools: { allow: ['read', 'grep', 'glob', 'web_fetch'] },
     skillCatalog: { mode: 'hide' },
+    agentInstructions: { mode: 'hide' },
   },
   {
     id: 'text-code',
@@ -251,6 +253,7 @@ export const DEFAULT_PROFILES = [
     // 用途：插件报错归类、代码片段定位、中文解释、素材整理、页面文本提取。
     tools: { allow: ['read', 'grep', 'glob', 'web_fetch'] },
     skillCatalog: { mode: 'hide' },
+    agentInstructions: { mode: 'hide' },
   },
 ]
 
@@ -655,7 +658,10 @@ export function apply(ctx, config = {}) {
     try { planAll() } catch (error) { log(`tools/change: ${error}`) }
   })
 
-  // 唯一默认生效的行为：过滤 skill 目录消息（不向本地模型注入 skill）。
+  // 默认生效：过滤 skill 目录消息（不向本地模型注入 skill）与 agent-instructions
+  // 注入的工作区指令消息（~/.dsh/AGENTS.md、AGENTS.md 等，由 @deepseek-ai/dsh-agent-instructions
+  // 在它自己的 agent/pre-step 里以 source.kind='agent-instructions' 插入 decision.messages）。
+  // 本处理器 prepend:true 且先 await next()，能拿到其插入后的最终 decision。
   // runtime-context 默认全部保留，只有 profile 显式声明 contexts.keep 才按白名单裁剪。
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
@@ -664,14 +670,16 @@ export function apply(ctx, config = {}) {
       const selection = payload?.modelSelection
       const profile = resolveProfile(selection?.provider, selection?.model)
       if (!profile) return decision
-      const mode = profile.skillCatalog?.mode ?? 'hide'
+      const skillMode = profile.skillCatalog?.mode ?? 'hide'
+      const instructionsMode = profile.agentInstructions?.mode === 'keep' ? 'keep' : 'hide'
       const keepContexts = Array.isArray(profile.contexts?.keep) ? profile.contexts.keep : null
-      if (mode === 'keep' && keepContexts === null) return decision
+      if (skillMode === 'keep' && instructionsMode === 'keep' && keepContexts === null) return decision
       let changed = false
       const kept = []
       for (const message of decision.messages ?? []) {
         const kind = message?.source?.kind
-        if (kind === 'skill-catalog' && mode === 'hide') { changed = true; continue }
+        if (kind === 'skill-catalog' && skillMode === 'hide') { changed = true; continue }
+        if (kind === 'agent-instructions' && instructionsMode === 'hide') { changed = true; continue }
         if (kind === 'runtime-context' && keepContexts !== null) {
           const name = message?.source?.name ?? message?.name
           if (!keepContexts.includes(name)) { changed = true; continue }

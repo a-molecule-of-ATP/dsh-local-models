@@ -29,6 +29,7 @@
 | 动态校准 | 启用 | 与 `context.toolStep.declarations` 取交集，只收紧不放宽；未实际声明的工具其说明段也撤回 |
 | context 裁剪 | 开启（默认 3 项） | 过滤 `mnemon:memory-view` / `mnemon:runtime-memory` / `soul:recall` |
 | skill 目录 | 屏蔽 | 过滤 `source.kind === 'skill-catalog'` 消息，不向本地模型注入技能清单 |
+| 工作区指令注入 | 屏蔽 | 过滤 `source.kind === 'agent-instructions'` 消息（`~/.dsh/AGENTS.md` 等，由 `@deepseek-ai/dsh-agent-instructions` 在 `agent/pre-step` 插入 `decision.messages`）；profile 显式设 `agentInstructions: { mode: 'keep' }` 才保留 |
 | 运行时清单 | 写入 | 把已安装/可见工具与说明段写入 `<stateDir>/catalog.json`（去抖 120ms，原子写） |
 | 子代理后缀 | 不加 | 不注入任何额外提示词 |
 
@@ -38,7 +39,7 @@
 
 > **不注入 skill 目录** ≠ **不给 skill 工具**。9B 仍保留 `skill` 工具用于按需读专用模板，只是不把技能清单自动塞进上下文。若连 `skill` 工具也不要，从 `text-code` 的 `tools.allow` 里删掉即可。
 
-**自定义说明段**：profile 里写 `keepMeta: [...]` 覆盖默认保留的独立段名；显式 `[]` 表示撤回全部独立说明段（面板传空数组同样生效）。`dropContexts: [...]` 控制额外丢弃的 context，默认 3 项，显式设 `[]` 表示不裁剪。
+**自定义说明段**：profile 里写 `keepMeta: [...]` 覆盖默认保留的独立段名；显式 `[]` 表示撤回全部独立说明段（面板传空数组同样生效）。`dropContexts: [...]` 控制额外丢弃的 context，默认 3 项，显式设 `[]` 表示不裁剪。 `agentInstructions: { mode: 'keep' }` 可让某个 profile 保留 AGENTS.md 注入（默认 `hide`，与 `skillCatalog` 一致）。
 
 ## 与面板（`dsh-local-models`）的配合
 
@@ -50,7 +51,7 @@
 ## 实现机制
 
 - `agent/created`：按命中 profile 的 `tools.allow` 调用 `tools.restrict({allow})` 收紧继承工具；未知工具名会从错误里学习后剔除重试（优雅降级）。只有显式 `tools.guard` 才拦截 restrict 管不到的工具（如 `cua` / `cua_run_code`）。
-- `agent/pre-step`：过滤 `skill-catalog` 消息，保留用户消息与全部 `runtime-context`。只有显式 `contexts.keep` 才按白名单裁剪。
+- `agent/pre-step`（`{ global: true, prepend: true }`，先 `await next()` 再处理最终 `decision.messages`）：过滤 `skill-catalog` 与 `agent-instructions` 消息，保留用户消息与全部 `runtime-context`；只有显式 `contexts.keep` 才按白名单裁剪。`agent-instructions` 由宿主插件在自己的 `agent/pre-step` 里插入，本钩子排在其外层因此可以撤回。
 - `system-prompt/assemble`：严格白名单 + 动态校准——`allowedSections(profile)` 保留 `profile.keepMeta`（缺省 `context:file-reference`）与 `tool:<allow 工具>`；再按 `context.toolStep.declarations` 剔除未实际声明的 `tool:*` 段；其余段 `text: ''` 置空，`complete:true` 跳过；不注入任何正文。同一步记录说明段清单并去抖写 `catalog.json`。
 - 匹配按 `(provider, model)`，profile 存储顺序即优先级。
 - 导出的 `DEFAULT_PROFILES` 由运行包测试与 `lib/whitelist.js` 逐模型比对，防止两边默认值漂移。
@@ -85,4 +86,4 @@
 node packages/dsh-local-profile/test/verify.mjs
 ```
 
-覆盖：三模型默认工具集、白名单/动态收紧、`keepMeta: []`、catalog 写入与置空前原始字数、配置变化才触发轮询、面板覆盖热更新、自定义模型 profileId / 启发式回退；另有运行包内的跨包默认值一致性测试。当前精简层 35 项（`profile.test.mjs` 25 + `catalog.test.mjs` 6 + `owner-discovery.test.mjs` 4）。
+覆盖：三模型默认工具集、白名单/动态收紧、`keepMeta: []`、catalog 写入与置空前原始字数、配置变化才触发轮询、面板覆盖热更新、自定义模型 profileId / 启发式回退；另有运行包内的跨包默认值一致性测试。当前精简层 36 项（`profile.test.mjs` 26 + `catalog.test.mjs` 6 + `owner-discovery.test.mjs` 4）。
