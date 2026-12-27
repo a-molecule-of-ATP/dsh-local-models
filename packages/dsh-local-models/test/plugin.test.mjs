@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { loadLib, makeTempDir, removeDir } from './helpers.mjs'
+import { loadLib, makeStubHost, makeTempDir, removeDir } from './helpers.mjs'
 
 const plugin = await loadLib('index.js')
 
@@ -19,42 +19,19 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
   const tempDir = makeTempDir('dsh-local-models-plugin-')
   process.env.DSH_LOCAL_MODELS_STATE_DIR = tempDir
   const cleanups = []
+  const registered = {}
+  const host = makeStubHost({
+    llm: {
+      registerAdapter(providers, adapter) {
+        registered.providers = providers
+        registered.adapter = adapter
+        return () => {
+          registered.disposed = true
+        }
+      },
+    },
+  })
   try {
-    const registered = {}
-    const routes = []
-    const ctx = {
-      llm: {
-        registerAdapter(providers, adapter) {
-          registered.providers = providers
-          registered.adapter = adapter
-          return () => {
-            registered.disposed = true
-          }
-        },
-      },
-      inject(deps, callback) {
-        callback({
-          webServer: {
-            register(route) {
-              routes.push(route)
-            },
-          },
-          effect(fn) {
-            const dispose = fn()
-            if (typeof dispose === 'function') cleanups.push(dispose)
-          },
-        })
-      },
-      effect(fn) {
-        const dispose = fn()
-        if (typeof dispose === 'function') cleanups.push(dispose)
-      },
-      get() {
-        return undefined
-      },
-      emit() {},
-    }
-
     const model = {
       id: 'smoke-model',
       name: 'Smoke Model',
@@ -66,7 +43,7 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
       thinking: 'toggle',
       extraArgs: [],
     }
-    plugin.apply(ctx, { enginePath: '', idleMinutes: 10, autoStartOnRequest: true, models: [model] })
+    plugin.apply(host.ctx, { enginePath: '', idleMinutes: 10, autoStartOnRequest: true, models: [model] })
 
     assert.deepEqual(registered.providers, ['local-native'], '应注册 provider local-native')
     const adapter = registered.adapter
@@ -94,6 +71,7 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
       defaultEffort: 'off',
     })
 
+    const routes = host.routes
     assert.equal(routes.length, 12, '应注册 12 条 bridge 路由')
     for (const route of routes) {
       assert.equal(route.kind, 'exact')
@@ -108,13 +86,7 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
     assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/models-inspect'))
     assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/models-import'))
   } finally {
-    for (const dispose of cleanups) {
-      try {
-        if (typeof dispose === 'function') dispose()
-      } catch {
-        /* best-effort teardown */
-      }
-    }
+    host.dispose()
     if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
     else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
     removeDir(tempDir)
@@ -125,7 +97,7 @@ test('实测校准优先用于 /state 预算；save-model 拒绝失效 mmproj �
   const previous = process.env.DSH_LOCAL_MODELS_STATE_DIR
   const tempDir = makeTempDir('dsh-local-models-calibration-')
   process.env.DSH_LOCAL_MODELS_STATE_DIR = tempDir
-  const cleanups = []
+  const host = makeStubHost()
   try {
     const { calibrationSignature } = await import('../lib/gguf.js')
     const { validateModel } = await import('../lib/store.js')
@@ -152,34 +124,8 @@ test('实测校准优先用于 /state 预算；save-model 拒绝失效 mmproj �
     fs.writeFileSync(`${tempDir}/calibration.json`, JSON.stringify({
       [`cal-model@${key}`]: { contextWindow: 32768, weightsMiB: 100, kvMiB: 500, computeMiB: 300 },
     }))
-    const routes = []
-    const ctx = {
-      llm: { registerAdapter() { return () => {} } },
-      inject(deps, callback) {
-        callback({
-          webServer: { register(route) { routes.push(route) } },
-          effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
-        })
-      },
-      effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
-      get() { return undefined },
-      emit() {},
-    }
-    plugin.apply(ctx, { models: [model] })
-    const post = (name, payload) => new Promise((resolve) => {
-      const route = routes.find((r) => r.path === `/api/dsh-local-models/${name}`)
-      const req = {
-        method: 'POST',
-        socket: { remoteAddress: '127.0.0.1' },
-        headers: { host: '127.0.0.1' },
-        on(event, fn) {
-          if (event === 'data') queueMicrotask(() => fn(Buffer.from(JSON.stringify(payload))))
-          if (event === 'end') queueMicrotask(() => fn())
-        },
-      }
-      const res = { statusCode: 0, setHeader() {}, end(text) { resolve(JSON.parse(text)) } }
-      route.handler(req, res)
-    })
+    plugin.apply(host.ctx, { models: [model] })
+    const { post } = host
     const state = await post('state', {})
     assert.equal(state.ok, true)
     const budget = state.state.models[0].budget
@@ -194,7 +140,7 @@ test('实测校准优先用于 /state 预算；save-model 拒绝失效 mmproj �
     assert.equal(bad.ok, false)
     assert.equal(bad.code, ERROR_CODES.MMPROJ_MISSING, 'mmproj 被删/移动时保存拦截')
   } finally {
-    for (const dispose of cleanups) { try { dispose() } catch { /* ignore */ } }
+    host.dispose()
     if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
     else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
     removeDir(tempDir)
@@ -205,41 +151,12 @@ test('save-settings：toolProfiles 覆盖与恢复默认写回 config.json', asy
   const previous = process.env.DSH_LOCAL_MODELS_STATE_DIR
   const tempDir = makeTempDir('dsh-local-models-profiles-')
   process.env.DSH_LOCAL_MODELS_STATE_DIR = tempDir
-  const cleanups = []
+  const host = makeStubHost()
   try {
-    const routes = []
-    const ctx = {
-      llm: { registerAdapter() { return () => {} } },
-      inject(deps, callback) {
-        callback({
-          webServer: { register(route) { routes.push(route) } },
-          effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
-        })
-      },
-      effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
-      get() { return undefined },
-      emit() {},
-    }
-    plugin.apply(ctx, {})
-    const route = routes.find((r) => r.path === '/api/dsh-local-models/save-settings')
-    assert.ok(route)
-    const post = (payload) => new Promise((resolve) => {
-      const req = {
-        method: 'POST',
-        socket: { remoteAddress: '127.0.0.1' },
-        headers: { host: '127.0.0.1' },
-        on(event, fn) {
-          if (event === 'data') queueMicrotask(() => fn(Buffer.from(JSON.stringify(payload))))
-          if (event === 'end') queueMicrotask(() => fn())
-        },
-      }
-      const res = {
-        statusCode: 0,
-        setHeader() {},
-        end(text) { resolve(JSON.parse(text)) },
-      }
-      route.handler(req, res)
-    })
+    plugin.apply(host.ctx, {})
+    assert.ok(host.route('save-settings'))
+    const post = (payload) => host.post('save-settings', payload)
+    const getState = () => host.post('state', {})
     const saved = await post({ toolProfiles: { 'deepseek-r1-8b': { allow: ['read', 'grep', 'bash'], keepMeta: [] } } })
     assert.equal(saved.ok, true)
     assert.deepEqual(saved.state.toolProfiles, {
@@ -253,7 +170,7 @@ test('save-settings：toolProfiles 覆盖与恢复默认写回 config.json', asy
     assert.equal(Array.isArray(disk.sectionPresets), true)
 
     // state 提供面板所需的白名单元数据与空清单（未采集时）
-    const state = await post({})
+    const state = await getState()
     assert.equal(state.ok, true)
     assert.equal(state.state.whitelist.models.length, 3)
     assert.deepEqual(state.state.whitelist.models.find((m) => m.id === 'deepseek-r1-8b').defaultKeepMeta, ['context:file-reference'])
@@ -289,10 +206,10 @@ test('save-settings：toolProfiles 覆盖与恢复默认写回 config.json', asy
     const reset = await post({ toolProfiles: { 'deepseek-r1-8b': null } })
     assert.equal(reset.ok, true)
     assert.deepEqual(reset.state.toolProfiles, {})
-    const savedPresets = await post({})
+    const savedPresets = await getState()
     assert.equal(savedPresets.state.whitelist.toolPresets.length, 1)
   } finally {
-    for (const dispose of cleanups) { try { dispose() } catch { /* ignore */ } }
+    host.dispose()
     if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
     else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
     removeDir(tempDir)
@@ -336,7 +253,6 @@ test('本地模型 preset：按配置模型动态生成 modelPolicies；仅本�
     },
   }
   const liveAgents = new Map()
-  const listeners = new Map()
   const settingsWrites = []
   const settings = {
     describe() { return [] },
@@ -351,37 +267,16 @@ test('本地模型 preset：按配置模型动态生成 modelPolicies；仅本�
     liveAgents.set(id, agent)
     return agent
   }
+  const host = makeStubHost({
+    get(name) {
+      if (name === 'agentPresets') return registry
+      if (name === 'agents') return { get: (id) => liveAgents.get(id) }
+      if (name === 'settings') return settings
+      return undefined
+    },
+  })
+  const emit = host.emit
   try {
-    const routes = []
-    const ctx = {
-      llm: { registerAdapter() { return () => {} } },
-      inject(deps, callback) {
-        callback({
-          webServer: { register(route) { routes.push(route) } },
-          effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
-        })
-      },
-      effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
-      on(name, fn) {
-        if (!listeners.has(name)) listeners.set(name, [])
-        listeners.get(name).push(fn)
-        return () => {
-          const list = listeners.get(name) || []
-          const at = list.indexOf(fn)
-          if (at >= 0) list.splice(at, 1)
-        }
-      },
-      get(name) {
-        if (name === 'agentPresets') return registry
-        if (name === 'agents') return { get: (id) => liveAgents.get(id) }
-        if (name === 'settings') return settings
-        return undefined
-      },
-      emit() {},
-    }
-    const emit = (name, ...args) => {
-      for (const fn of [...(listeners.get(name) || [])]) fn(...args)
-    }
     const smoke = {
       id: 'smoke-model',
       name: 'Smoke Model',
@@ -393,7 +288,7 @@ test('本地模型 preset：按配置模型动态生成 modelPolicies；仅本�
       thinking: 'toggle',
       extraArgs: [],
     }
-    plugin.apply(ctx, { models: [smoke] })
+    plugin.apply(host.ctx, { models: [smoke] })
     const settle = async () => {
       for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
     }
@@ -405,20 +300,7 @@ test('本地模型 preset：按配置模型动态生成 modelPolicies；仅本�
       return out
     }
     const compactionBasic = (definition) => flatten(definition.plugins).find((entry) => entry.id === 'compaction-basic')
-    const post = (name, payload) => new Promise((resolve) => {
-      const route = routes.find((r) => r.path === `/api/dsh-local-models/${name}`)
-      const req = {
-        method: 'POST',
-        socket: { remoteAddress: '127.0.0.1' },
-        headers: { host: '127.0.0.1' },
-        on(event, fn) {
-          if (event === 'data') queueMicrotask(() => fn(Buffer.from(JSON.stringify(payload))))
-          if (event === 'end') queueMicrotask(() => fn())
-        },
-      }
-      const res = { statusCode: 0, setHeader() {}, end(text) { resolve(JSON.parse(text)) } }
-      route.handler(req, res)
-    })
+    const post = host.post
 
     await settle()
     assert.equal(registered.length, 1, 'apply 应通过 agentPresets.register 注册本地模型 preset')
@@ -478,7 +360,7 @@ test('本地模型 preset：按配置模型动态生成 modelPolicies；仅本�
       { provider: 'local-native', model: 'smoke-model', headroomTokens: 3072, maxTokens: 3072 },
     ])
   } finally {
-    for (const dispose of cleanups) { try { dispose() } catch { /* ignore */ } }
+    host.dispose()
     if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
     else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
     removeDir(tempDir)

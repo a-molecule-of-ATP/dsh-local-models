@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { apply } from '../lib/index.js'
-import { makeTempDir, removeDir } from './helpers.mjs'
+import { makeStubHost, makeTempDir, removeDir } from './helpers.mjs'
 
 function u32(v) { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0, 0); return b }
 function u64(v) { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v), 0); return b }
@@ -34,48 +34,15 @@ function bootPlugin(initialConfig = {}, initialModels = []) {
   const root = makeTempDir('dsh-lm-import-')
   const previous = process.env.DSH_LOCAL_MODELS_STATE_DIR
   process.env.DSH_LOCAL_MODELS_STATE_DIR = path.join(root, 'state')
-  const routes = []
-  const cleanups = []
-  const ctx = {
-    llm: { registerAdapter() { return () => {} } },
-    inject(deps, callback) {
-      callback({
-        webServer: { register(route) { routes.push(route) } },
-        effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
-      })
-    },
-    effect(fn) { const d = fn(); if (typeof d === 'function') cleanups.push(d) },
-    get() { return undefined },
-    emit() {},
-  }
-  apply(ctx, { enginePath: '', idleMinutes: 10, autoStartOnRequest: true, models: initialModels, ...initialConfig })
-  const route = (name) => routes.find((r) => r.path === `/api/dsh-local-models/${name}`)
-  const post = (name, payload = {}) => new Promise((resolve, reject) => {
-    const r = route(name)
-    if (!r) { reject(new Error(`missing route ${name}`)); return }
-    const req = {
-      method: 'POST',
-      socket: { remoteAddress: '127.0.0.1' },
-      headers: { host: '127.0.0.1' },
-      on(event, fn) {
-        if (event === 'data') queueMicrotask(() => fn(Buffer.from(JSON.stringify(payload))))
-        if (event === 'end') queueMicrotask(() => fn())
-      },
-    }
-    const res = {
-      statusCode: 0,
-      setHeader() {},
-      end(text) { resolve(JSON.parse(text)) },
-    }
-    r.handler(req, res)
-  })
+  const host = makeStubHost()
+  apply(host.ctx, { enginePath: '', idleMinutes: 10, autoStartOnRequest: true, models: initialModels, ...initialConfig })
   const cleanup = () => {
-    for (const d of cleanups.splice(0)) { try { d() } catch { /* ignore */ } }
+    host.dispose()
     if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
     else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
     removeDir(root)
   }
-  return { root, stateDir: path.join(root, 'state'), post, cleanup, routes }
+  return { root, stateDir: path.join(root, 'state'), post: host.post, cleanup, routes: host.routes }
 }
 
 test('models-import（GGUF）：入库、保存 config、自定义白名单可按模型保存；inspect 返回能力', async (t) => {

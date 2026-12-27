@@ -189,6 +189,76 @@ export async function startFakeServer(handler) {
   }
 }
 
+/**
+ * Cordis-like stub host for tests that call plugin.apply(ctx, config).
+ * Captures bridge routes, event listeners, effects, and offers POST over the bridge.
+ */
+export function makeStubHost({ llm = {}, get = () => undefined } = {}) {
+  const routes = []
+  const listeners = new Map()
+  const cleanups = []
+  const registerEffect = (fn) => {
+    const dispose = fn()
+    if (typeof dispose === 'function') cleanups.push(dispose)
+  }
+  const ctx = {
+    llm: { registerAdapter() { return () => {} }, ...llm },
+    inject(deps, callback) {
+      callback({
+        webServer: { register(route) { routes.push(route) } },
+        effect: registerEffect,
+      })
+    },
+    effect: registerEffect,
+    on(name, fn) {
+      if (!listeners.has(name)) listeners.set(name, [])
+      listeners.get(name).push(fn)
+      return () => {
+        const list = listeners.get(name) || []
+        const at = list.indexOf(fn)
+        if (at >= 0) list.splice(at, 1)
+      }
+    },
+    get(name) { return get(name) },
+    emit(name, ...args) {
+      for (const fn of [...(listeners.get(name) || [])]) fn(...args)
+    },
+  }
+  const route = (name) => routes.find((item) => item.path === `/api/dsh-local-models/${name}`)
+  const post = (name, payload = {}) => new Promise((resolve, reject) => {
+    const target = route(name)
+    if (!target) {
+      reject(new Error(`missing bridge route: ${name}`))
+      return
+    }
+    const req = {
+      method: 'POST',
+      socket: { remoteAddress: '127.0.0.1' },
+      headers: { host: '127.0.0.1' },
+      on(event, fn) {
+        if (event === 'data') queueMicrotask(() => fn(Buffer.from(JSON.stringify(payload))))
+        if (event === 'end') queueMicrotask(() => fn())
+      },
+    }
+    const res = {
+      statusCode: 0,
+      setHeader() {},
+      end(text) { resolve(text ? JSON.parse(text) : null) },
+    }
+    target.handler(req, res)
+  })
+  const dispose = () => {
+    for (const fn of cleanups.splice(0)) {
+      try {
+        fn()
+      } catch {
+        /* best-effort teardown */
+      }
+    }
+  }
+  return { ctx, routes, route, post, emit: ctx.emit, listeners, cleanups, dispose }
+}
+
 /** Reserve then release an ephemeral loopback port, so nothing listens on it. */
 export async function closedPort() {
   const server = http.createServer()

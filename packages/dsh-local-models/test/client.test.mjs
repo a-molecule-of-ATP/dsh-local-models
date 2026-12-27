@@ -12,6 +12,12 @@ import { ERROR_CODES, ERROR_TEMPLATES, formatErrorMessage } from '../lib/error-c
 
 const CLIENT_PATH = fileURLToPath(new URL('../client.js', import.meta.url))
 const clientSource = fs.readFileSync(CLIENT_PATH, 'utf8')
+// 源码静态断言的边界（2026-12-27 起约定）：
+//   1. 护栏类保留在源码上断言：CSS 令牌白名单 / .dsh-lm- 作用域 / 禁用原生 select、option、Fragment /
+//      inline style 限制 / 共享错误码引用 / CSS 布局尺寸（这些无法由 mini DOM 渲染断言）。
+//   2. 行为类一律用 bootClient() + 渲染树/请求断言，不再用正则锁定内部函数名、语句顺序或临时变量。
+//   3. ModelAdvancedEditor 这类函数子组件在 mini React 里不递归渲染，其字段映射暂以源码契约断言，
+//      新增断言必须写清原因，且不得跨文件搬运 —— 搬源码要同步改这里。
 
 // ---------------- tiny React (hooks renderer) ----------------
 function createMiniReact() {
@@ -2132,7 +2138,6 @@ test('mmproj 文件失效：标红且禁用启动/保存，重新选择后可保
   const detail = () => cardById(tree(), 'local-models-detail')
   assert.equal(buttonIn(detail(), '启动').props.disabled, true)
   assert.match(textOf(findAll(detail(), (n) => n.props && n.props['data-role'] === 'mmproj-missing')[0]), /已绑定的 mmproj 文件不存在/)
-  assert.match(clientSource, /data-role': 'mmproj-invalid'/)
 
   // 只改上下文时，保存并继续应被拒绝
   callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), '16384')
@@ -2191,12 +2196,12 @@ test('显存实时性：聚焦/可见/手动刷新强制重探测并防抖；前
 
   // 文案由 lib/error-codes.js 单一来源维护，客户端按错误码套用 /state 下发的模板。
   const serverSource = fs.readFileSync(fileURLToPath(new URL('../lib/manager.js', import.meta.url)), 'utf8')
+  // 共享错误码契约：前后端都引用 lib/error-codes.js 的同一组 code（文案模板经 /state 下发）；
+  // 不再绑定内部函数名（如 serverErrorText / attachErrorInfo），行为由上方超限/部分失败用例覆盖。
   assert.ok(clientSource.includes('ERROR_CODES.VRAM_INSUFFICIENT'))
   assert.ok(clientSource.includes('ERROR_CODES.MMPROJ_MISSING'))
   assert.ok(serverSource.includes('ERROR_CODES.VRAM_INSUFFICIENT'))
   assert.ok(serverSource.includes('ERROR_CODES.MMPROJ_MISSING'))
-  assert.match(clientSource, /serverErrorText\(ERROR_CODES\.MMPROJ_MISSING\)/)
-  assert.match(clientSource, /attachErrorInfo/)
   // 启动前必须先停旧模型，再按停完后的实时空闲显存校验，避免运行中模型占用被算两份
   assert.ok(
     serverSource.indexOf('await stopOtherModels(id)') < serverSource.indexOf('estimateModelVram(model, await detectGpu({ force: true })'),
