@@ -2,17 +2,17 @@
 /**
  * 只读审计 catalog.json 与静态来源/中文词典的差异（不改任何文件）。
  *
- * DSH 0.3 的 ToolDefinition / ToolEntries 不记录「工具 → 注册插件」，
- * 因此新装插件带来的工具只能由维护者显式补进 lib/tool-dictionary.js 的 TOOL_SOURCES。
- * 本脚本列出所有未命中词典的工具及其宿主 description / guidanceSection，
- * 供一次性批量补齐，避免每轮靠命名前缀临时猜分组。
+ * 工具来源有两条：dsh-local-profile 从已安装插件源码精确发现 ownerPackage
+ * （name: '<tool>' 且唯一命中），以及 lib/tool-dictionary.js 的显式词典。
+ * 本脚本按与面板相同的标注逻辑列出仍然「未归类」的工具及其宿主 description；
+ * 正常应长期为 0，出现新条目时优先检查插件包源码的 name 声明形态，必要时再补词典。
  *
  * 用法：node scripts/audit-catalog.mjs [--json]
  */
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { classifyTool } from '../packages/dsh-local-models/lib/tool-dictionary.js'
+import { annotateCatalog } from '../packages/dsh-local-models/lib/catalog.js'
 
 const asJson = process.argv.includes('--json')
 const stateDir = process.env.DSH_LOCAL_MODELS_STATE_DIR?.trim()
@@ -29,17 +29,18 @@ try {
 }
 
 const tools = Array.isArray(raw.tools) ? raw.tools : []
+// 用与面板相同的标注逻辑（词典 + 已安装插件源码发现的 ownerPackage）判断是否仍未归类。
+const annotated = annotateCatalog(raw)
+const sourceByName = new Map(annotated.tools.map((tool) => [tool.name, tool.sourceId]))
 const unclassified = []
 for (const item of tools) {
   const name = String(item?.name ?? '').trim()
   if (!name || name === 'run_code') continue
-  const meta = classifyTool(name)
-  if (meta.sourceId !== '其他') continue
+  if (sourceByName.get(name) && sourceByName.get(name) !== '其他') continue
   const description = typeof item.description === 'string' ? item.description.replace(/\s+/g, ' ').trim() : ''
   unclassified.push({
     name,
     description,
-    guidanceSection: typeof item.guidanceSection === 'string' ? item.guidanceSection : '',
     installed: item.installed === true,
     visible: item.visible === true,
   })
@@ -52,7 +53,6 @@ if (asJson) {
   process.stdout.write(`[audit-catalog] ${file}\n`)
   process.stdout.write(`[audit-catalog] updatedAt=${raw.updatedAt ?? 'null'} 工具总数=${tools.length} 未归类=${unclassified.length}\n`)
   for (const item of unclassified) {
-    const hint = item.guidanceSection ? ` [section=${item.guidanceSection}]` : ''
-    process.stdout.write(`  - ${item.name}${hint}\n      ${item.description || '(宿主未提供 description)'}\n`)
+    process.stdout.write(`  - ${item.name}\n      ${item.description || '(宿主未提供 description)'}\n`)
   }
 }

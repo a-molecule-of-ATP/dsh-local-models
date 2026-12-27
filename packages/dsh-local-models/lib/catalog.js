@@ -46,15 +46,10 @@ export function readCatalog() {
   }
 }
 
-/**
- * 仅接受宿主显式声明的来源（guidance.section = "plugin:<id>"）。
- * DSH 0.3 的 ToolDefinition / ToolEntries 不保存注册者插件（已核实 app.asar），
- * 因此不对工具名做前缀/后缀推断，避免伪造分组名。
- */
-function explicitSource(item) {
-  const section = typeof item?.guidanceSection === 'string' ? item.guidanceSection.trim() : ''
-  const match = section.match(/^plugin:([A-Za-z0-9][A-Za-z0-9._-]*)/)
-  return match ? { sourceId: `plugin:${match[1]}`, sourceLabel: `插件 · ${match[1]}`, kind: 'plugin' } : null
+/** profile 端发现的插件包名（来自已安装插件源码的 name 声明）；非法值忽略。 */
+function ownerPackageOf(item) {
+  const raw = typeof item?.ownerPackage === 'string' ? item.ownerPackage.trim() : ''
+  return /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(raw) ? raw : ''
 }
 
 /** 宿主 ToolDefinition.description 取首句，供列表中一行显示。 */
@@ -77,16 +72,20 @@ export function annotateCatalog(raw) {
     if (name === 'run_code') continue
     if (!TOOL_NAME_RE.test(name) || seenTools.has(name)) continue
     seenTools.add(name)
+    // 词典命中的用词典；未命中时只接受 profile 端从已安装插件源码里实际发现的
+    // ownerPackage（精确 name 声明且唯一命中），仍没有就诚实标「未归类」。
     const meta = classifyTool(name)
-    // 来源只来自显式词典或宿主显式 plugin: 声明；其余保持「未归类」，不靠名字猜测。
-    const source = meta.sourceId === '其他' ? (explicitSource(item) || meta) : meta
+    const owner = ownerPackageOf(item)
+    const source = meta.sourceId !== '其他' || !owner
+      ? meta
+      : { sourceId: owner, sourceLabel: `插件 · ${owner}`, kind: 'plugin', zh: meta.zh }
     const installed = item?.installed === true
     const visible = item?.visible === true
     // 新 catalog 写显式 locked 字段；旧 catalog 没有该字段时沿用旧规则兜底（root 未注册但本轮可见）。
     const locked = typeof item?.locked === 'boolean' ? item.locked : (visible && !installed)
     tools.push({
       name,
-      zh: meta.zh || shortDescription(item?.description),
+      zh: source.zh || shortDescription(item?.description),
       sourceId: source.sourceId,
       sourceLabel: source.sourceLabel,
       kind: source.kind,

@@ -34,12 +34,13 @@ dsh-local-models/
 │  │  ├─ cordis.patch.yml          把插件 insert 进 profile 的 layer 栈
 │  │  └─ README.md                 插件说明（设置页、bridge 路由、配置字段、启动参数、排障）
 │  └─ dsh-local-profile/           精简层：工具集/说明段白名单、skill 目录屏蔽、catalog.json 采集
+     └─ lib/owner-discovery.js      从已安装插件源码的 name 声明发现工具归属（缓存 owner-cache.json）
 ├─ client-src/dsh-local-models/    前端源码（按职责拆分的片段，manifest.json 定序；不进 npm 包）
 ├─ scripts/
 │  ├─ build-client.mjs             按 manifest 把 client-src 拼成 client.js（--check / --watch）
 │  ├─ link-dev.mjs                 把两个包以 link: 形式登记到 DSH 桌面 profile（默认 dry-run）
 │  ├─ seed-dev-state.mjs           生成开发用 ~/.dsh/local-models/config.json（默认 dry-run）
-│  ├─ audit-catalog.mjs            列出 catalog 中未归类工具及宿主描述
+│  ├─ audit-catalog.mjs            按面板同款标注逻辑列出 catalog 中仍未归类的工具
 │  └─ release.mjs                  verify + 打包两个 tgz 到 dist/ 并校验内容（默认 dry-run）
 ├─ dist/                           发布产物（*.tgz + SHA256SUMS，已 gitignore）
 ├─ docs/

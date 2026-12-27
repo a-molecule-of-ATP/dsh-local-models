@@ -57,7 +57,6 @@ test('来源/中文标注：原生、插件、未归类与工具段自动跟随�
   assert.equal(classifyTool('file_search').sourceId, 'dsh-free-search')
   assert.equal(classifyTool('workflow').sourceId, 'DSH 核心')
   assert.equal(classifyTool('workflow').kind, 'native')
-  assert.equal(classifySection('tool:workflow').sourceId, 'DSH 核心', '工具说明段跟随已补录的 tool:workflow')
 
   const ref = classifySection('context:file-reference')
   assert.equal(ref.zh, '文件引用元信息（@ 路径说明）')
@@ -73,15 +72,12 @@ test('来源/中文标注：原生、插件、未归类与工具段自动跟随�
   for (const name of ['extract_archive', 'create_archive', 'check_archive', 'diff_archive', 'compress_file', 'detect_format']) {
     assert.equal(classifyTool(name).sourceId, '@local/bandizip', name)
   }
-  for (const name of [
-    'tool:read', 'tool:write', 'tool:edit', 'tool:apply_patch', 'tool:glob', 'tool:grep',
-    'tool:schedule', 'tool:subagent', 'computer-use:dsh-cua', 'deployment:persona-suffix',
-  ]) {
+  for (const name of ['computer-use:dsh-cua', 'deployment:persona-suffix']) {
     assert.equal(classifySection(name).sourceId, 'DSH 核心', name)
     assert.equal(classifySection(name).kind, 'native', name)
   }
-  // 未显式收录的 tool:* 说明段跟随同名工具的来源，工具也未收录才落「未归类」
-  assert.equal(classifySection('tool:ghost_download').sourceId, 'dsh-ghost-download')
+  // tool:* 说明段全部由工具勾选自动跟随（isAutoToolSection），不出现在说明段清单，
+  // 因此词典与 classifySection 不再保留 tool:* 条目；非 tool:* 的未知段仍落「未归类」。
   assert.deepEqual(classifySection('tool:brand_new_tool'), { sourceId: '其他', sourceLabel: '未归类', kind: 'plugin', zh: '' })
 
   assert.equal(isAutoToolSection('tool:read'), true)

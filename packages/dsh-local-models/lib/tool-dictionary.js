@@ -880,38 +880,6 @@ const SECTION_SOURCES = [
         "Computer Use 桌面操作说明（dsh-cua）"
       ],
       [
-        "tool:read",
-        "读取文件工具说明"
-      ],
-      [
-        "tool:write",
-        "写入文件工具说明"
-      ],
-      [
-        "tool:edit",
-        "编辑文件工具说明"
-      ],
-      [
-        "tool:apply_patch",
-        "补丁修改工具说明"
-      ],
-      [
-        "tool:glob",
-        "文件查找工具说明"
-      ],
-      [
-        "tool:grep",
-        "内容搜索工具说明"
-      ],
-      [
-        "tool:schedule",
-        "定时任务工具说明"
-      ],
-      [
-        "tool:subagent",
-        "子代理工具说明"
-      ],
-      [
         "workspace:instructions",
         "工作区指令"
       ],
@@ -960,67 +928,12 @@ const SECTION_SOURCES = [
         "时间线规划"
       ],
       [
-        "tool:bash",
-        "Bash 工具说明"
-      ],
-      [
-        "tool:pwsh",
-        "PowerShell 工具说明"
-      ],
-      [
-        "tool:jobs",
-        "后台任务工具说明"
-      ],
-      [
-        "tool:web_search",
-        "网页搜索工具说明"
-      ],
-      [
-        "tool:web_fetch",
-        "网页抓取工具说明"
-      ],
-      [
-        "tool:goal",
-        "目标工具说明"
-      ],
-      [
-        "tool:ralph",
-        "循环任务工具说明"
-      ],
-      [
-        "tool:session-query",
-        "会话查询工具说明"
-      ],
-      [
-        "tool:pty",
-        "终端工具说明"
-      ],
-      [
-        "tool:pty-panel",
-        "终端面板说明"
-      ],
-      [
         "tools:ptc-only",
         "PTC 专用工具说明"
       ],
       [
         "tools:sdk",
         "工具 SDK 说明"
-      ]
-    ]
-  },
-  {
-    "id": "dsh-builtin-browser",
-    "kind": "plugin",
-    "label": "第三方插件 · 浏览器",
-    "sections": [
-      [
-        "tool:dsh-builtin-browser",
-        "内置浏览器工具说明"
-      ],
-      [
-        "tool:dsh-browser-reference-presentation",
-        "浏览器引用展示说明"
       ]
     ]
   },
@@ -1032,17 +945,6 @@ const SECTION_SOURCES = [
       [
         "free-search:engines",
         "搜索后端说明"
-      ]
-    ]
-  },
-  {
-    "id": "dsh-win-pwsh7",
-    "kind": "plugin",
-    "label": "第三方插件 · PowerShell 7",
-    "sections": [
-      [
-        "tool:pwsh-runtime",
-        "PowerShell 7 运行时说明"
       ]
     ]
   },
@@ -1098,10 +1000,6 @@ const SECTION_SOURCES = [
         "dshpg-capabilities",
         "dshpg 能力说明"
       ],
-      [
-        "tool:mindmap",
-        "脑图工具说明"
-      ]
     ]
   }
 ]
@@ -1144,19 +1042,6 @@ export function classifySection(name) {
   const key = String(name)
   const hit = SECTION_INFO.get(key)
   if (hit) return { sourceId: hit.sourceId, sourceLabel: hit.sourceLabel, kind: hit.kind, zh: hit.zh }
-  // 工具说明段默认与同名的工具同源（例如 tool:ghost_download ↔ 工具 ghost_download）；
-  // 显式表没收录的新工具说明段也能跟着工具来源归类，不会掉进「未归类」。
-  if (key.startsWith('tool:')) {
-    const tool = classifyTool(key.slice('tool:'.length))
-    if (tool.sourceId !== '其他') {
-      return {
-        sourceId: tool.sourceId,
-        sourceLabel: tool.sourceLabel,
-        kind: tool.kind,
-        zh: tool.zh ? `${tool.zh}（工具说明）` : '',
-      }
-    }
-  }
   return { sourceId: '其他', sourceLabel: '未归类', kind: 'plugin', zh: '' }
 }
 

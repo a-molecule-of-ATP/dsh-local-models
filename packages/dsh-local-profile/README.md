@@ -45,7 +45,7 @@
 - 面板保存的 `config.json` → `toolProfiles[模型 id]` 覆盖 `allow` 与 `keepMeta`；优先级：`DEFAULT_PROFILES ← cordis.patch.yml 的 config.profiles ← 面板 toolProfiles`。
 - `readPanelToolProfiles()` 按文件 `mtime + size` 缓存；轮询每 2 秒只在 `toolProfiles` 变化时调用 `planAll()`（signature 变化时 release + 重装 `tools.restrict`），不再无条件重算。
 - 启动时先写一份“只有工具清单”的 `catalog.json`，面板无需等对话即可看到工具；首次本地模型 `system-prompt/assemble` 后补上可见工具与说明段原始字数（置空前记录）。
-- 工具/说明段来源与中文释义由运行包 `lib/whitelist.js` 注解；未知项归「其他 / 未归类」，不影响生效。
+- 工具/说明段来源与中文释义由运行包 `lib/whitelist.js`（词典在 `lib/tool-dictionary.js`）注解；写 `catalog.json` 前，`lib/owner-discovery.js` 会扫描已安装插件包源码里的 `name: '<tool>'` 声明，唯一命中的工具写入 `ownerPackage`（结果缓存到 `<stateDir>/owner-cache.json`）；词典已收录的工具以词典为准，两者都未命中的才归「其他 / 未归类」，不影响生效。
 
 ## 实现机制
 
@@ -85,4 +85,4 @@
 node packages/dsh-local-profile/test/verify.mjs
 ```
 
-覆盖：三模型默认工具集、白名单/动态收紧、`keepMeta: []`、catalog 写入与置空前原始字数、配置变化才触发轮询、面板覆盖热更新、自定义模型 profileId / 启发式回退；另有运行包内的跨包默认值一致性测试。当前精简层 25 项（`profile.test.mjs` 20 + `catalog.test.mjs` 5）。
+覆盖：三模型默认工具集、白名单/动态收紧、`keepMeta: []`、catalog 写入与置空前原始字数、配置变化才触发轮询、面板覆盖热更新、自定义模型 profileId / 启发式回退；另有运行包内的跨包默认值一致性测试。当前精简层 35 项（`profile.test.mjs` 25 + `catalog.test.mjs` 6 + `owner-discovery.test.mjs` 4）。

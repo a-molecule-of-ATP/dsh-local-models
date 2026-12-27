@@ -1,0 +1,182 @@
+// 插件工具归属发现：DSH 0.3 的 ToolDefinition / ToolEntries 不记录注册者插件，
+// 但已安装插件在 profile/node_modules 里是真实源码，工具注册对象几乎都写成
+// `name: '<tool>'`。这里按「已安装且带 dsh/cordis 字段的插件包」扫一遍源码，
+// 把精确命中的字面量声明作为归属证据；同一工具命中多个包时不猜（返回未归属）。
+//
+// 结果按「插件包列表签名」缓存到 stateDir/owner-cache.json，插件版本不变时零扫描。
+import fs from 'node:fs'
+import path from 'node:path'
+
+const MAX_SCAN_BYTES = 2 * 1024 * 1024
+const MAX_DEPTH = 5
+const SKIP_DIRS = new Set(['node_modules', '.git', 'test', 'tests', '__tests__', 'docs', 'assets'])
+const NAME_DECL_RE = /\bname\s*:\s*['"]([a-z][a-z0-9_]{1,40})['"]/g
+const PACKAGE_NAME_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
+
+/** 找到本 profile 目录：node_modules/dsh-local-profile 存在的那些 profile。 */
+export function findProfileDirs(root) {
+  try {
+    const out = []
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const dir = path.join(root, entry.name)
+      if (fs.existsSync(path.join(dir, 'node_modules', 'dsh-local-profile'))) out.push(dir)
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+/** 列出 profile 内声明了 dsh 或 cordis 字段的插件包（顶层与 @scope）。 */
+export function listPluginPackages(profileDir) {
+  const nm = path.join(profileDir, 'node_modules')
+  const out = []
+  const consider = (dir) => {
+    try {
+      const pj = path.join(dir, 'package.json')
+      const stat = fs.statSync(pj)
+      const pkg = JSON.parse(fs.readFileSync(pj, 'utf8'))
+      if (!pkg || (!pkg.dsh && !pkg.cordis)) return
+      const name = typeof pkg.name === 'string' && PACKAGE_NAME_RE.test(pkg.name) ? pkg.name : ''
+      if (!name) return
+      out.push({ name, dir, version: String(pkg.version ?? ''), mtime: Math.trunc(stat.mtimeMs) })
+    } catch {
+      /* 无 package.json 或损坏：忽略 */
+    }
+  }
+  let entries = []
+  try {
+    entries = fs.readdirSync(nm, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    const dir = path.join(nm, entry.name)
+    if (!entry.isDirectory()) continue
+    if (entry.name.startsWith('@')) {
+      try {
+        for (const sub of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (sub.isDirectory()) consider(path.join(dir, sub.name))
+        }
+      } catch {
+        /* 忽略不可读 scope 目录 */
+      }
+    } else {
+      consider(dir)
+    }
+  }
+  return out
+}
+
+/** 扫描插件包源码里的 `name: '<tool>'` 声明，返回 tool → Set<packageName>。 */
+export function scanNameDeclarations(packages) {
+  const byTool = new Map()
+  for (const pkg of packages) {
+    const seen = new Set()
+    const stack = [[pkg.dir, 0]]
+    while (stack.length > 0) {
+      const [dir, depth] = stack.pop()
+      if (depth > MAX_DEPTH) continue
+      let entries
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) {
+          if (!SKIP_DIRS.has(entry.name)) stack.push([full, depth + 1])
+          continue
+        }
+        if (!/\.(js|mjs|cjs)$/.test(entry.name) || entry.name.endsWith('.min.js')) continue
+        let stat
+        try {
+          stat = fs.statSync(full)
+        } catch {
+          continue
+        }
+        if (stat.size > MAX_SCAN_BYTES) continue
+        let text
+        try {
+          text = fs.readFileSync(full, 'utf8')
+        } catch {
+          continue
+        }
+        NAME_DECL_RE.lastIndex = 0
+        let match
+        while ((match = NAME_DECL_RE.exec(text)) !== null) seen.add(match[1])
+      }
+    }
+    for (const tool of seen) {
+      let set = byTool.get(tool)
+      if (!set) {
+        set = new Set()
+        byTool.set(tool, set)
+      }
+      set.add(pkg.name)
+    }
+  }
+  return byTool
+}
+
+/**
+ * 给一批工具名找唯一归属插件包。
+ * 返回值 { toolName: packageName }；未命中或命中多个包的都不返回（留给上层归「其他」）。
+ */
+export function discoverToolOwners({ toolNames = [], roots = [], cacheFile = '' } = {}) {
+  const owners = {}
+  const wanted = [...new Set((Array.isArray(toolNames) ? toolNames : []).map((name) => String(name ?? '').trim()).filter(Boolean))]
+  if (wanted.length === 0 || !Array.isArray(roots) || roots.length === 0) return owners
+  const merged = new Map()
+  for (const root of roots) {
+    for (const profileDir of findProfileDirs(root)) {
+      for (const pkg of listPluginPackages(profileDir)) {
+        if (!merged.has(pkg.name)) merged.set(pkg.name, pkg)
+      }
+    }
+  }
+  const packages = [...merged.values()]
+  if (packages.length === 0) return owners
+  const signature = packages
+    .map((pkg) => `${pkg.name}@${pkg.version}:${pkg.mtime}`)
+    .sort()
+    .join('|')
+
+  let byTool = null
+  if (cacheFile) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'))
+      if (cached && cached.signature === signature && cached.owners && typeof cached.owners === 'object') {
+        byTool = new Map()
+        for (const [tool, list] of Object.entries(cached.owners)) {
+          if (Array.isArray(list)) byTool.set(tool, new Set(list))
+        }
+      }
+    } catch {
+      /* 缓存缺失或损坏：重扫 */
+    }
+  }
+  if (!byTool) {
+    byTool = scanNameDeclarations(packages)
+    if (cacheFile) {
+      try {
+        fs.mkdirSync(path.dirname(cacheFile), { recursive: true })
+        const ownersObj = {}
+        for (const [tool, set] of [...byTool.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+          ownersObj[tool] = [...set].sort()
+        }
+        fs.writeFileSync(cacheFile, `${JSON.stringify({ signature, owners: ownersObj }, null, 2)}\n`, 'utf8')
+      } catch {
+        /* 缓存写入失败不影响本次结果 */
+      }
+    }
+  }
+  for (const tool of wanted) {
+    const set = byTool.get(tool)
+    if (set && set.size === 1) owners[tool] = [...set][0]
+  }
+  return owners
+}

@@ -101,7 +101,7 @@ test('导出 DEFAULT_PROFILES 与 buildCatalog：默认三模型与清单结构�
   assert.equal(capped.sections[0].chars, 25000)
 })
 
-test('catalog 采集：保存宿主工具的 description 与 guidanceSection 供面板动态归类', async (t) => {
+test('catalog 采集：保存宿主工具的 description 供面板简述回退，不落盘无用的 guidanceSection', async (t) => {
   const dir = withIsolatedState(t, 'dsh-lp-catalog-meta-')
   const made = makeAgent('a1', 'local-native', 'deepseek-r1-8b')
   const ctx = makeCtx([made.agent])
@@ -117,7 +117,7 @@ test('catalog 采集：保存宿主工具的 description 与 guidanceSection 供
   const byName = Object.fromEntries(data.tools.map((tool) => [tool.name, tool]))
   assert.equal(byName.read.description, 'Read file')
   assert.equal(byName.forum_post.description, 'Post to forum')
-  assert.equal(byName.forum_post.guidanceSection, 'dsh-forum:post')
+  assert.equal(byName.forum_post.guidanceSection, undefined, 'guidanceSection 仅在进程内用于说明段绑定，不写入 catalog.json')
   ctx.dispose()
 })
 

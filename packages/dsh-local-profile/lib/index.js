@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { discoverToolOwners } from './owner-discovery.js'
 
 export const name = 'dsh-local-profile'
 export const inject = ['tools', 'systemPrompt', 'agents']
@@ -151,7 +152,7 @@ export function mapToolSections(toolDefs = [], sections = []) {
   return map
 }
 
-export function buildCatalog({ installed = [], visible = [], locked = [], sections = [], toolMeta = {}, updatedAt = new Date().toISOString() } = {}) {
+export function buildCatalog({ installed = [], visible = [], locked = [], sections = [], toolMeta = {}, owners = {}, updatedAt = new Date().toISOString() } = {}) {
   const installedSet = new Set(installed.map((name) => String(name ?? '').trim()).filter(Boolean))
   const visibleSet = new Set(visible.map((name) => String(name ?? '').trim()).filter(Boolean))
   const lockedSet = new Set(locked.map((name) => String(name ?? '').trim()).filter(Boolean))
@@ -159,10 +160,10 @@ export function buildCatalog({ installed = [], visible = [], locked = [], sectio
     const entry = toolMeta && typeof toolMeta === 'object' ? toolMeta[name] : null
     if (!entry || typeof entry !== 'object') return {}
     const description = typeof entry.description === 'string' ? entry.description.slice(0, 1000) : ''
-    const guidanceSection = typeof entry.guidanceSection === 'string' ? entry.guidanceSection.slice(0, 200) : ''
+    const owner = owners && typeof owners[name] === 'string' ? owners[name] : ''
     return {
       ...(description ? { description } : {}),
-      ...(guidanceSection ? { guidanceSection } : {}),
+      ...(owner ? { ownerPackage: owner } : {}),
     }
   }
   // run_code 是 PTC 根保留的程序入口（restrict 也禁止点名），不作为可选工具写入清单。
@@ -398,16 +399,34 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  const profileRoots = () => {
+    const explicit = String(process.env.DSH_LOCAL_MODELS_STATE_DIR ?? '').trim()
+    if (explicit) {
+      const root = path.join(path.dirname(path.resolve(explicit)), 'profiles')
+      return fs.existsSync(root) ? [root] : []
+    }
+    const dshHome = String(process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh')
+    return [path.join(dshHome, 'profiles')]
+  }
+
   const writeCatalogNow = () => {
     catalogTimer = null
     try {
       const toolMeta = Object.fromEntries(catalogInstalledDefs.map((tool) => [tool.name, tool]))
+      const toolNames = [...new Set([...catalogInstalled, ...catalogVisible, ...catalogLocked])]
+        .filter((name) => name && name !== 'run_code')
+      const owners = discoverToolOwners({
+        toolNames,
+        roots: profileRoots(),
+        cacheFile: path.join(stateDir(), 'owner-cache.json'),
+      })
       const signature = JSON.stringify([
         catalogInstalled,
         catalogVisible,
         catalogLocked,
         catalogSections,
         toolMeta,
+        owners,
       ])
       if (signature === lastCatalogSignature) return
       const payload = buildCatalog({
@@ -416,6 +435,7 @@ export function apply(ctx, config = {}) {
         locked: catalogLocked,
         sections: catalogSections,
         toolMeta,
+        owners,
       })
       const file = catalogPath()
       fs.mkdirSync(path.dirname(file), { recursive: true })
