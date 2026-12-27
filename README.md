@@ -22,7 +22,8 @@ dsh-local-models/
 │  ├─ dsh-local-models/            运行时插件
 │  │  ├─ lib/                      host 端：index.js（装配）/ adapter.js（local-native）/ supervisor.js（进程）/
 │  │  │                            bridge.js（HTTP 路由）/ store.js（配置读写与校验）/ config.js（schemastery Config）/
-│  │  │                            gguf.js（GGUF 与显存预算）/ gpu.js（nvidia-smi）/ whitelist.js（白名单默认值/校验/词典）/
+│  │  │                            gguf.js（门面：GGUF 解析 gguf-parse.js / 显存预算 vram-budget.js / 日志解析 server-log.js）/
+│  │  │                            gpu.js（nvidia-smi）/ whitelist.js（白名单默认值与校验）/ tool-dictionary.js（静态来源与中文词典）/
 │  │  │                            catalog.js（读取运行时清单并注解）/ logrotate.js（日志轮转）/
 │  │  │                            model-library.js（GGUF/Ollama 导入与模型库）/ engine-*.js（引擎托管下载安装）
 │  │  ├─ client.js                 浏览器端「本地模型」标签页（**生成产物**，源在仓库根 client-src/dsh-local-models/）

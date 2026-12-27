@@ -3,7 +3,7 @@
  * 只读审计 catalog.json 与静态来源/中文词典的差异（不改任何文件）。
  *
  * DSH 0.3 的 ToolDefinition / ToolEntries 不记录「工具 → 注册插件」，
- * 因此新装插件带来的工具只能由维护者显式补进 lib/whitelist.js 的 TOOL_SOURCES。
+ * 因此新装插件带来的工具只能由维护者显式补进 lib/tool-dictionary.js 的 TOOL_SOURCES。
  * 本脚本列出所有未命中词典的工具及其宿主 description / guidanceSection，
  * 供一次性批量补齐，避免每轮靠命名前缀临时猜分组。
  *
@@ -12,7 +12,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { classifyTool } from '../packages/dsh-local-models/lib/whitelist.js'
+import { classifyTool } from '../packages/dsh-local-models/lib/tool-dictionary.js'
 
 const asJson = process.argv.includes('--json')
 const stateDir = process.env.DSH_LOCAL_MODELS_STATE_DIR?.trim()
