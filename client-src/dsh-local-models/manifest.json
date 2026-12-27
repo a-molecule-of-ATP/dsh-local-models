@@ -1,0 +1,13 @@
+{
+  "package": "dsh-local-models",
+  "output": "packages/dsh-local-models/client.js",
+  "order": [
+    "00-prelude.js",
+    "10-css.js",
+    "20-pure.js",
+    "30-ui-atoms.js",
+    "40-advanced-editor.js",
+    "50-tab.js",
+    "60-mount.js"
+  ]
+}

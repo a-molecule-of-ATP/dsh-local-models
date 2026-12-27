@@ -25,7 +25,7 @@ dsh-local-models/
 │  │  │                            gguf.js（GGUF 与显存预算）/ gpu.js（nvidia-smi）/ whitelist.js（白名单默认值/校验/词典）/
 │  │  │                            catalog.js（读取运行时清单并注解）/ logrotate.js（日志轮转）/
 │  │  │                            model-library.js（GGUF/Ollama 导入与模型库）/ engine-*.js（引擎托管下载安装）
-│  │  ├─ client.js                 浏览器端「本地模型」标签页（只 require('react')；样式为 .dsh-lm-* 作用域 CSS）
+│  │  ├─ client.js                 浏览器端「本地模型」标签页（**生成产物**，源在仓库根 client-src/dsh-local-models/）
 │  │  ├─ client.dev.html           旧静态预览壳（已改为迁移提示页，指向 docs/ui-preview-horizontal.html）
 │  │  ├─ locale/                   zh.json / en.json（插件清单标题与描述）
 │  │  ├─ test/                     verify.mjs + *.test.mjs（假 llama-server，不碰真实模型/端口/profile）
@@ -33,9 +33,12 @@ dsh-local-models/
 │  │  ├─ cordis.patch.yml          把插件 insert 进 profile 的 layer 栈
 │  │  └─ README.md                 插件说明（设置页、bridge 路由、配置字段、启动参数、排障）
 │  └─ dsh-local-profile/           精简层：工具集/说明段白名单、skill 目录屏蔽、catalog.json 采集
+├─ client-src/dsh-local-models/    前端源码（按职责拆分的片段，manifest.json 定序；不进 npm 包）
 ├─ scripts/
+│  ├─ build-client.mjs             按 manifest 把 client-src 拼成 client.js（--check / --watch）
 │  ├─ link-dev.mjs                 把两个包以 link: 形式登记到 DSH 桌面 profile（默认 dry-run）
 │  ├─ seed-dev-state.mjs           生成开发用 ~/.dsh/local-models/config.json（默认 dry-run）
+│  ├─ audit-catalog.mjs            列出 catalog 中未归类工具及宿主描述
 │  └─ release.mjs                  verify + 打包两个 tgz 到 dist/ 并校验内容（默认 dry-run）
 ├─ dist/                           发布产物（*.tgz + SHA256SUMS，已 gitignore）
 ├─ docs/
@@ -44,7 +47,7 @@ dsh-local-models/
 ├─ shared/                         预留：Node/浏览器共用纯函数（Phase 1 未使用，暂为空）
 ├─ THIRD_PARTY_NOTICES.md          第三方声明（vendored schemastery / cosmokit）
 ├─ .gitignore
-└─ package.json                    npm workspaces 根；scripts：verify / link-dev / seed-dev / release
+└─ package.json                    npm workspaces 根；scripts：verify / build:client / watch:client / link-dev / seed-dev / release
 ```
 
 ## 当前能力
@@ -130,6 +133,30 @@ DSH 0.3 自带两层热重载，`link:` 开发时不必每次重启或 F5：
   实测（DSH 0.3.0-rc.4 / chokidar 5）：只写绝对路径 `root` 不会触发重载，必须用 `base`（仓库根的 file URL）+ 相对 `root`；
   生效后改 `lib/*.js` 约 1 秒内会自动重载（`~/.dsh/local-llm/profile.log`、`~/.dsh/local-models/plugin.log` 出现新的 apply）。
   不配置时，改 Host 代码需重启 DSH（或在插件页做一次会触发 profile 重组的操作）。
+
+### 前端源码与构建（client-src → client.js）
+
+DSH 浏览器侧只加载单个 `packages/dsh-local-models/client.js`，但源码按职责拆在仓库根
+`client-src/dsh-local-models/`（`manifest.json` 定序）：
+
+```text
+00-prelude.js           模块头、factory(require)、常量、错误码与文案模板
+10-css.js               CSS_TEXT（.dsh-lm-* 作用域）
+20-pure.js              纯函数：错误文案、上下文档位、state 归一化、保存/校验
+30-ui-atoms.js          通用 UI 原子：pill / 按钮 / 下拉 / 显存预算条
+40-advanced-editor.js   高级模型设置编辑器
+50-tab.js               主面板 LocalModelsTab
+60-mount.js             模块闭合与 window.__ModuleLoader__.load
+```
+
+- 改前端：编辑 `client-src/dsh-local-models/*.js`，执行 `npm run build:client`
+  （或 `npm run watch:client` 持续重建）生成 `packages/dsh-local-models/client.js`；
+  产物变化后由 `dsh-client-hmr` 自动替换页面（必要时 F12→F5）。
+- 不要在 `client.js` 里直接改代码：头部写着 `AUTO-GENERATED`，下次构建会被覆盖。
+- 校验：`npm run verify` 会先跑 `build-client.mjs --check`，产物与源不一致直接失败。
+- 各片段仍属于同一个 `factory(require)` 函数体、共享作用域，没有 import/export 转译；
+  构建脚本零依赖、纯文本拼接。
+- `client-src/` 不进入 npm 包（`package.json` 的 `files` 不含它），tgz 里仍只有 `client.js`。
 
 ### 发布与快照安装（tgz）
 

@@ -146,6 +146,9 @@ function run(command, args, options = {}) {
 }
 
 function runVerify() {
+  process.stdout.write('[release] 检查前端产物与 client-src 一致性…\n')
+  const client = run(process.execPath, [path.join(REPO_ROOT, 'scripts', 'build-client.mjs'), '--check'], { stdio: 'inherit' })
+  if (client.status !== 0) fail('client.js 与 client-src 不一致，请先运行 node scripts/build-client.mjs')
   process.stdout.write('[release] 运行 verify（两个包）…\n')
   const r = run(process.execPath, [path.join(REPO_ROOT, 'packages', 'dsh-local-models', 'test', 'verify.mjs')], { stdio: 'inherit' })
   if (r.status !== 0) fail('dsh-local-models 的 verify 失败，已中止')
