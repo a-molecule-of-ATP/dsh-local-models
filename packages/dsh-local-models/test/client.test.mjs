@@ -1259,6 +1259,7 @@ test('白名单保存 / 恢复默认：仅提交当前模型覆盖，支持空 k
       'qwen3.5-4b': {
         allow: ['read_image', 'read', 'grep', 'glob', 'write'],
         keepMeta: ['context:file-reference'],
+        agentInstructions: 'hide',
       },
     },
   })
@@ -1565,6 +1566,42 @@ test('说明段空文本：显示「本次为空」且不显示预览按钮；�
   assert.match(hint.props.title, /条件性/)
   const withText = sectionLabel(client.tree(), 'context:file-reference')
   assert.equal(findAll(withText, (n) => n.type === 'button' && textOf(n) === '预览').length, 1)
+})
+
+test('白名单面板：工作区指令注入（AGENTS.md）开关默认关，勾选保存 keep，恢复默认回 hide', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const toggle = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'agent-instructions-toggle')[0]
+  assert.ok(cardById(tree(), 'local-models-sections-card'), '开关位于保留的说明段卡')
+  assert.ok(toggle(), '应有工作区指令注入开关')
+  assert.equal(toggle().props.checked, false, '默认不向本地模型注入 AGENTS.md')
+
+  callCheck(toggle(), true)
+  await flush()
+  assert.equal(toggle().props.checked, true)
+  assert.match(roleText(tree(), 'whitelist-status'), /有未保存改动/)
+  buttonByText(tree(), '保存白名单').props.onClick()
+  await flush()
+  const saveReq = client.controls.requests.filter((req) => req.route === 'save-settings').at(-1)
+  assert.equal(saveReq.body.toolProfiles['qwen3.5-4b'].agentInstructions, 'keep')
+  assert.equal(client.controls.db.toolProfiles['qwen3.5-4b'].agentInstructions, 'keep')
+  assert.equal(toggle().props.checked, true, '保存后保持勾选')
+  assert.equal(buttonByText(tree(), '保存白名单').props.disabled, true)
+
+  // 重新进入面板（已保存 keep）：开关应为勾选
+  const second = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.toolProfiles['qwen3.5-4b'] = { allow: ['read', 'grep'], keepMeta: ['context:file-reference'], agentInstructions: 'keep' }
+    },
+  })
+  const secondToggle = findAll(second.tree(), (n) => n.props && n.props['data-role'] === 'agent-instructions-toggle')[0]
+  assert.equal(secondToggle.props.checked, true, '已保存的 keep 覆盖在面板中回显')
+
+  // 恢复默认：发送 null 删除覆盖，开关回到默认关闭
+  await openPresetMenu(cardById(tree(), 'local-models-tools-card'))
+  buttonIn(cardById(tree(), 'local-models-tools-card'), RESET_PRESET_LABEL).props.onClick()
+  await flush()
+  assert.equal(toggle().props.checked, false, '恢复默认后回到不注入')
 })
 
 test('自定义模型：选中后白名单用真实 id 保存/恢复，不回退到 4B；无 whitelist 元数据时按覆盖草稿', async () => {

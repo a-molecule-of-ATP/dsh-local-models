@@ -218,7 +218,9 @@
         const keepMeta = override && Array.isArray(override.keepMeta)
           ? override.keepMeta.map(String)
           : (meta ? meta.defaultKeepMeta.map(String) : [])
-        return { allow, keepMeta, dirty: false }
+        // 工作区指令注入（AGENTS.md）：默认不发给本地模型；只有显式保存为 keep 才保留。
+        const agentInstructions = override && override.agentInstructions === 'keep' ? 'keep' : 'hide'
+        return { allow, keepMeta, agentInstructions, dirty: false }
       }
 
       // 选中模型的已保存覆盖/默认值变化时同步到草稿；用户正在编辑（dirty）则不覆盖。
@@ -229,16 +231,16 @@
         const base = defaultDraftFor(wlModelId)
         setWlDrafts((prev) => {
           const cur = prev[wlModelId]
-          if (!cur) return { ...prev, [wlModelId]: { allow: base.allow, keepMeta: base.keepMeta, dirty: false } }
+          if (!cur) return { ...prev, [wlModelId]: { allow: base.allow, keepMeta: base.keepMeta, agentInstructions: base.agentInstructions, dirty: false } }
           if (cur.dirty) return prev
-          if (sameSet(cur.allow, base.allow) && sameSet(cur.keepMeta, base.keepMeta)) return prev
-          return { ...prev, [wlModelId]: { allow: base.allow, keepMeta: base.keepMeta, dirty: false } }
+          if (sameSet(cur.allow, base.allow) && sameSet(cur.keepMeta, base.keepMeta) && cur.agentInstructions === base.agentInstructions) return prev
+          return { ...prev, [wlModelId]: { allow: base.allow, keepMeta: base.keepMeta, agentInstructions: base.agentInstructions, dirty: false } }
         })
       }, [data, wlModelId])
 
       const wlDraft = wlModelId
         ? (wlDrafts[wlModelId] || defaultDraftFor(wlModelId))
-        : { allow: [], keepMeta: [], dirty: false }
+        : { allow: [], keepMeta: [], agentInstructions: 'hide', dirty: false }
       const wlDirty = wlDraft.dirty === true
 
       // ---- 未保存改动统一拦截 ----
@@ -273,7 +275,7 @@
         })
         if (wlDirty && wlModelId) {
           const base = defaultDraftFor(wlModelId)
-          setWlDrafts((prev) => ({ ...prev, [wlModelId]: { allow: base.allow, keepMeta: base.keepMeta, dirty: false } }))
+          setWlDrafts((prev) => ({ ...prev, [wlModelId]: { allow: base.allow, keepMeta: base.keepMeta, agentInstructions: base.agentInstructions, dirty: false } }))
         }
       }
       const saveUnsavedNow = async () => {
@@ -315,11 +317,11 @@
           }
           if (kinds.indexOf('白名单') >= 0 && wlModelId) {
             if (wlDraft.allow.length === 0) throw new Error('至少保留一个工具')
-            const payload = { allow: [...wlDraft.allow], keepMeta: [...wlDraft.keepMeta] }
+            const payload = { allow: [...wlDraft.allow], keepMeta: [...wlDraft.keepMeta], agentInstructions: wlDraft.agentInstructions === 'keep' ? 'keep' : 'hide' }
             await call('save-settings', { toolProfiles: { [wlModelId]: payload } })
             savedParts.push('白名单')
             if (mountedRef.current) {
-              setWlDrafts((prev) => ({ ...prev, [wlModelId]: { allow: payload.allow, keepMeta: payload.keepMeta, dirty: false } }))
+              setWlDrafts((prev) => ({ ...prev, [wlModelId]: { allow: payload.allow, keepMeta: payload.keepMeta, agentInstructions: payload.agentInstructions, dirty: false } }))
               setSavedAt((prev) => ({ ...prev, [wlModelId]: nowClock() }))
             }
           }
@@ -384,10 +386,11 @@
         if (!wlModelId) return
         setWlDrafts((prev) => {
           const base = prev[wlModelId] || defaultDraftFor(wlModelId)
-          const next = updater({ allow: [...base.allow], keepMeta: [...base.keepMeta], dirty: base.dirty })
+          const agentInstructions = base.agentInstructions === 'keep' ? 'keep' : 'hide'
+          const next = updater({ allow: [...base.allow], keepMeta: [...base.keepMeta], agentInstructions, dirty: base.dirty })
           return {
             ...prev,
-            [wlModelId]: { allow: next.allow, keepMeta: next.keepMeta, dirty: true },
+            [wlModelId]: { allow: next.allow, keepMeta: next.keepMeta, agentInstructions: next.agentInstructions === 'keep' ? 'keep' : 'hide', dirty: true },
           }
         })
       }
@@ -849,12 +852,13 @@
         const payload = {
           allow: [...wlDraft.allow],
           keepMeta: [...wlDraft.keepMeta],
+          agentInstructions: wlDraft.agentInstructions === 'keep' ? 'keep' : 'hide',
         }
         runTask('whitelist-save', async () => {
           await call('save-settings', { toolProfiles: { [wlModelId]: payload } })
           setWlDrafts((prev) => ({
             ...prev,
-            [wlModelId]: { allow: payload.allow, keepMeta: payload.keepMeta, dirty: false },
+            [wlModelId]: { allow: payload.allow, keepMeta: payload.keepMeta, agentInstructions: payload.agentInstructions, dirty: false },
           }))
           setSavedAt((prev) => ({ ...prev, [wlModelId]: nowClock() }))
           return { message: '已保存工具与说明白名单：' + (wlModel ? wlModel.label : wlModelId) }
@@ -867,12 +871,13 @@
         const defaults = {
           allow: meta ? meta.defaultAllow.map(String) : [],
           keepMeta: meta ? meta.defaultKeepMeta.map(String) : [],
+          agentInstructions: 'hide',
         }
         runTask('whitelist-reset', async () => {
           await call('save-settings', { toolProfiles: { [wlModelId]: null } })
           setWlDrafts((prev) => ({
             ...prev,
-            [wlModelId]: { allow: defaults.allow, keepMeta: defaults.keepMeta, dirty: false },
+            [wlModelId]: { allow: defaults.allow, keepMeta: defaults.keepMeta, agentInstructions: defaults.agentInstructions, dirty: false },
           }))
           setSavedAt((prev) => {
             const next = { ...prev }
@@ -1733,7 +1738,29 @@
         const title = isTool ? '允许的工具' : '保留的说明段'
         const hintText = isTool
           ? '按模型限制可见工具；组头复选框可整组全选 / 清空；工具自带的说明段（单个或共享的 tool:* 段）会随勾选自动保留 / 撤回，不在说明段卡片里单独列出'
-          : '插件独立注册到系统提示词的说明段；取消勾选 = 置空文本撤回；点「预览」看采集到的原文；工具说明段（tool:*）已和工具绑定，不在本卡列出'
+          : '插件独立注册到系统提示词的说明段；取消勾选 = 置空文本撤回；点「预览」看采集到的原文；工具说明段（tool:*）已和工具绑定，不在本卡列出；顶部开关控制宿主注入的工作区指令（AGENTS.md）'
+        const instructionRow = isTool
+          ? null
+          : h(
+              'label',
+              {
+                className: 'dsh-lm-instr-row' + (wlDraft.agentInstructions === 'keep' ? ' is-on' : ''),
+                title: '宿主 @deepseek-ai/dsh-agent-instructions 会在对话里注入 ~/.dsh/AGENTS.md、项目 AGENTS.md 等 <system-reminder> 工作区指令；默认不发给本地模型，勾选后保留',
+              },
+              h('input', {
+                type: 'checkbox',
+                checked: wlDraft.agentInstructions === 'keep',
+                disabled: busyAny,
+                'data-role': 'agent-instructions-toggle',
+                'aria-label': '保留工作区指令注入（AGENTS.md）',
+                onChange: (event) => mutateWl((cur) => ({
+                  ...cur,
+                  agentInstructions: event && event.target && event.target.checked ? 'keep' : 'hide',
+                })),
+              }),
+              h('span', { className: 'dsh-lm-instr-label' }, '保留工作区指令注入'),
+              h('span', { className: 'dsh-lm-muted' }, 'AGENTS.md / CLAUDE.md 等宿主注入的 <system-reminder> 消息；取消勾选 = 不发给本地模型（默认）'),
+            )
         const userPresets = isTool ? whitelist.toolPresets : whitelist.sectionPresets
         const builtins = isTool ? TOOL_PRESETS : SECTION_PRESETS
         let hintNode = null
@@ -1913,6 +1940,7 @@
           ),
           presetEditorNode,
           hintNode,
+          instructionRow,
           searchRow,
           groupNodes,
         )

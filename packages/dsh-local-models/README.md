@@ -58,7 +58,7 @@ node scripts/seed-dev-state.mjs --apply
 ```
 
 `toolProfiles` 是面板保存的按模型覆盖：`allow` 非空才生效（空数组保存等于删除覆盖、回退默认，面板禁止保存零工具）；
-`keepMeta` 显式给出数组即生效，`[]` 表示撤回全部独立说明段。工具名只做字符正则校验，不再限定 9 个名字；
+`keepMeta` 显式给出数组即生效，`[]` 表示撤回全部独立说明段；`agentInstructions` 可选 `'keep' | 'hide'`，对应「保留的说明段」卡顶部的工作区指令注入开关（宿主 `@deepseek-ai/dsh-agent-instructions` 注入的 `AGENTS.md` 等 `agent-instructions` 消息，默认 `hide`）。工具名只做字符正则校验，不再限定 9 个名字；
 预设全局共享，每类最多 30 个、名称 1–32 字（同名保存覆盖）。
 
 字段规则：
@@ -142,7 +142,8 @@ node scripts/seed-dev-state.mjs --apply
   搜索按名称 / 中文 / 来源过滤并强制展开；工具卡额外有 `清空全部勾选`、`只看已勾选`；说明段两列紧凑网格并显示原文字数。
 - **预设**：工具卡与说明段卡各有一排用途预设（工具：日常对话 / 识图 OCR / 编程 / 网页调研 / 全部启用；说明段：仅元信息 / 元信息 + 工具说明 / 全部保留 / 全部撤回）。
   点 `+ 保存为预设` 把当前勾选存为用户预设（同名覆盖），用户预设可改名 / 删除；内置预设不可改，名称不可占用。预设只影响当前模型的草稿，保存白名单后才写入 `toolProfiles`。
-- **草稿与保存**：各模型草稿互不影响；`保存白名单` 只提交当前模型的 `{ allow, keepMeta }`（未改动、零工具时禁用，零工具时显示「至少保留一个工具」）；
+- **工作区指令注入开关**：`保留的说明段` 卡顶部新增「保留工作区指令注入」复选框（`data-role="agent-instructions-toggle"`），按模型保存 `agentInstructions: 'keep' | 'hide'`；默认不把宿主注入的 `~/.dsh/AGENTS.md` / 项目 `AGENTS.md`（`<system-reminder>` 消息）发给本地模型，勾选后保留，未保存改动同样计入白名单草稿拦截；
+- **草稿与保存**：各模型草稿互不影响；`保存白名单` 只提交当前模型的 `{ allow, keepMeta, agentInstructions }`（未改动、零工具时禁用，零工具时显示「至少保留一个工具」）；
   `恢复默认` 发送 `{ toolProfiles: { [模型]: null } }` 删除覆盖；`刷新清单` 重新拉 `/state`。保存后 `dsh-local-profile` 在下个轮询周期热生效，无需重启 DSH。
 - **样式约束**：`client.js` 只注入 `.dsh-lm-*` 作用域 CSS，仅使用 12 个已核实的 `--dsw-alias-*` 令牌；禁用原生 `<select>/<option>`；内联 style 只用于预算条宽度百分比。
 

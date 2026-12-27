@@ -129,7 +129,7 @@ test('pre-step：agent-instructions 默认屏蔽，profile 显式 keep 时保留
   apply(keepCtx, {
     enabled: true,
     logPath: path.join(os.tmpdir(), 'dsh-lp-instr-keep.log'),
-    profiles: [{ id: 'p', match: { provider: 'local-native', model: '*' }, agentInstructions: { mode: 'keep' } }],
+    profiles: [{ id: 'p', match: { provider: 'local-native', model: 'qwen3.5-9b' }, agentInstructions: { mode: 'keep' } }],
   })
   const kept = await keepCtx.handlers.get('agent/pre-step').fn(
     { modelSelection: localSelection('qwen3.5-9b') },
@@ -173,6 +173,43 @@ test('pre-step：显式 contexts.keep 时按白名单裁剪 runtime-context', as
   )
   assert.equal(result.messages.length, 1)
   assert.equal(result.messages[0].source.name, 'wanted')
+  ctx.dispose()
+})
+
+test('pre-step：面板 toolProfiles 的 agentInstructions 覆盖 profile 基础值', async (t) => {
+  const prevDir = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-local-profile-instr-override-'))
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = dir
+  t.after(() => {
+    if (prevDir === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = prevDir
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const ctx = makeCtx()
+  apply(ctx, {
+    enabled: true,
+    logPath: path.join(dir, 'profile.log'),
+    profiles: [{ id: 'p', match: { provider: 'local-native', model: 'qwen3.5-4b' }, agentInstructions: { mode: 'keep' } }],
+  })
+  const messages = () => [
+    { role: 'user', source: { kind: 'user' }, content: 'hi' },
+    { role: 'user', source: { kind: 'agent-instructions', form: 'instructions', baseline: true } },
+  ]
+  // 基础 profile 为 keep：未覆盖时保留
+  const keepDecision = await ctx.handlers.get('agent/pre-step').fn(
+    { modelSelection: localSelection('qwen3.5-4b') },
+    async () => ({ kind: 'enter', messages: messages() }),
+  )
+  assert.deepEqual(keepDecision.messages.map((m) => m.source.kind), ['user', 'agent-instructions'])
+  // 面板保存 hide 覆盖：按 mtime 缓存，写入后下一次调用生效
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    toolProfiles: { 'qwen3.5-4b': { allow: ['read'], keepMeta: ['context:file-reference'], agentInstructions: 'hide' } },
+  }), 'utf8')
+  const hideDecision = await ctx.handlers.get('agent/pre-step').fn(
+    { modelSelection: localSelection('qwen3.5-4b') },
+    async () => ({ kind: 'enter', messages: messages() }),
+  )
+  assert.deepEqual(hideDecision.messages.map((m) => m.source.kind), ['user'])
   ctx.dispose()
 })
 

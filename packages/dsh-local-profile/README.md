@@ -39,7 +39,7 @@
 
 > **不注入 skill 目录** ≠ **不给 skill 工具**。9B 仍保留 `skill` 工具用于按需读专用模板，只是不把技能清单自动塞进上下文。若连 `skill` 工具也不要，从 `text-code` 的 `tools.allow` 里删掉即可。
 
-**自定义说明段**：profile 里写 `keepMeta: [...]` 覆盖默认保留的独立段名；显式 `[]` 表示撤回全部独立说明段（面板传空数组同样生效）。`dropContexts: [...]` 控制额外丢弃的 context，默认 3 项，显式设 `[]` 表示不裁剪。 `agentInstructions: { mode: 'keep' }` 可让某个 profile 保留 AGENTS.md 注入（默认 `hide`，与 `skillCatalog` 一致）。
+**自定义说明段**：profile 里写 `keepMeta: [...]` 覆盖默认保留的独立段名；显式 `[]` 表示撤回全部独立说明段（面板传空数组同样生效）。`dropContexts: [...]` 控制额外丢弃的 context，默认 3 项，显式设 `[]` 表示不裁剪。 `agentInstructions: { mode: 'keep' }` 可让某个 profile 保留 AGENTS.md 注入（默认 `hide`，与 `skillCatalog` 一致）；面板每个模型的「保留工作区指令注入」开关会把 `toolProfiles[模型].agentInstructions` 覆盖到 profile 基础值上。
 
 ## 与面板（`dsh-local-models`）的配合
 
@@ -86,4 +86,4 @@
 node packages/dsh-local-profile/test/verify.mjs
 ```
 
-覆盖：三模型默认工具集、白名单/动态收紧、`keepMeta: []`、catalog 写入与置空前原始字数、配置变化才触发轮询、面板覆盖热更新、自定义模型 profileId / 启发式回退；另有运行包内的跨包默认值一致性测试。当前精简层 36 项（`profile.test.mjs` 26 + `catalog.test.mjs` 6 + `owner-discovery.test.mjs` 4）。
+覆盖：三模型默认工具集、白名单/动态收紧、`keepMeta: []`、catalog 写入与置空前原始字数、配置变化才触发轮询、面板覆盖热更新、自定义模型 profileId / 启发式回退；另有运行包内的跨包默认值一致性测试。当前精简层 37 项（`profile.test.mjs` 27 + `catalog.test.mjs` 6 + `owner-discovery.test.mjs` 4）。

@@ -190,14 +190,21 @@
 .dsh-lm-tool .dsh-lm-zh { min-width: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; text-align: left; }
 .dsh-lm-tool .dsh-lm-tag { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 10.5px; line-height: 1.4; padding: 1px 7px; border-radius: 999px; border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, transparent); color: var(--dsw-alias-state-warn-primary); background: transparent; white-space: nowrap; }
 .dsh-lm-tool .dsh-lm-tag svg { flex: none; display: block; }
-.dsh-lm-tool input, .dsh-lm-sec-row input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 2px 0 0 0; flex: none; border-radius: 5px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 34%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
-.dsh-lm-tool:hover input:not(:checked):not(:disabled), .dsh-lm-sec-row:hover input:not(:checked):not(:disabled) { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
-.dsh-lm-tool input:checked, .dsh-lm-sec-row input:checked { background: var(--dsw-alias-link); border-color: var(--dsw-alias-link); }
-.dsh-lm-tool input:checked::after, .dsh-lm-sec-row input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.dsh-lm-tool input, .dsh-lm-sec-row input, .dsh-lm-instr-row input { appearance: none; -webkit-appearance: none; width: 15px; height: 15px; margin: 2px 0 0 0; flex: none; border-radius: 5px; border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-primary) 34%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); position: relative; cursor: pointer; transition: background 140ms, border-color 140ms; }
+.dsh-lm-tool:hover input:not(:checked):not(:disabled), .dsh-lm-sec-row:hover input:not(:checked):not(:disabled), .dsh-lm-instr-row:hover input:not(:checked):not(:disabled) { border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 55%, transparent); background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
+.dsh-lm-tool input:checked, .dsh-lm-sec-row input:checked, .dsh-lm-instr-row input:checked { background: var(--dsw-alias-link); border-color: var(--dsw-alias-link); }
+.dsh-lm-tool input:checked::after, .dsh-lm-sec-row input:checked::after, .dsh-lm-instr-row input:checked::after { content: ""; position: absolute; left: 4px; top: 0.5px; width: 4px; height: 8px; border: solid var(--dsw-alias-label-primary-foreground); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .dsh-lm-tool input:disabled { cursor: default; }
 .dsh-lm-sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 6px; }
 .dsh-lm-sec-row { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-card-fill); min-width: 0; transition: background 140ms, border-color 140ms, box-shadow 140ms; }
 .dsh-lm-sec-row input { margin-top: 0; }
+.dsh-lm-instr-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-card-fill); font-size: 12px; cursor: pointer; user-select: none; transition: background 140ms, border-color 140ms, box-shadow 140ms; }
+.dsh-lm-instr-row input { margin-top: 0; }
+.dsh-lm-instr-row:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-card-fill)); }
+.dsh-lm-instr-row.is-on { border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-link) 9%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-link); }
+.dsh-lm-instr-row.is-on:hover { background: color-mix(in srgb, var(--dsw-alias-link) 11%, transparent); }
+.dsh-lm-instr-row input:disabled { cursor: default; }
+.dsh-lm-instr-label { color: var(--dsw-alias-label-primary); font-weight: 500; }
 .dsh-lm-sec-row.is-on { border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-link) 9%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-link); }
 .dsh-lm-sec-label { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; cursor: pointer; }
 .dsh-lm-sec-preview { flex: none; font: inherit; font-size: 11px; line-height: 1.4; padding: 2px 8px; border-radius: 999px; cursor: pointer; color: var(--dsw-alias-label-secondary); background: transparent; border: 1px solid var(--dsw-alias-border-l2); }

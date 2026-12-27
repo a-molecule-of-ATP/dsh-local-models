@@ -10,6 +10,7 @@ import {
   DEFAULT_KEEP_META_SECTIONS,
   isAutoToolSection,
   normalizeToolPresets,
+  normalizeToolProfiles,
   SECTION_NAME_RE,
   TOOL_NAME_RE,
   whitelistDefaults,
@@ -23,6 +24,7 @@ test('跨包默认值一致：WHITELIST_MODELS 与 dsh-local-profile DEFAULT_PRO
     assert.ok(profile, `profile 缺少 ${model.id}`)
     assert.deepEqual(profile.tools.allow, model.defaultAllow, `${model.id} allow`)
     assert.deepEqual(model.defaultKeepMeta, DEFAULT_KEEP_META_SECTIONS, `${model.id} keepMeta`)
+    assert.equal(profile.agentInstructions?.mode, 'hide', `${model.id} 默认不注入工作区指令`)
   }
   const defaults = whitelistDefaults()
   assert.deepEqual(defaults['qwen3.5-4b'], {
@@ -147,4 +149,15 @@ test('buildWhitelistModels：内置默认不变；自定义模型按 profileId /
     assert.ok(profile, item.id)
     assert.deepEqual(profile.tools.allow, item.defaultAllow, item.id)
   }
+})
+
+test('normalizeToolProfiles：保留可选 agentInstructions（仅 keep/hide），非法值丢弃', () => {
+  const out = normalizeToolProfiles({
+    'qwen3.5-4b': { allow: ['read'], keepMeta: [], agentInstructions: 'keep' },
+    'qwen3.5-9b': { allow: ['read'], agentInstructions: 'hide' },
+    'deepseek-r1-8b': { allow: ['read'], agentInstructions: 'maybe' },
+  })
+  assert.equal(out['qwen3.5-4b'].agentInstructions, 'keep')
+  assert.equal(out['qwen3.5-9b'].agentInstructions, 'hide')
+  assert.equal('agentInstructions' in out['deepseek-r1-8b'], false)
 })

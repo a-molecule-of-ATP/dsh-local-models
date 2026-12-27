@@ -131,7 +131,7 @@ function normalizeList(input, pattern, limit) {
   return out
 }
 
-/** 模型工具白名单覆盖：allow 非空才保留；keepMeta 显式给出数组就保留（含 []）。 */
+/** 模型工具白名单覆盖：allow 非空才保留；keepMeta 显式给出数组就保留（含 []）；agentInstructions 仅接受 keep/hide。 */
 export function normalizeToolProfiles(raw, allowedIds = null) {
   const out = {}
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out
@@ -149,6 +149,9 @@ export function normalizeToolProfiles(raw, allowedIds = null) {
     if (Array.isArray(entry.keepMeta)) {
       // 显式数组（包括空数组）都保留：[] 表示用户撤回了全部独立说明段。
       norm.keepMeta = normalizeList(entry.keepMeta, SECTION_NAME_RE, MAX_KEEP_META)
+    }
+    if (entry.agentInstructions === 'keep' || entry.agentInstructions === 'hide') {
+      norm.agentInstructions = entry.agentInstructions
     }
     out[key] = norm
   }

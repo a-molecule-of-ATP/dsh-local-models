@@ -289,6 +289,9 @@ export function apply(ctx, config = {}) {
     ...item,
     tools: item?.tools ? { ...item.tools, ...(Array.isArray(item.tools.allow) ? { allow: [...item.tools.allow] } : {}) } : undefined,
     ...(Array.isArray(item?.keepMeta) ? { keepMeta: [...item.keepMeta] } : {}),
+    ...(item?.agentInstructions && typeof item.agentInstructions === 'object'
+      ? { agentInstructions: { ...item.agentInstructions } }
+      : {}),
   }))
 
   const applyPanelOverride = (profile, override) => {
@@ -299,6 +302,9 @@ export function apply(ctx, config = {}) {
     if (Array.isArray(override.keepMeta)) {
       // 显式数组（含空数组）都采用：[] = 用户撤回了全部独立说明段。
       next.keepMeta = override.keepMeta.map((name) => String(name ?? '').trim()).filter(Boolean)
+    }
+    if (override.agentInstructions === 'keep' || override.agentInstructions === 'hide') {
+      next.agentInstructions = { ...(next.agentInstructions ?? {}), mode: override.agentInstructions }
     }
     return next
   }
