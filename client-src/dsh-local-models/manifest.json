@@ -8,6 +8,12 @@
     "30-ui-atoms.js",
     "40-advanced-editor.js",
     "50-tab.js",
+    "61-model-strip.js",
+    "62-detail-card.js",
+    "63-whitelist.js",
+    "64-import-wizard.js",
+    "65-engine-card.js",
+    "66-dialogs.js",
     "60-mount.js"
   ]
 }
