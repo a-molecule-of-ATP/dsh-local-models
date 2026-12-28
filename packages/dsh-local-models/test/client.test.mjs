@@ -16,17 +16,14 @@ const clientSource = fs.readFileSync(CLIENT_PATH, 'utf8')
 //   1. 护栏类保留在源码上断言：CSS 令牌白名单 / .dsh-lm- 作用域 / 禁用原生 select、option、Fragment /
 //      inline style 限制 / 共享错误码引用 / CSS 布局尺寸（这些无法由 mini DOM 渲染断言）。
 //   2. 行为类一律用 bootClient() + 渲染树/请求断言，不再用正则锁定内部函数名、语句顺序或临时变量。
-//   3. ModelAdvancedEditor 这类函数子组件在 mini React 里不递归渲染，其字段映射暂以源码契约断言，
-//      新增断言必须写清原因，且不得跨文件搬运 —— 搬源码要同步改这里。
+//   3. 函数子组件用 mountAdvanced() 挂载到独立 hooks 视图做渲染断言（mini React 不递归父树里的函数组件）；
+//      新增断言优先走渲染树/请求，不得用正则锁内部函数名或临时变量。
 
 // ---------------- tiny React (hooks renderer) ----------------
+// 每个 mount 持有独立 hooks/tree，所以高级设置这类函数组件可以单独挂载做渲染断言，
+// 不干扰主面板视图；hook 调度通过 current 指向正在渲染的那个视图。
 function createMiniReact() {
-  let hooks = []
-  let hookIndex = 0
-  let component = null
-  let tree = null
-  let pendingEffects = []
-  let unmounted = true
+  let current = null
 
   function depsChanged(prev, next) {
     if (!prev || !next) return true
@@ -34,12 +31,58 @@ function createMiniReact() {
     for (let i = 0; i < prev.length; i += 1) if (!Object.is(prev[i], next[i])) return true
     return false
   }
-  function scheduleRender() {
-    if (unmounted) return
-    queueMicrotask(() => {
-      if (!unmounted) renderNow()
-    })
+
+  function renderView(state) {
+    if (state.unmounted) return
+    const prev = current
+    current = state
+    try {
+      state.hookIndex = 0
+      state.pendingEffects = []
+      state.tree = state.component(state.componentProps)
+      const toRun = state.pendingEffects
+      state.pendingEffects = []
+      for (const eff of toRun) {
+        const prevCell = state.hooks[eff.index]
+        if (prevCell && typeof prevCell.cleanup === 'function') {
+          try {
+            prevCell.cleanup()
+          } catch {
+            /* ignore */
+          }
+        }
+        const cell = { deps: eff.deps, cleanup: undefined }
+        state.hooks[eff.index] = cell
+        const res = eff.fn()
+        if (typeof res === 'function') cell.cleanup = res
+      }
+    } finally {
+      current = prev
+    }
   }
+
+  function makeState(component, componentProps) {
+    const state = {
+      hooks: [],
+      hookIndex: 0,
+      component,
+      componentProps,
+      tree: null,
+      pendingEffects: [],
+      unmounted: false,
+      scheduled: false,
+    }
+    state.scheduleRender = () => {
+      if (state.unmounted || state.scheduled) return
+      state.scheduled = true
+      queueMicrotask(() => {
+        state.scheduled = false
+        if (!state.unmounted) renderView(state)
+      })
+    }
+    return state
+  }
+
   const React = {
     createElement(type, props, ...children) {
       const flat = []
@@ -55,71 +98,55 @@ function createMiniReact() {
       return { type, props: props || {}, children: flat }
     },
     useState(initial) {
-      const i = hookIndex++
-      if (!(i in hooks)) hooks[i] = { value: typeof initial === 'function' ? initial() : initial }
-      const cell = hooks[i]
+      const state = current
+      const i = state.hookIndex++
+      if (!(i in state.hooks)) state.hooks[i] = { value: typeof initial === 'function' ? initial() : initial }
+      const cell = state.hooks[i]
       return [
         cell.value,
         (next) => {
           const value = typeof next === 'function' ? next(cell.value) : next
           if (Object.is(value, cell.value)) return
           cell.value = value
-          scheduleRender()
+          state.scheduleRender()
         },
       ]
     },
     useRef(initial) {
-      const i = hookIndex++
-      if (!(i in hooks)) hooks[i] = { current: initial }
-      return hooks[i]
+      const state = current
+      const i = state.hookIndex++
+      if (!(i in state.hooks)) state.hooks[i] = { current: initial }
+      return state.hooks[i]
     },
     useCallback(fn, deps) {
-      const i = hookIndex++
-      const cell = hooks[i]
-      if (!cell || depsChanged(cell.deps, deps)) hooks[i] = { fn, deps }
-      return hooks[i].fn
+      const state = current
+      const i = state.hookIndex++
+      const cell = state.hooks[i]
+      if (!cell || depsChanged(cell.deps, deps)) state.hooks[i] = { fn, deps }
+      return state.hooks[i].fn
     },
     useEffect(fn, deps) {
-      const i = hookIndex++
-      const cell = hooks[i]
-      if (!cell || depsChanged(cell.deps, deps)) pendingEffects.push({ index: i, fn, deps })
+      const state = current
+      const i = state.hookIndex++
+      const cell = state.hooks[i]
+      if (!cell || depsChanged(cell.deps, deps)) state.pendingEffects.push({ index: i, fn, deps })
     },
   }
-  function renderNow() {
-    if (unmounted || !component) return
-    hookIndex = 0
-    pendingEffects = []
-    tree = component()
-    const toRun = pendingEffects
-    pendingEffects = []
-    for (const eff of toRun) {
-      const prev = hooks[eff.index]
-      if (prev && typeof prev.cleanup === 'function') {
-        try {
-          prev.cleanup()
-        } catch {
-          /* ignore */
-        }
-      }
-      const cell = { deps: eff.deps, cleanup: undefined }
-      hooks[eff.index] = cell
-      const res = eff.fn()
-      if (typeof res === 'function') cell.cleanup = res
-    }
-  }
+
   return {
     React,
-    mount(comp) {
-      component = comp
-      hooks = []
-      hookIndex = 0
-      unmounted = false
-      renderNow()
+    mount(comp, initialProps) {
+      const state = makeState(comp, initialProps)
+      renderView(state)
       return {
-        tree: () => tree,
+        tree: () => state.tree,
+        rerender(nextProps) {
+          if (arguments.length > 0) state.componentProps = nextProps
+          renderView(state)
+        },
         unmount() {
-          unmounted = true
-          for (const cell of hooks) {
+          state.unmounted = true
+          for (const cell of state.hooks) {
             if (cell && typeof cell.cleanup === 'function') {
               try {
                 cell.cleanup()
@@ -1832,21 +1859,77 @@ test('导入向导：GGUF 检查 → 修改上下文 → 导入并自动选中�
   assert.equal(findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard').length, 0)
 })
 
-test('用途档位与模型文件路径不在面板露出；保存模型时保留原有值（静态契约）', () => {
-  // ModelAdvancedEditor 是函数子组件，mini React 不递归渲染其子树，这里用源码契约断言。
-  assert.equal(clientSource.includes('用途档位'), false)
-  assert.equal(clientSource.includes('PROFILE_OPTIONS'), false)
-  assert.equal(clientSource.includes("'GGUF 路径'"), false)
-  assert.equal(clientSource.includes("mmproj 路径"), false)
-  assert.match(clientSource, /function advancedPatchFromForm\(form\) \{[\s\S]*?mmproj: String\(form\.mmproj \|\| ''\)\.trim\(\)\.length > 0/)
-  assert.match(clientSource, /const base = modelForSave\(model\.raw, model\.id, model\.contextWindow\)/)
-  assert.match(clientSource, /profileId: asString\(raw\.profileId\) \|\| \(raw\.vision === true \? 'vision-ocr' : 'text-code'\)/)
+test('用途档位与模型文件路径不在面板露出；保存模型时保留原有值', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.models[0].rawKeep = 'keep-4b'
+      controls.db.models[1].rawKeep = 'keep-r1'
+    },
+  })
+  const tree = () => client.tree()
+  const lane = mountAdvanced(client)
+  const visible = client.text() + lane.text()
+  assert.equal(visible.includes('用途档位'), false)
+  assert.equal(visible.includes('PROFILE_OPTIONS'), false)
+  assert.equal(visible.includes('GGUF 路径'), false)
+  assert.equal(visible.includes('mmproj 路径'), false)
+  assert.equal(lane.props.form.profileId, 'vision-ocr', '视觉模型默认 profileId 由原始属性推导')
+
+  // 保存上下文：原始模型字段原样带出，只替换 contextWindow，不携带 runtime
+  callContextChange(inputById(tree(), 'local-models-ctx-qwen3.5-4b'), 16384)
+  await flush()
+  buttonIn(cardById(tree(), 'local-models-detail'), '保存').props.onClick()
+  await flush()
+  const ctxSaved = client.controls.requests.filter((r) => r.route === 'save-model').at(-1)
+  assert.equal(ctxSaved.body.model.contextWindow, 16384)
+  assert.equal(ctxSaved.body.model.rawKeep, 'keep-4b')
+  assert.equal(ctxSaved.body.model.gguf, 'C:/models/qwen3.5-4b.gguf')
+  assert.equal(ctxSaved.body.model.runtime, undefined)
+
+  // 高级设置保存：切换纯文本模型，profileId 取 text-code，mmproj 去空白后置 null，原始字段保留
+  findAll(tree(), (n) => n.type === 'button' && n.props['data-model-id'] === 'qwen3.5-9b')[0].props.onClick()
+  await flush()
+  const lane9 = mountAdvanced(client)
+  assert.equal(lane9.props.form.profileId, 'text-code')
+  lane9.update({ form: { ...lane9.props.form, name: '改名-9B', mmproj: '   ' } })
+  buttonIn(lane9.tree(), '保存高级设置').props.onClick()
+  await flush()
+  const saved = client.controls.requests.filter((r) => r.route === 'save-model').at(-1)
+  assert.equal(saved.body.model.name, '改名-9B')
+  assert.equal(saved.body.model.mmproj, null, '纯空白 mmproj 应规范为 null')
+  assert.equal(saved.body.model.profileId, 'text-code')
+  assert.equal(saved.body.model.gguf, 'C:/models/qwen3.5-9b.gguf', '高级保存保留原有模型字段')
+  assert.equal(saved.body.model.nativeContextLength, 262144)
+  assert.equal(saved.body.model.contextWindow, 32768)
 })
 
-test('预设菜单 / 详情菜单：点击不冒泡到 document（真实 DOM 不会被外部点击监听立刻关掉）', () => {
-  assert.match(clientSource, /function stopMenuClick\(event\)/)
-  assert.match(clientSource, /className: 'dsh-lm-menu-wrap', onClick: stopMenuClick/)
-  assert.match(clientSource, /target\.closest\('\.dsh-lm-menu-wrap'\) \|\| target\.closest\('\.dsh-lm-drop-wrap'\)/)
+test('预设菜单 / 详情菜单：点击不冒泡到 document（真实 DOM 不会被外部点击监听立刻关掉）', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const wraps = findAll(tree(), (n) => n.props && n.props.className === 'dsh-lm-menu-wrap')
+  assert.ok(wraps.length >= 2, '详情菜单与白名单预设菜单都应存在')
+  for (const wrap of wraps) {
+    let stopped = 0
+    wrap.props.onClick({ stopPropagation() { stopped += 1 } })
+    assert.equal(stopped, 1, '菜单容器点击应阻止冒泡到 document')
+  }
+
+  const toolCard = () => cardById(tree(), 'local-models-tools-card')
+  await openPresetMenu(toolCard())
+  const menuItems = () => findAll(tree(), (n) => n.props && n.props['data-preset-name'])
+  assert.ok(menuItems().length > 0, '预设菜单应已展开')
+  const clickListeners = () => client.sandbox.document.listeners.click || []
+  assert.ok(clickListeners().length > 0, '展开菜单后应注册 document 点击监听')
+  for (const fn of [...clickListeners()]) {
+    fn({ target: { closest: (selector) => (selector === '.dsh-lm-menu-wrap' ? {} : null) } })
+  }
+  await flush()
+  assert.ok(menuItems().length > 0, '点击菜单内部不应被外部监听关掉')
+  for (const fn of [...clickListeners()]) {
+    fn({ target: { closest: () => null } })
+  }
+  await flush()
+  assert.equal(menuItems().length, 0, '点击菜单外部应关闭菜单')
 })
 
 test('已失效工具：分组标注原因，点击「移除失效项」从白名单草稿清除并可保存', async () => {
@@ -2035,22 +2118,86 @@ test('导入向导：检查时后端自动探测同目录 mmproj，确认页显�
   assert.equal(importReq.body.mmprojPath, 'D:/models/demo-mmproj.gguf')
 })
 
-test('高级设置：mmproj 绑定与视觉勾选/运行中保存确认（静态契约）', () => {
-  assert.match(clientSource, /视觉模型（需要 mmproj）/)
-  assert.match(clientSource, /dsh-lm-adv-block/)
-  assert.match(clientSource, /已绑定：' \+ mmprojPath/)
-  assert.match(clientSource, /!form\.vision && \(mmprojPath\.length === 0 \|\| mmprojInvalid\)/)
-  assert.match(clientSource, /data-role': 'mmproj-invalid'/)
-  assert.match(clientSource, /保存并停止模型/)
-  assert.match(clientSource, /确认保存并停止模型/)
-  assert.match(clientSource, /保存会先停止运行中的模型/)
-  assert.match(clientSource, /function overBudgetMessage\(estimatedMiB, freeMiB\)/)
+test('高级设置：mmproj 绑定与视觉勾选/运行中保存确认', async () => {
+  const client = await bootClient()
+  const lane = mountAdvanced(client)
+  const laneTree = () => lane.tree()
+  assert.match(lane.text(), /视觉模型（需要 mmproj）/)
+  assert.ok(findAll(laneTree(), (n) => n.props && n.props.className === 'dsh-lm-adv-block').length > 0)
+  assert.match(lane.text(), /已绑定：C:\/models\/mmproj\.gguf/)
+  const visionInput = () => inputById(laneTree(), 'local-models-adv-qwen3.5-4b-vision')
+  assert.equal(visionInput().props.checked, true)
+  assert.equal(visionInput().props.disabled, false)
+
+  // 历史绑定失效且未启用视觉：允许纯文本使用，可一键解除绑定
+  const form0 = lane.props.form
+  const model0 = lane.props.model
+  lane.update({
+    model: { ...lane.props.model, mmprojExists: false },
+    form: { ...form0, mmproj: 'C:/old.gguf', vision: false },
+  })
+  assert.ok(findAll(laneTree(), (n) => n.props && n.props['data-role'] === 'mmproj-invalid-legacy').length > 0)
+  assert.equal(visionInput().props.disabled, true, '无有效 mmproj 时禁止勾选视觉')
+  let changed = null
+  lane.update({ onChange: (next) => { changed = next } })
+  buttonIn(laneTree(), '解除绑定').props.onClick()
+  assert.equal(changed.mmproj, '')
+  assert.equal(changed.vision, false)
+
+  // 已启用视觉但绑定失效：显示错误并禁用保存
+  lane.update({ form: { ...form0, mmproj: 'C:/old.gguf', vision: true } })
+  assert.ok(findAll(laneTree(), (n) => n.props && n.props['data-role'] === 'mmproj-invalid').length > 0)
+  assert.equal(buttonIn(laneTree(), '保存高级设置').props.disabled, true)
+  assert.match(buttonIn(laneTree(), '保存高级设置').props.title, /已绑定的 mmproj 文件不存在/)
+
+  // 运行中的模型：保存需二次确认，取消可退回
+  const saved = []
+  lane.update({
+    model: { ...model0, runtime: { ...model0.runtime, state: 'running' } },
+    form: form0,
+    onSave: (patch) => { saved.push(patch) },
+  })
+  const runningSave = () => buttonIn(laneTree(), '保存并停止模型')
+  assert.equal(runningSave().props.title, '保存会先停止正在运行的模型')
+  assert.match(lane.text(), /模型正在运行：保存会先停止它，下次启动按新参数生效。/)
+  runningSave().props.onClick()
+  await flush()
+  const confirmButton = buttonIn(laneTree(), '确认保存并停止模型')
+  assert.match(lane.text(), /再点一次确认：保存会先停止运行中的模型。/)
+  buttonIn(laneTree(), '取消').props.onClick()
+  await flush()
+  assert.equal(buttonIn(laneTree(), '保存并停止模型').props.disabled, false)
+  buttonIn(laneTree(), '保存并停止模型').props.onClick()
+  await flush()
+  buttonIn(laneTree(), '确认保存并停止模型').props.onClick()
+  await flush()
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].mmproj, 'C:/models/mmproj.gguf')
+  assert.equal(saved[0].vision, true)
+  assert.ok(confirmButton)
 })
 
 function advancedEditor(tree) {
   const hit = findAll(tree, (n) => typeof n.type === 'function' && /ModelAdvancedEditor/.test(n.type.name || ''))[0]
   assert.ok(hit, '高级设置组件应出现在详情节点中')
   return hit
+}
+
+// mini React 不递归函数组件；高级设置编辑器单独挂载即可对其渲染子树做行为断言。
+function mountAdvanced(client, overrides = {}) {
+  const element = advancedEditor(client.tree())
+  const props = { ...element.props, ...overrides }
+  const view = client.mini.mount(element.type, props)
+  return {
+    props,
+    view,
+    tree: () => view.tree(),
+    text: () => textOf(view.tree()),
+    update(patch) {
+      Object.assign(props, patch)
+      view.rerender(props)
+    },
+  }
 }
 
 async function markAllDirty(client) {
@@ -2302,8 +2449,6 @@ test('mmproj 失效出口：解除绑定按纯文本使用；未启用视觉的�
   assert.equal(saved.body.model.mmproj, null)
   assert.equal(saved.body.model.vision, false)
   assert.ok(client.controls.requests.some((r) => r.route === 'start'))
-  assert.match(clientSource, /解除绑定/)
-  assert.match(clientSource, /data-role': 'mmproj-invalid-legacy'/)
 })
 
 test('自动探测与明确清空：多候选/软链提示；取消视觉或清空后不再回填 mmproj', async () => {
@@ -2508,38 +2653,123 @@ test('显存预算条分段堆叠：权重 / KV / 计算与运行 / 安全余量
   assert.match(client.text(), /权重 \d+ MiB · KV \d+ MiB · 计算与运行 \d+ MiB（驱动 \d+ \+ 计算 \d+ \+ 视觉 \d+） · 安全余量 \d+ MiB/)
 })
 
-test('引擎卡标出当前实际生效引擎；自定义路径弱化；刷新 tooltip 说明作用域', () => {
-  assert.match(clientSource, /当前实际生效引擎/)
-  assert.match(clientSource, /自定义引擎路径（可选）/)
-  assert.match(clientSource, /托管 · ' \+ \(activeManaged\.label/)
-  assert.match(clientSource, /!engine\.path\s*\?\s*'未设置'/)
-  assert.match(clientSource, /工具清单需发送一条本地模型消息后才会更新/)
-  assert.equal(clientSource.includes('未探测到 NVIDIA 显存信息'), false)
+test('引擎卡标出当前实际生效引擎；自定义路径弱化；刷新 tooltip 说明作用域', async () => {
+  const custom = await bootClient()
+  assert.match(custom.text(), /当前实际生效引擎/)
+  assert.match(custom.text(), /自定义引擎路径（可选）/)
+  assert.match(custom.text(), /自定义路径/)
+  assert.equal(inputById(custom.tree(), 'local-models-engine-path').props.value, 'D:/llama-poc/engine/llama-server.exe')
+  const refreshTips = findAll(custom.tree(), (n) => n.type === 'button' && String(n.props.title || '').includes('工具清单需发送一条本地模型消息后才会更新'))
+  assert.ok(refreshTips.length > 0, '刷新按钮 tooltip 应说明工具清单更新时机')
+
+  const unset = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.engine.path = ''
+      controls.db.engine.exists = false
+    },
+  })
+  assert.match(unset.text(), /未设置/)
+  assert.equal(inputById(unset.tree(), 'local-models-engine-path').props.value, '')
+  assert.match(unset.text(), /（未设置）|\(未设置\)/)
+
+  const managed = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.engine.path = 'C:/managed/llama-server.exe'
+      controls.db.engine.exists = true
+      controls.db.engine.managed = [{
+        version: 'b13526', backend: 'cuda13.5', label: 'CUDA 13.5',
+        dirName: 'b13526-cuda13.5-x64', dir: 'C:/managed',
+        exePath: 'C:/managed/llama-server.exe', valid: true, installedAt: '2026-12-24T10:00:00.000Z',
+      }]
+    },
+  })
+  assert.match(managed.text(), /托管 · CUDA 13\.5/)
+  assert.match(managed.text(), /可用/)
+
+  const noGpu = await bootClient({
+    beforeLoad({ controls }) { controls.db.gpu = null },
+  })
+  assert.match(noGpu.text(), /设备：未探测到显存信息/)
+  assert.equal(noGpu.text().includes('NVIDIA'), false)
 })
 
-test('高级设置布局联动：8 格对齐、fit 禁用 -ngl、视觉区块合并、图片 tokens 与文案统一', () => {
-  assert.match(clientSource, /className: 'dsh-lm-adv-grid'/)
-  assert.match(clientSource, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/)
-  assert.match(clientSource, /numberInput\('ngl', 0, 99, 1, form\.fit/)
-  assert.match(clientSource, /form\.fit \? 'GPU 层数 -ngl（已由 --fit 接管）'/)
+test('高级设置布局联动：字段标题/约束/联动由渲染树保证；CSS 网格保持 4 列对齐', async () => {
+  const client = await bootClient()
+  const lane = mountAdvanced(client)
+  const tree = () => lane.tree()
+  const prefix = 'local-models-adv-qwen3.5-4b-'
+  const id = (key) => prefix + key
+  const css = styleText(client.tree())
+  assert.match(css, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/)
   // 第一行标签保持单行省略，范围/步进放 title；输入框顶部对齐
-  assert.match(clientSource, /\.dsh-lm-field > \.dsh-lm-muted \{[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/)
-  assert.match(clientSource, /\.dsh-lm-adv-grid \{[^}]*align-items: start/)
-  assert.match(clientSource, /field\('最大输出 tokens', prefix \+ 'maxTokens', [^\n]*, '范围 256–32768，步进 256，默认 4096'\)/)
-  assert.match(clientSource, /field\('并行槽数 -np', prefix \+ 'parallel', [^\n]*, '范围 1–16，默认 1'\)/)
-  assert.match(clientSource, /field\('GPU 层数 -ngl', prefix \+ 'ngl'|form\.fit \? 'GPU 层数 -ngl（已由 --fit 接管）' : 'GPU 层数 -ngl'/)
-  assert.equal(clientSource.includes("'最大输出 tokens（256–32768，步进 256）'"), false)
-  assert.equal(clientSource.includes("'并行槽数 -np（1–16）'"), false)
-  assert.match(clientSource, /className: 'dsh-lm-adv-block'/)
-  assert.match(clientSource, /form\.vision\s*\?\s*h\(\s*'div',\s*\{\s*className: 'dsh-lm-adv-tokens'/)
-  assert.match(clientSource, /numberInput\('imageMinTokens', 0, 8192, 256[^\n]*, '0'\)/)
-  assert.match(clientSource, /numberInput\('imageMaxTokens', 0, 8192, 256[^\n]*, '0'\)/)
-  assert.match(clientSource, /numberInput\('ngl', 0, 99, 1, form\.fit,/)
-  assert.match(clientSource, /numberInput\('imageMaxTokens', 0, 8192, 256/)
-  assert.match(clientSource, /\[\['on', '开启'\], \['off', '关闭'\], \['auto', '自动'\]\]/)
-  assert.match(clientSource, /selectInput\('thinking', THINKING_OPTIONS\)/)
-  assert.match(clientSource, /THINKING_LABELS\[model\.thinking\]/)
-  assert.match(clientSource, /placeholder: '例如：/)
+  assert.match(css, /\.dsh-lm-field > \.dsh-lm-muted \{[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/)
+  assert.match(css, /\.dsh-lm-adv-grid \{[^}]*align-items: start/)
+  assert.equal(css.includes('最大输出 tokens（256–32768，步进 256）'), false)
+
+  assert.ok(findAll(tree(), (n) => n.props && n.props.className === 'dsh-lm-adv-grid').length > 0)
+  assert.ok(findAll(tree(), (n) => n.props && n.props.className === 'dsh-lm-adv-block').length > 0)
+  for (const label of ['显示名', '最大输出 tokens', 'GPU 层数 -ngl', '并行槽数 -np', '思考模式', 'Flash Attention', 'KV 类型', '显存适配']) {
+    assert.ok(findAll(tree(), (n) => n.props && n.props.className === 'dsh-lm-muted' && textOf(n) === label).length > 0, `缺少字段标签：${label}`)
+  }
+  assert.equal(findAll(tree(), (n) => textOf(n).includes('最大输出 tokens（256–32768，步进 256）')).length, 0)
+  assert.equal(findAll(tree(), (n) => textOf(n).includes('并行槽数 -np（1–16）')).length, 0)
+
+  const maxTokens = inputById(tree(), id('maxTokens'))
+  assert.equal(maxTokens.props.min, 256)
+  assert.equal(maxTokens.props.max, 32768)
+  assert.equal(maxTokens.props.step, 256)
+  assert.equal(maxTokens.props.title, '范围 256–32768，步进 256，默认 4096')
+  const parallel = inputById(tree(), id('parallel'))
+  assert.equal(parallel.props.title, '范围 1–16，默认 1')
+  assert.equal(parallel.props.min, 1)
+  assert.equal(parallel.props.max, 16)
+  const ngl = () => inputById(tree(), id('ngl'))
+  assert.equal(ngl().props.disabled, false)
+  assert.equal(ngl().props.title, '范围 0–99，99=全部，默认 99')
+
+  // 开启 --fit 后 -ngl 禁用并改名，title 说明原因
+  const form0 = lane.props.form
+  lane.update({ form: { ...form0, fit: true } })
+  assert.equal(ngl().props.disabled, true)
+  assert.equal(ngl().props.title, '已开启自动显存适配 --fit，此项已禁用')
+  assert.ok(findAll(tree(), (n) => n.props && n.props.className === 'dsh-lm-muted' && textOf(n) === 'GPU 层数 -ngl（已由 --fit 接管）').length > 0)
+  lane.update({ form: form0 })
+
+  // 视觉开启时显示图片 tokens 输入；关闭后隐藏
+  const visionBlock = () => findAll(tree(), (n) => n.props && n.props.className === 'dsh-lm-adv-tokens')[0]
+  assert.ok(visionBlock())
+  for (const key of ['imageMinTokens', 'imageMaxTokens']) {
+    const input = inputById(tree(), id(key))
+    assert.equal(input.props.min, 0)
+    assert.equal(input.props.max, 8192)
+    assert.equal(input.props.step, 256)
+    assert.equal(input.props.placeholder, '0')
+    assert.match(input.props.title, /范围 0–8192，步进 256，默认 0/)
+  }
+  lane.update({ form: { ...form0, vision: false } })
+  assert.equal(visionBlock(), undefined)
+  lane.update({ form: form0 })
+
+  // 下拉选项与当前值：思考模式、Flash Attention、KV 类型
+  assert.match(textOf(nodeById(tree(), id('thinking'))), /可切换/)
+  nodeById(tree(), id('thinking')).props.onClick()
+  await flush()
+  assert.match(textOf(findAll(tree(), (n) => n.props && n.props.role === 'listbox')[0]), /可切换.*始终思考.*不思考/)
+  nodeById(tree(), id('thinking')).props.onClick()
+  await flush()
+  lane.update({ form: { ...form0, thinking: 'always' } })
+  assert.match(textOf(nodeById(tree(), id('thinking'))), /始终思考/)
+  lane.update({ form: form0 })
+  nodeById(tree(), id('flashAttention')).props.onClick()
+  await flush()
+  assert.match(textOf(findAll(tree(), (n) => n.props && n.props.role === 'listbox')[0]), /开启.*关闭.*自动/)
+  nodeById(tree(), id('flashAttention')).props.onClick()
+  await flush()
+  assert.match(textOf(nodeById(tree(), id('flashAttention'))), /开启/)
+  assert.match(textOf(nodeById(tree(), id('kvType'))), /q8_0（省显存）/)
+
+  const extra = nodeById(tree(), id('extraArgs'))
+  assert.match(extra.props.placeholder, /^例如：/)
 })
 
 
@@ -2829,12 +3059,6 @@ test('本地模型 preset 卡片：未注册时显示未注册与原因', async 
 })
 
 test('聊天模板覆盖（opt-in）：高级设置提供输入与一键填入，保存提交 chatTemplateFile', async () => {
-  assert.match(clientSource, /const prefix = 'local-models-adv-' \+ model\.key \+ '-'/)
-  assert.match(clientSource, /id: prefix \+ 'chatTemplateFile'/)
-  assert.match(clientSource, /data-role': 'native-tool-template-warning'/)
-  assert.match(clientSource, /填入 R1 工具模板补丁/)
-  assert.match(clientSource, /data-role': 'chat-template-missing'/)
-  assert.match(clientSource, /chatTemplateFile: String\(form\.chatTemplateFile \|\| ''\)\.trim\(\) \|\| null/)
   const client = await bootClient({
     beforeLoad({ controls }) {
       controls.db.models.find((m) => m.id === 'deepseek-r1-8b').nativeToolTemplate = false
@@ -2848,6 +3072,17 @@ test('聊天模板覆盖（opt-in）：高级设置提供输入与一键填入�
   const adv = advancedEditor(tree())
   assert.equal(adv.props.model.nativeToolTemplate, false)
   assert.equal(adv.props.form.chatTemplateFile, '', '默认不启用任何覆盖')
+  // 渲染树：内嵌模板缺 tools 警告、一键填入按钮、模板缺失错误
+  const lane = mountAdvanced(client)
+  assert.equal(inputById(lane.tree(), 'local-models-adv-deepseek-r1-8b-chatTemplateFile').props.value, '')
+  assert.ok(findAll(lane.tree(), (n) => n.props && n.props['data-role'] === 'native-tool-template-warning').length > 0)
+  assert.match(lane.text(), /内嵌模板未声明 tools/)
+  let filled = null
+  lane.update({ onChange: (next) => { filled = next } })
+  buttonIn(lane.tree(), '填入 R1 工具模板补丁').props.onClick()
+  assert.equal(filled.chatTemplateFile, 'builtin:r1-tool-calls')
+  lane.update({ form: { ...lane.props.form, chatTemplateFile: 'C:/missing.jinja' }, model: { ...lane.props.model, chatTemplateFileExists: false } })
+  assert.ok(findAll(lane.tree(), (n) => n.props && n.props['data-role'] === 'chat-template-missing').length > 0)
   adv.props.onChange({ ...adv.props.form, chatTemplateFile: 'builtin:r1-tool-calls' })
   await flush()
   const next = advancedEditor(tree())
