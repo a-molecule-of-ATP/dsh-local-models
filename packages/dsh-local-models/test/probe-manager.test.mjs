@@ -186,3 +186,38 @@ test('probe 真 defaultProbe：溢出到 CPU 的档判为不可行，推荐只�
   const pts = results[0].curve.points.map((p) => p.context)
   assert.ok(pts.every((c) => c <= TRUELY_FITS_MAX), `曲线点全为真驻显存档，实际 ${pts.join(',')}`)
 })
+
+// 关键回归 2：本机构建（强制 -ngl 99）每次启动都打 fitFailed=true 但层其实全进 GPU。
+// 判据绝不能再看 fitFailed，否则连最小档都被误杀、bestContext 归零、进度条跑一下就消失。
+test('probe 真 defaultProbe：fitFailed 恒真但层全驻 GPU 时仍判可行，正常收敛', async () => {
+  const clock = fakeClock()
+  const results = []
+  const model = { id: 'r1', contextWindow: 20480, nativeContextLength: 131072, kvType: 'q8_0', parallel: 1, flashAttn: 'on', vision: 0, fitting: 0, ngl: 99, batchSize: 2048, ubatchSize: 512 }
+  const calTable = {}
+  for (const ctx of candidateTiers(131072)) {
+    // 全部档都带 fitFailed:true（复现本机噪声），但 offloaded=total=35 表示没溢出；仅 >=98304 真溢出
+    const spilledNow = ctx >= 98304
+    calTable[calibrationKey({ ...model, contextWindow: ctx })] = {
+      totalMiB: calByCtx(ctx).totalMiB,
+      fitFailed: true,
+      offloadedLayers: spilledNow ? 20 : 35,
+      totalLayers: 35,
+    }
+  }
+  const probeManager = createProbeManager({
+    now: clock.now,
+    findModel: () => model,
+    saveContext: async () => {},
+    readCalibration: () => calTable,
+    saveProbeResult: async (rec) => { results.push(rec) },
+    stopOtherModels: async () => {},
+    stopModel: async () => {},
+    supervisor: { start: async () => {}, stop: async () => {} },
+  })
+  probeManager.start({ id: 'r1' })
+  for (let i = 0; i < 120 && probeManager.isActive(); i++) await new Promise((r) => setImmediate(r))
+  const end = probeManager.snapshot()
+  assert.equal(end.state, 'done')
+  assert.equal(end.bestContext, 81920, 'fitFailed 不得作为判据；81920 仍全驻 GPU 应为最高可行档')
+  assert.ok(results[0].curve.pointCount >= 4, '未溢出的低档正常进曲线')
+})

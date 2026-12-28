@@ -51,10 +51,11 @@ export function createProbeManager(options = {}) {
   const isActive = () => job !== null && !TERMINAL.has(job.state)
   const snapshot = () => (job === null ? null : { ...job })
 
-  // 默认 probe：以候选 ctx 真起 llama-server。判据不只是「进程起来」——llama-server 显存不够时
-  // 会把放不下的层/KV 溢出到 CPU 内存继续跑（进程照样 ready，但 token 由 CPU 算，慢到不可用）。
-  // 因此起服后再读该档 calibration 的 offload 证据：只要出现 fitFailed 或 offloaded<total，
-  // 即判为「该档没真正驻留显存」=不可行，让二分回退到确实全进显存的档位。
+  // 默认 probe：以候选 ctx 真起 llama-server。判据不只是「进程起来」——真溢出到 CPU 会让 token 慢到不可用。
+  // 但不能用 fitFailed：强制 -ngl 99 时 llama.cpp 每次启动都打印
+  // 「failed to fit params to free device memory … abort」（含义是「用户已指定 ngl，跳过自动回退」），
+  // 是噪声、恒为 true，用它会把所有档误判为装不下。真正代表层被挪到 CPU 的证据只有
+  // offloadedLayers < totalLayers（部分 offload）。起服后读该档 calibration，出现部分 offload 即判不可行。
   async function defaultProbe(model, ctx) {
     const probeModel = { ...model, contextWindow: ctx }
     await stopOtherModels(supervisor, probeModel.id)
@@ -66,8 +67,7 @@ export function createProbeManager(options = {}) {
         if (cal && typeof cal === 'object') {
           const off = Number(cal.offloadedLayers)
           const tot = Number(cal.totalLayers)
-          if (cal.fitFailed === true) spilled = true
-          else if (Number.isFinite(off) && Number.isFinite(tot) && tot > 0 && off < tot) spilled = true
+          if (Number.isFinite(off) && Number.isFinite(tot) && tot > 0 && off < tot) spilled = true
         }
       } catch { /* 读不到 offload 证据时保守认为可行，不因此判失败 */ }
       return !spilled
