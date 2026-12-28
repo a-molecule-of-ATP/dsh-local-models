@@ -297,9 +297,9 @@
               h('span', { className: 'dsh-lm-muted' }, '可用线≥'),
               h('input', {
                 type: 'number',
-                min: 1,
+                min: 5,
                 max: 300,
-                step: 1,
+                step: 5,
                 value: probeMinTps,
                 disabled: busyAny || probeActive,
                 'aria-label': '一键实测可用吞吐下限（token/s）',
