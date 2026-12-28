@@ -5,7 +5,7 @@ import path from 'node:path'
 import { listEngineBackends } from './engine-plans.js'
 import { runtimeRoot } from './engine-install.js'
 import { budgetBasis, estimateModelVram, readGgufMetadata } from './gguf.js'
-import { detectGpu, gpuProcessMemoryMiB } from './gpu.js'
+import { detectGpu, processMemoryMiBForPid } from './gpu.js'
 import { readCatalog } from './catalog.js'
 import { ERROR_CODES, ERROR_TEMPLATES, localModelsError } from './error-codes.js'
 import {
@@ -82,6 +82,14 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       // 不再加回估算占用；切换模型时先停旧，再重新探测实时空闲校验。
       const calibration = readCalibration()
       const basis = budgetBasis(gpu)
+      // 面板实测按 PID 取数：先 nvidia-smi，取不到（消费级 WDDM 恒 N/A）再惰性回落 Windows PDH。
+      const measuredByPid = new Map()
+      for (const model of cfg.models) {
+        const runtime = runtimes[model.id] ?? supervisor.snapshot(model.id)
+        const pid = runtime?.pid
+        if (pid === null || pid === undefined || measuredByPid.has(pid)) continue
+        measuredByPid.set(pid, await processMemoryMiBForPid(pid, gpu?.processes, { force: options?.forceGpu === true }))
+      }
       return {
         version: 1,
         errorCodes: ERROR_CODES,
@@ -116,7 +124,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
           // 不再套用「全量 offload 静态估算 vs 实时空闲」的启动预算判定，避免假超限；
           // 只展示按 PID 查询的进程实测占用。
           const measuredTotalMiB = runtime.pid !== null && runtime.pid !== undefined
-            ? gpuProcessMemoryMiB(runtime.pid, gpu?.processes)
+            ? measuredByPid.get(runtime.pid) ?? null
             : null
           const budget = isActive
             ? {

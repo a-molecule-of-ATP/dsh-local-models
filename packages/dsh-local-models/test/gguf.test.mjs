@@ -14,7 +14,7 @@ import {
   readGgufMetadata,
   wddmSafetyMiB,
 } from '../lib/gguf.js'
-import { gpuProcessMemoryMiB, parseGpuProcesses } from '../lib/gpu.js'
+import { gpuProcessMemoryMiB, parseGpuProcesses, parsePdhMiB } from '../lib/gpu.js'
 
 const MIB = 1024 * 1024
 
@@ -250,6 +250,15 @@ test('parseGpuProcesses / gpuProcessMemoryMiB：按 PID 取进程实测显存', 
   assert.equal(gpuProcessMemoryMiB(9999, processes), null)
   assert.equal(gpuProcessMemoryMiB(null, processes), null)
   assert.deepEqual(parseGpuProcesses('pid, used_gpu_memory\n'), [])
+})
+
+test('parsePdhMiB：解析 PDH 专用显存数值，-1/空/非数字取不到', () => {
+  assert.equal(parsePdhMiB('4263.7'), 4263.7)
+  assert.equal(parsePdhMiB('\r\n  128 \r\n'), 128)
+  assert.equal(parsePdhMiB('-1'), null)
+  assert.equal(parsePdhMiB('NO-VALUES'), null)
+  assert.equal(parsePdhMiB(''), null)
+  assert.equal(parsePdhMiB(null), null)
 })
 
 test('estimateModelVram：实测校准优先覆盖 weights/KV/compute，签名不匹配则不使用', (t) => {

@@ -79,6 +79,50 @@ export function detectGpuProcesses({ force = false } = {}) {
   })
 }
 
+// Windows 消费级 GeForce 在 WDDM 下 nvidia-smi 的 per-process 显存列恒为 [N/A]；
+// 回落到 Windows 性能计数器（PDH，即任务管理器"专用 GPU 内存"同源）按 PID 取专用显存。
+// 非 win32 或 nvidia-smi 已能取到值时不会触发，避免无谓的 powershell 开销。
+const PDH_CACHE_MS = 4000
+let pdhCache = { pid: 0, at: 0, value: null }
+const PDH_PS_SCRIPT = '$ErrorActionPreference="SilentlyContinue";$c=Get-Counter "\\GPU Process Memory(pid_${env:DSH_PID}_*)\\Local Usage";if($c){$v=($c.CounterSamples|Measure-Object CookedValue -Sum).Sum/1MB;[math]::Round($v,1).ToString([System.Globalization.CultureInfo]::InvariantCulture)}else{-1}'
+
+/** 解析 PDH 输出中的 MiB 数值；-1/空/非数字视为取不到。 */
+export function parsePdhMiB(raw) {
+  const match = String(raw ?? '').match(/-?\d+(\.\d+)?/g)
+  if (!match) return null
+  const value = Number(match[match.length - 1])
+  if (!Number.isFinite(value) || value < 0) return null
+  return Math.round(value * 10) / 10
+}
+
+function queryPdhProcessMemoryMiB(pid) {
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', PDH_PS_SCRIPT],
+      { windowsHide: true, timeout: 5000, maxBuffer: 32 * 1024, env: { ...process.env, DSH_PID: String(pid) } },
+      (error, stdout) => {
+        if (error) return resolve(null)
+        resolve(parsePdhMiB(stdout))
+      },
+    )
+  })
+}
+
+/** 按 PID 取运行中 llama-server 的真实显存（MiB）：先查 nvidia-smi 列表，取不到再惰性回落 PDH。 */
+export async function processMemoryMiBForPid(pid, processes, { force = false } = {}) {
+  const fromNvidia = gpuProcessMemoryMiB(pid, processes)
+  if (fromNvidia !== null) return fromNvidia
+  if (process.platform !== 'win32') return null
+  const num = Number(pid)
+  if (!Number.isInteger(num) || num <= 0) return null
+  const now = Date.now()
+  if (!force && pdhCache.pid === num && now - pdhCache.at < PDH_CACHE_MS) return pdhCache.value
+  const value = await queryPdhProcessMemoryMiB(num)
+  pdhCache = { pid: num, at: Date.now(), value }
+  return value
+}
+
 export function detectGpu({ force = false } = {}) {
   const now = Date.now()
   if (!force && cache.value !== undefined && now - cache.at < GPU_CACHE_MS) return Promise.resolve(cache.value)

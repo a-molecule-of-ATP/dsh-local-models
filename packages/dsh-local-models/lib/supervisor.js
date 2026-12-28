@@ -4,7 +4,7 @@ import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { rotateIfLarge } from './logrotate.js'
 import { parseLlamaServerLog, parseLlamaServerRuntime } from './gguf.js'
-import { detectGpuProcesses, gpuProcessMemoryMiB } from './gpu.js'
+import { detectGpuProcesses, processMemoryMiBForPid } from './gpu.js'
 import { logPath, stateDir } from './store.js'
 
 function freePort() {
@@ -243,7 +243,7 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
             }
           } else {
             const processes = await detectGpuProcesses({ force: true })
-            const measuredMiB = gpuProcessMemoryMiB(rt.pid, processes)
+            const measuredMiB = await processMemoryMiBForPid(rt.pid, processes, { force: true })
             if (measuredMiB !== null) {
               calibration = {
                 totalMiB: measuredMiB,
