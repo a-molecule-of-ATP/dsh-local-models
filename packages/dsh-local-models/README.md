@@ -177,7 +177,7 @@ node scripts/seed-dev-state.mjs --apply
 
 ## 模型库与导入（P0-2 后端）
 
-- **入口**：`lib/model-library.js`（Node 内置模块，无新依赖）。`inspectGgufFile(path, {mmprojPath?})` 校验 magic/version/分片完整性（`-00005-of-0000N.gguf`，从任一片可归并）；`importLocalGguf` / `importOllamaModel` 写入模型库并返回可直接 `validateModel` 的模型卡草稿。
+- **入口**：`lib/model-library.js`（门面 + 库目录列表/删除；Node 内置模块，无新依赖）。检视在 `model-inspect.js`（租约根目录、分片/mmproj 探测、`inspectGgufFile`），导入与传输在 `model-import.js`（Ollama 清单扫描、硬链接/复制、GGUF/Ollama 入库），门面重新导出原全部导出。`inspectGgufFile(path, {mmprojPath?})` 校验 magic/version/分片完整性（`-00005-of-0000N.gguf`，从任一片可归并）；`importLocalGguf` / `importOllamaModel` 写入模型库并返回可直接 `validateModel` 的模型卡草稿。
 - **能力推导**（`gguf.js` `deriveGgufCapabilities`）：读取 `general.architecture` / `context_length` / `tokenizer.chat_template` 等——R1 名称/架构 → `thinking: always`；模板/元数据出现 `enable_thinking` / `reasoning_content` / `thinking` → `toggle`；否则 `none`；`vision` 以提供有效 `mmproj` 为准；`clip.projector_type` 归档；`contextWindow = clamp(context_length, 2048, 32768)`，`maxTokens = min(4096, floor(ctx/4))`。
 - **Ollama 扫描**：只读 `~/.ollama/models/manifests/**`，按 `schemaVersion 2` 找 `…image.model`（必需）与 `…image.projector`（可选）层，blob 路径仅从清单重新解析且必须位于模型根目录内（不信任调用方传的 blob 路径）；不启动 Ollama、不调用其 API。`entry.id` 如 `qwen3.5-4b`，`ref = name:tag`。
 - **硬链接/复制**：`transferFile` 优先 `fs.link`（同盘零复制）；`EXDEV`（及 `EPERM`/`ENOTSUP`）回退流式复制并检查剩余空间；`transfer:'link'` 只链接、`transfer:'copy'` 只复制。`model.json` 记录 `source.kind`、`files`、`shard`、`capabilities`、`copied`。
