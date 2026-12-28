@@ -4,9 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { listEngineBackends } from './engine-plans.js'
 import { runtimeRoot } from './engine-install.js'
-import { budgetBasis, deriveGgufCapabilities, estimateModelVram, readGgufMetadata } from './gguf.js'
+import { budgetBasis, estimateModelVram, readGgufMetadata } from './gguf.js'
 import { detectGpu, gpuProcessMemoryMiB } from './gpu.js'
-import { chatTemplateFileExists } from './chat-template.js'
 import { readCatalog } from './catalog.js'
 import { ERROR_CODES, ERROR_TEMPLATES, localModelsError } from './error-codes.js'
 import {
@@ -59,8 +58,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
           return false
         }
       }
-      // 读取 GGUF 元数据里的原生上下文长度（如 qwen3.5-4b 的 262144）与模板工具声明能力，
-      // 仅用于界面标注/提示，不影响已保存配置。
+      // 读取 GGUF 元数据里的原生上下文长度（如 qwen3.5-4b 的 262144），仅用于界面标注，不影响配置。
       const ggufCapabilitiesOf = (model) => {
         try {
           if (typeof model.gguf !== 'string' || model.gguf.trim().length === 0) return null
@@ -69,7 +67,6 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
           const value = Number(meta?.contextLength)
           return {
             nativeContextLength: Number.isFinite(value) && value > 0 ? Math.trunc(value) : null,
-            nativeToolTemplate: deriveGgufCapabilities(meta).nativeToolTemplate,
           }
         } catch {
           return null
@@ -137,8 +134,6 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
             ...model,
             mmprojExists: fileExists(model.mmproj),
             nativeContextLength: caps ? caps.nativeContextLength : null,
-            nativeToolTemplate: caps ? caps.nativeToolTemplate : null,
-            chatTemplateFileExists: model.chatTemplateFile ? chatTemplateFileExists(model.chatTemplateFile) : null,
             budget,
             runtime,
           }

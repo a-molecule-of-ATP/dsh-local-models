@@ -200,7 +200,6 @@ function validateTarball(pkgName, tgzPath) {
   if (pkgName === 'dsh-local-models') {
     mandatory.push(
       'client.js',
-      'lib/chat-templates/deepseek-r1-0528-qwen3-8b-tools.jinja',
       'node_modules/@deepseek-ai/schemastery/package.json',
       'node_modules/@deepseek-ai/cosmokit/package.json',
       'node_modules/sharp/package.json',

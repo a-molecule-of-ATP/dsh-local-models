@@ -121,14 +121,6 @@ node scripts/seed-dev-state.mjs --apply
 - **手动压缩提示**：手动 `/compact` 会把整段会话重放给模型做摘要；当会话接近上下文窗口上限时剩余输出空间不足，即使压缩策略正确也会报「summarization truncated at the token cap」。请在占用明显低于窗口时手动压缩，或依赖自动压缩（R1 20K 约 12K 触发、4B/9B 32K 约 24K 触发）。
 - **HMR 兜底**：热重载旧实例未及注销时，插件会清理同 id 的残留定义后再注册（`globalThis[Symbol.for('dsh-local-models.preset-unregister')]` 保存当前 unregister）。
 
-## 聊天模板覆盖（opt-in，默认关闭）
-
-- **背景**：`DeepSeek-R1-0528-Qwen3-8B`（GGUF 与官方 HF `tokenizer_config.json` 均如此）内嵌 Jinja 模板有工具输出分支、但没有 `{% if tools %}` 声明块；llama.cpp 会告警 `Template supports tool calls but does not natively describe tools`，模型全程不发起真实 `tool_calls`，只在正文模拟。
-- **能力检测**：`lib/gguf.js` 的 `deriveGgufCapabilities` 输出只读 `nativeToolTemplate`；`/state` 随模型下发 `nativeToolTemplate` 与 `chatTemplateFileExists`。面板高级设置在 `nativeToolTemplate === false` 时提示并提供「填入 R1 工具模板补丁」快捷按钮。
-- **用法**：模型「高级模型设置 → 聊天模板覆盖」留空即用 GGUF 原模板；填 `builtin:r1-tool-calls` 启用随包发布的 `lib/chat-templates/deepseek-r1-0528-qwen3-8b-tools.jinja`（仅补齐 827 字符工具声明块，不改 GGUF、不动 `config.json`），也可填自定义 `.jinja` 文件完整路径。
-- **启动与校验**：`lib/store.js` 的 `validateModel` 仅在显式配置时保存 `chatTemplateFile`；`lib/supervisor.js` 在 `--jinja` 后追加 `--chat-template-file <解析路径>`，启动前校验文件存在，缺失直接报「找不到聊天模板文件」，不静默降级。
-- **实测**（引擎 b13526、R1-8B、隔离端口）：原模板 `tool_calls=[]` 且正文编造天气；补丁模板返回 `get_weather {"city": "北京"}`、`finish_reason=tool_calls`、无告警，工具结果→追问闭环与无工具时的思考链均正常。
-
 ## 面板与白名单
 
 - **布局**：页头 → 引擎状态卡（实时 GPU）→ 引擎与自动启动设置 → 本地模型 preset 卡（注册状态 / 自动切换说明）→ 横向模型条（点击切换）→ 选中模型详情（预算 / 上下文 / 高级设置 / 启停删）→ 全局设置 → 「允许的工具」「保留的说明段」→ 底部操作条。

@@ -2,7 +2,6 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { assertChatTemplateFile, resolveChatTemplateFile } from './chat-template.js'
 import { rotateIfLarge } from './logrotate.js'
 import { parseLlamaServerLog, parseLlamaServerRuntime } from './gguf.js'
 import { detectGpuProcesses, gpuProcessMemoryMiB } from './gpu.js'
@@ -54,7 +53,6 @@ function killTree(pid) {
 }
 
 export function buildLaunchArgs(model, port, options = {}) {
-  const templateFile = resolveChatTemplateFile(model.chatTemplateFile, options.baseDir)
   const args = [
     '-m', model.gguf,
     ...(model.mmproj ? ['--mmproj', model.mmproj] : []),
@@ -80,7 +78,6 @@ export function buildLaunchArgs(model, port, options = {}) {
     '--host', '127.0.0.1',
     '--port', String(port),
     '--jinja',
-    ...(templateFile ? ['--chat-template-file', templateFile] : []),
     '--no-webui',
     '--metrics',
     ...(Array.isArray(model.extraArgs) ? model.extraArgs : []),
@@ -146,7 +143,6 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
     if (!fs.existsSync(enginePath)) throw new Error(`找不到 llama-server 引擎：${enginePath}`)
     if (!fs.existsSync(model.gguf)) throw new Error(`找不到模型文件：${model.gguf}`)
     if (model.mmproj && !fs.existsSync(model.mmproj)) throw new Error(`找不到视觉投影文件：${model.mmproj}`)
-    assertChatTemplateFile(model.chatTemplateFile)
 
     const port = await freePort()
     const dir = path.join(stateDir(), 'logs')

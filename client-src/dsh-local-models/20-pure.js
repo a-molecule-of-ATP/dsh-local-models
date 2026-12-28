@@ -355,9 +355,6 @@
         parallel: finiteNumber(source.parallel),
         imageMinTokens: finiteNumber(source.imageMinTokens),
         imageMaxTokens: finiteNumber(source.imageMaxTokens),
-        chatTemplateFile: asString(source.chatTemplateFile),
-        chatTemplateFileExists: nullableBool(source.chatTemplateFileExists),
-        nativeToolTemplate: nullableBool(source.nativeToolTemplate),
         mmprojExists: nullableBool(source.mmprojExists),
         budget: source.budget && typeof source.budget === 'object' ? source.budget : null,
         runtime: {
@@ -545,7 +542,6 @@
         parallel: raw.parallel === undefined || raw.parallel === null ? '1' : String(raw.parallel),
         imageMinTokens: raw.imageMinTokens === undefined || raw.imageMinTokens === null ? '' : String(raw.imageMinTokens),
         imageMaxTokens: raw.imageMaxTokens === undefined || raw.imageMaxTokens === null ? '' : String(raw.imageMaxTokens),
-        chatTemplateFile: asString(raw.chatTemplateFile),
         extraArgs: Array.isArray(raw.extraArgs) ? raw.extraArgs.join('\n') : '',
       }
     }
@@ -566,7 +562,6 @@
         parallel: Number(form.parallel),
         imageMinTokens: form.imageMinTokens === '' ? null : Number(form.imageMinTokens),
         imageMaxTokens: form.imageMaxTokens === '' ? null : Number(form.imageMaxTokens),
-        chatTemplateFile: String(form.chatTemplateFile || '').trim() || null,
         extraArgs: String(form.extraArgs || '').split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0),
       }
     }
