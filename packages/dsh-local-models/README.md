@@ -173,7 +173,7 @@ node scripts/seed-dev-state.mjs --apply
 - **状态与任务** `lib/engine-manager.js`：单任务互斥，`state.engine` 增加
   `managed: [{version, backend, dirName, dir, exePath, valid, installedAt}]`、`job: null | {id, state, version, backend, asset, received, total, completedBytes, totalBytes, percent, resumed, direct, via, dir, exePath, enginePath, error:{code,message}|null, startedAt, finishedAt}`、`backends: [...摘要]`。
   `state` 为 `checking / downloading / extracting / done / error / canceled`。安装成功仅当当前 `enginePath` 为空或文件不存在时自动写入托管 `llama-server.exe`（不覆盖用户已有有效引擎）；错误 code 如 `ENGINE_DISK_FULL / ENGINE_DOWNLOAD_FAILED / ENGINE_DOWNLOAD_CANCELED / ENGINE_ARCHIVE_HASH_MISMATCH / ENGINE_ARCHIVE_SIZE_MISMATCH / ENGINE_ARCHIVE_UNSAFE / ENGINE_INSTALL_INCOMPLETE`。
-- **面板入口待接**：UI 冻结期间未加按钮；接入设计见工作区 `UI未处理事项.md` §3（下载确认、进度、sha 校验、失败提示、引擎卡更新）。
+- **面板入口**：引擎卡已提供「下载引擎 / 查看下载进度」按钮与下载弹窗（后端选择、确认下载、进度、取消 / 重试、错误码提示）；安装完成后更新 `state.engine` 与引擎卡。
 
 ## 模型库与导入（P0-2 后端）
 
@@ -183,7 +183,7 @@ node scripts/seed-dev-state.mjs --apply
 - **硬链接/复制**：`transferFile` 优先 `fs.link`（同盘零复制）；`EXDEV`（及 `EPERM`/`ENOTSUP`）回退流式复制并检查剩余空间；`transfer:'link'` 只链接、`transfer:'copy'` 只复制。`model.json` 记录 `source.kind`、`files`、`shard`、`capabilities`、`copied`。
 - **容错**：id 自动 slug 并在冲突时 `-2`、`-3`…（显式给已存在 id 直接拒绝）；临时目录 `.tmp-*` 失败/重名时清理；`removeLibraryModel` 仅删 `models/<id>` 且拒绝越界、符号链接与非目录。
 - **自定义模型**：`validateModel` 新增可选 `profileId`（`vision-ocr` / `long-reason` / `text-code`）；`local-profile` 组件对静态 `DEFAULT_PROFILES` 未命中的 `local-native` 模型按 `config.json` 的 `profileId`（无则 `vision` / `thinking` 启发式，最后 `text-code`）解析，并应用该自定义模型自己的 `toolProfiles`。`client.js` 选中未知模型不再回退到 4B 的 whitelist 条目。
-- **UI 状态**：面板导入向导/新增入口尚未接（UI 冻结）；当前可通过 bridge 或后续 UI 调用。跨盘大文件复制为异步流式复制，暂未暴露 job 进度（同盘硬链接是即时的）。
+- **UI 状态**：面板导入向导已接入（GGUF / Ollama 三步骤：选择 → 检查能力与上下文 → 导入），引擎下载弹窗也已接入；跨盘大文件复制为异步流式复制，暂未暴露 job 进度（同盘硬链接是即时的）。
 
 ## 插件页 bridge
 
@@ -210,7 +210,7 @@ node scripts/seed-dev-state.mjs --apply
 
 - **插件页没有「本地模型」标签**：确认 `dsh.profile.bundles` 含 `dsh-local-models`，profile 目录执行过 `pnpm install`，并重启 DSH。
 - **启动报找不到引擎**：在标签页全局设置或 `config.json` 填写 `llama-server.exe` 绝对路径。
-- **CUDA 未生效**：优先用托管下载（`engine-install`，CUDA 13.5 自动包含主包 + cudart 并校验 sha256）；手动引擎请确认同时放了 `ggml-cuda.dll` 与 `cublas64_13.dll / cublasLt64_13.dll / cudart64_13.dll`。面板下载入口尚未接（UI 冻结），当前可经 bridge 或后续 UI 触发。
+- **CUDA 未生效**：优先用面板「下载引擎」走托管下载（`engine-install`，CUDA 13.5 自动包含主包 + cudart 并校验 sha256）；手动引擎请确认同时放了 `ggml-cuda.dll` 与 `cublas64_13.dll / cublasLt64_13.dll / cudart64_13.dll`。
 - **导入后模型 id 带 `-2`**：说明同 id 已在配置或模型库中存在；显式传 `id` 仍冲突会直接报错，不会覆盖已有模型或配置。
 - **模型启动了但请求失败**：查看标签页错误提示与 `logs/<id>.log`；确认端口为回环、模型文件存在、显存足够。
 - **图片被省略或提示 `[图片未附带]`**：查看 `[vision]` 日志中的失败原因（损坏字节、超像素上限或非 win32-x64 平台缺少对应 sharp 二进制）；当前会退化为文本占位，不会让整次对话失败。

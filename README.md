@@ -1,11 +1,24 @@
 # dsh-local-models
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-28）：单包双组件——`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。`npm run verify` 269/269。**
+> **当前状态（2026-12-28）：单包双组件——`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。`npm run verify` 24/24 测试文件通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)。
+
+**目录**
+
+- [单包双组件](#单包双组件)
+- [仓库结构](#仓库结构)
+- [当前能力](#当前能力)
+- [安装 / 开发步骤](#安装--开发步骤)
+- [vendored 依赖（需要提交）](#vendored-依赖需要提交)
+- [当前限制](#当前限制)
+- [贡献](#贡献)
+- [许可证](#许可证)
 
 ## 单包双组件
 
@@ -29,15 +42,16 @@ dsh-local-models/
 │  │  │                            gguf.js（门面：GGUF 解析 gguf-parse.js / 显存预算 vram-budget.js / 日志解析 server-log.js）/
 │  │  │                            gpu.js（nvidia-smi）/ whitelist.js（白名单默认值与校验）/ tool-dictionary.js（静态来源与中文词典）/
 │  │  │                            catalog.js（读取运行时清单并注解）/ logrotate.js（日志轮转）/
-│     │                            model-library.js（GGUF/Ollama 导入与模型库）/ engine-*.js（引擎托管下载安装）
-│     ├─ lib/profile/              精简层组件（`exports["./profile"]`）：index.js（工具集/说明段白名单、skill 与工作区指令过滤、catalog.json 采集）/
-│     │                            owner-discovery.js（从已安装插件源码 name 声明发现工具归属，缓存 owner-cache.json）
+│     │                            model-inspect.js（GGUF 检视：根目录/分片/mmproj 探测）/ model-import.js（Ollama 清单扫描、硬链接/复制与入库）/
+│     │                            model-library.js（模型库门面与目录管理）/ engine-*.js（引擎托管下载安装）
+│     ├─ lib/profile/              精简层组件（`exports["./profile"]`）：index.js（apply 装配、工具集/说明段白名单与消息过滤）/
+│     │                            collector.js（采集、映射、默认配置与白名单选择）/ owner-discovery.js（从已安装插件源码 name 声明发现工具归属，缓存 owner-cache.json）
 │     ├─ presets/                  精简层参考模板（profiles.default.yml + prompts/）
 │     ├─ client.js                 浏览器端「本地模型」标签页（**生成产物**，源在仓库根 client-src/dsh-local-models/）
 │     ├─ client.dev.html           旧静态预览壳（已改为迁移提示页，指向 docs/ui-preview-horizontal.html）
 │     ├─ locale/                   zh.json / en.json（插件清单标题与描述）
 │     ├─ test/                     verify.mjs + *.test.mjs（运行时 + 精简层全部测试；假 llama-server，不碰真实模型/端口/profile）
-│     ├─ node_modules/@deepseek-ai/  vendored 的 schemastery 与 cosmokit（需提交，见下文）
+│     ├─ node_modules/             vendored 依赖（@deepseek-ai/*、sharp 及 @img/* 等，需提交，见下文）
 │     ├─ cordis.patch.yml          `cordis:group` 聚合 local-models 与 local-profile 两个组件
 │     └─ README.md                 插件说明（设置页、精简层、bridge 路由、配置字段、启动参数、排障）
 ├─ client-src/dsh-local-models/    前端源码（按职责拆分的片段，manifest.json 定序；不进 npm 包）
@@ -50,9 +64,12 @@ dsh-local-models/
 ├─ dist/                           发布产物（*.tgz + SHA256SUMS，已 gitignore）
 ├─ docs/
 │  ├─ archive/                     历史文档（Phase 1 契约与报告，只读）
-│  └─ ui-preview-horizontal.html   2026-12-23 面板定稿视觉基准（静态 HTML）
+│  ├─ ui-preview-horizontal.html   2026-12-23 面板定稿视觉基准（静态 HTML）
+│  └─ ui-preview-v2.html / ui-preview-v3.html  早期界面视觉稿
 ├─ shared/                         预留：Node/浏览器共用纯函数（Phase 1 未使用，暂为空）
-├─ THIRD_PARTY_NOTICES.md          第三方声明（vendored schemastery / cosmokit）
+├─ THIRD_PARTY_NOTICES.md          第三方声明（vendored schemastery / cosmokit / sharp 及其依赖）
+├─ CONTRIBUTING.md                 贡献指南（开发约定、提交前检查、文档同步）
+├─ LICENSE                         MIT 许可证全文
 ├─ .gitignore
 └─ package.json                    npm workspaces 根；scripts：verify / build:client / watch:client / link-dev / seed-dev / release
 ```
@@ -64,7 +81,7 @@ dsh-local-models/
   详情卡包含显存预算条与建议、上下文 `-c`、可展开的高级模型设置、启动/停止/删除。
   下半部分是**勾选式白名单**：「允许的工具」「保留的说明段」两张卡，清单来自运行时采集的 `catalog.json`，
   按来源分组（原生 / 各第三方插件）、组头三态复选框、折叠、搜索、只看已勾选、按用途预设与用户自定义预设（保存 / 改名 / 删除，存 `config.json`）。
-  导入/新增模型的后端已提供（`models-scan-ollama` / `models-inspect` / `models-import`），**面板里还没有**导入向导、引擎下载按钮与模型下载入口（UI 冻结）。
+  面板已提供**导入向导**（本机 GGUF 与 mmproj、扫描本机 Ollama；步骤为选择 → 检查能力与上下文 → 导入）和**引擎下载弹窗**（选择后端、确认下载、进度 / 取消 / 重试、sha256 校验与错误码提示）；暂不提供从在线模型仓库直接下载模型的入口。
 - **显存预算**：按“没有本地模型运行时的空闲显存”估算（切换模型会先停旧再起新）——把本插件运行中模型的估算占用加回实时空闲值；
   引擎卡仍显示实时空闲。`budget` 同时返回 `basisFreeMiB` / `liveFreeMiB`。
 - **引擎 / 模型库**：状态目录为 `DSH_LOCAL_MODELS_STATE_DIR`，否则 `${DSH_HOME:-~/.dsh}/local-models`；导入的模型存 `<stateDir>/models/<id>/`（`model.gguf` 或分片原名、可选 `mmproj.gguf`、`model.json`），同盘默认硬链接、跨盘回退复制并检查剩余空间；支持本机 GGUF（含 `-00001-of-0000N` 分片）与扫描本机 Ollama（不启动 Ollama、不调用其 API）。
@@ -76,7 +93,7 @@ dsh-local-models/
 - **适配器 `local-native`**（显示名「本地模型（llama.cpp）」）：把模型登记进 DSH 模型列表，支持流式文本、
   思考模式（`toggle` / `always` / `none`）、工具调用、图片输入（`vision` 且带 mmproj 的模型）、
   `contextWindow` 与 `maxTokens`。开启「首条消息自动启动」时，对未启动的模型发消息会自动拉起引擎。
-- **HTTP bridge**：`/api/dsh-local-models/{state,start,stop,save-model,delete-model,save-settings,log-tail}`，
+- **HTTP bridge**：`/api/dsh-local-models/{state,start,stop,save-model,delete-model,save-settings,engine-install,engine-cancel,models-scan-ollama,models-inspect,models-import,log-tail}`，
   供「本地模型」标签页读写；只接受本机回环请求，全部 `POST` + JSON。路由表见
   [`packages/dsh-local-models/README.md`](packages/dsh-local-models/README.md)。
 - **精简层组件 `local-profile`**（`dsh-local-models/profile`，原 `dsh-local-profile` 包）：按模型写 `tools.restrict({ allow })` 白名单；`system-prompt/assemble` 用
@@ -86,7 +103,7 @@ dsh-local-models/
 
 ## 安装 / 开发步骤
 
-前置：Node.js >= 22、pnpm、DSH 桌面端（插件声明 `engines.dsh >= 0.3.0-rc.1 <0.5.0-0`）、
+前置：Node.js >= 20（插件 `package.json` 的 `engines.node`；开发验证使用 Node.js 22）、pnpm、DSH 桌面端（插件声明 `engines.dsh >= 0.3.0-rc.1 <0.5.0-0`）、
 `llama-server.exe` 可执行文件，以及自备的 GGUF 模型文件。
 
 ### 1. 链接到 DSH 桌面 profile
@@ -253,12 +270,12 @@ WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp
   并清掉 vendored 文件（已入库时可用 `git checkout -- packages/dsh-local-models/node_modules`
   恢复）。
 
-## 当前限制（Phase 1）
+## 当前限制
 
-- **不做导入向导 / 引擎下载 / 模型下载**：新增模型目前只能手改 `config.json` 或用
-  `scripts/seed-dev-state.mjs` 生成；界面支持修改 GGUF/mmproj 路径、上下文、输出上限、GPU 层数、
+- **不提供在线模型下载**：新增模型通过面板导入向导（本机 GGUF 或本机 Ollama）、手改 `config.json` 或用
+  `scripts/seed-dev-state.mjs` 生成；没有从 HuggingFace 等在线仓库直接下载模型的入口。界面支持修改 GGUF/mmproj 路径、上下文、输出上限、GPU 层数、
   Flash Attention、KV 类型、并行槽数、图片 token、思考模式与额外参数。
-- **不做模型元数据探测**：`contextWindow`、`maxTokens`、`vision`、`thinking` 都取自配置，不读 GGUF 头。
+- **元数据以导入探测与保存配置为准**：导入向导会先调用 `models-inspect` 读取 GGUF / Ollama 元数据并给出上下文、`thinking`、`vision` 等建议；保存后运行时按模型卡字段工作，不会在每次启动时重新读取 GGUF 头覆盖配置。
 - **仅本机可用**：bridge 只接受回环地址请求；无鉴权、无远程访问、无多用户隔离。
 - **进程生命周期简单**：运行时状态在内存里，重启 DSH 不会自动恢复上次运行的模型（需要在面板或对话里重新触发）；
   同一模型只保留一个运行实例；删除模型只删配置，不动磁盘上的 GGUF。
@@ -269,6 +286,10 @@ WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp
 - **精简层组件 `local-profile` 行为边界**：只控制工具集与说明段白名单、屏蔽 skill 目录与工作区指令注入，不注入自写提示词，也不改写 DSH 的工具 schema。
 - **`shared/` 为空**：Phase 1 的共享纯函数都放在 `packages/dsh-local-models/lib/` 内。
 
+## 贡献
+
+欢迎提 issue 与 PR。开发环境、vendored 依赖注意事项、提交前检查与文档同步约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ## 许可证
 
-本仓库代码为 MIT。第三方组件与运行时外部依赖见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+本仓库代码以 MIT 许可证发布，全文见 [LICENSE](LICENSE)。第三方组件与运行时外部依赖见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
