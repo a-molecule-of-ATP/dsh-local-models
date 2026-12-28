@@ -20,9 +20,23 @@ import {
 import { logPath, MODEL_ID_RE, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, validateModel } from './store.js'
 import { buildWhitelistModels, TOOL_PROFILE_MODELS } from './whitelist.js'
 
+// 切换模型前停掉其它运行/启动中的模型；仅依赖 supervisor，供 manager.start 与 adapter.ensureRunning 共用。
+export async function stopOtherModels(supervisor, exceptId) {
+  const runtimes = supervisor.listRuntime()
+  for (const [id, rt] of Object.entries(runtimes)) {
+    if (id === exceptId) continue
+    if (rt.state === 'running' || rt.state === 'starting') {
+      await supervisor.stop(id)
+    }
+  }
+}
+
 export function createManager({ ctx, getConfig, log, supervisor, engineManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration }) {
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
+  const lastUsed = new Map()
   const manager = {
+    lastUsed,
+    touch: (id) => lastUsed.set(id, Date.now()),
     async getState(options = {}) {
       const cfg = getConfig()
       const runtimes = supervisor.listRuntime()
@@ -146,7 +160,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       }
       // 切换模型时先停掉其它运行中的模型，再按停完后的实时空闲显存校验；
       // 若顺序颠倒，运行中模型占用的显存会被算进「空闲不足」，导致连重启当前模型都被误拒。
-      await stopOtherModels(id)
+      await stopOtherModels(supervisor, id)
       const calibration = readCalibration()
       let estimate = estimateModelVram(model, await detectGpu({ force: true }), { calibration })
       if (estimate.fits === false) {

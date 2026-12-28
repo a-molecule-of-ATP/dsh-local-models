@@ -9,7 +9,7 @@ import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
 import { createEngineManager } from './engine-manager.js'
 import { configPath, loadConfig, normalizeConfig, saveConfig, stateDir } from './store.js'
-import { createManager } from './manager.js'
+import { createManager, stopOtherModels } from './manager.js'
 import { createPresetSync } from './preset-sync.js'
 
 export const name = 'dsh-local-models'
@@ -72,7 +72,6 @@ export function apply(ctx, config) {
     }
   }
   const supervisor = createSupervisor({ getEnginePath: () => getConfig().enginePath, onCalibration: saveCalibration })
-  const lastUsed = new Map()
   let disposed = false
 
   const engineManager = createEngineManager({
@@ -87,16 +86,6 @@ export function apply(ctx, config) {
   })
 
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
-
-  const stopOtherModels = async (exceptId) => {
-    const runtimes = supervisor.listRuntime()
-    for (const [id, rt] of Object.entries(runtimes)) {
-      if (id === exceptId) continue
-      if (rt.state === 'running' || rt.state === 'starting') {
-        await supervisor.stop(id)
-      }
-    }
-  }
 
   const presetSync = createPresetSync({ ctx, getConfig, log })
   const manager = createManager({
@@ -132,7 +121,7 @@ export function apply(ctx, config) {
     if (cfg.autoStartOnRequest === false) {
       throw new Error('模型未启动：请在插件页「本地模型」里点击启动，或开启「首条消息自动启动」')
     }
-    await stopOtherModels(id)
+    await stopOtherModels(supervisor, id)
     const started = await supervisor.start(model)
     return { port: started.port, contextWindow: started.contextWindow }
   }
@@ -148,7 +137,7 @@ export function apply(ctx, config) {
     listModels: () => getConfig().models,
     getModel: findModel,
     ensureRunning,
-    touch: (id) => lastUsed.set(id, Date.now()),
+    touch: manager.touch,
     attachments,
     log,
   })
@@ -244,7 +233,7 @@ export function apply(ctx, config) {
     for (const model of cfg.models) {
       const rt = supervisor.snapshot(model.id)
       if (rt.state !== 'running') continue
-      const since = lastUsed.get(model.id) ?? rt.startedAt ?? now
+      const since = manager.lastUsed.get(model.id) ?? rt.startedAt ?? now
       if (now - since >= cfg.idleMinutes * 60 * 1000) {
         void supervisor.stop(model.id).catch(() => {})
       }

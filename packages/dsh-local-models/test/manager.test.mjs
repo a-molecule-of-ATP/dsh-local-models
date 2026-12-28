@@ -176,6 +176,24 @@ test('createManager：start 前置校验缺失 mmproj 与未知 id；logTail 读
   }
 })
 
+test('createManager：start 切换模型时先停其它运行中的模型，再启动目标模型', async () => {
+  const m1 = { id: 'm1', name: 'Model 1', gguf: 'C:/fake/m1.gguf', contextWindow: 8192, maxTokens: 2048, vision: false, thinking: 'toggle', extraArgs: [] }
+  const m2 = { ...m1, id: 'm2', name: 'Model 2', gguf: 'C:/fake/m2.gguf' }
+  const env = setup({ models: [m1, m2] })
+  try {
+    env.runtimes.m1 = { state: 'running', pid: 4242, port: 18080, contextWindow: 8192 }
+    const rt = await env.manager.start('m2')
+    assert.equal(rt.state, 'running')
+    assert.equal(env.runtimes.m1.state, 'stopped')
+    assert.deepEqual(env.events.filter((e) => e[0] === 'stop' || e[0] === 'start'), [
+      ['stop', 'm1'],
+      ['start', 'm2'],
+    ])
+  } finally {
+    env.cleanup()
+  }
+})
+
 test('createManager：引擎任务、stop、inspect/import 前置校验均走注入依赖', async () => {
   const env = setup()
   try {
