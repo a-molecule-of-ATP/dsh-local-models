@@ -12,7 +12,7 @@ export const BUILTIN_CHAT_TEMPLATES = {
     id: 'builtin:r1-tool-calls',
     label: 'R1 工具调用模板补丁',
     file: 'chat-templates/deepseek-r1-0528-qwen3-8b-tools.jinja',
-    description: '补齐 DeepSeek-R1-0528-Qwen3-8B 内嵌模板缺失的 {% if tools %} 声明块，仅通过 --chat-template-file 覆盖，不改 GGUF。',
+    description: '补齐 DeepSeek-R1-0528-Qwen3-8B 内嵌模板缺失的 tools 声明块；用紧凑中文格式头避免与宿主英文工具协议叠加引发长思考，仅通过 --chat-template-file 覆盖，不改 GGUF。',
   },
 }
 

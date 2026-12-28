@@ -122,6 +122,11 @@ test('deriveGgufCapabilities.nativeToolTemplate：原 R1 模板缺 tools 声明�
   const patched = deriveGgufCapabilities({ architecture: 'qwen3', raw: { 'tokenizer.chat_template': patchedText } })
   assert.equal(patched.toolCall, true)
   assert.equal(patched.nativeToolTemplate, true)
+  // 紧凑中文格式头：保留调用标记与工具 JSON 渲染，不再叠加英文长协议（避免与宿主协议重复引发长思考）。
+  assert.match(patchedText, /工具调用格式：/)
+  assert.match(patchedText, /<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>/)
+  assert.match(patchedText, /tool \| tojson/)
+  assert.equal(patchedText.includes('You are a helpful assistant with tool calling capabilities'), false)
 
   const noTool = deriveGgufCapabilities({ architecture: 'llama', raw: {} })
   assert.equal(noTool.nativeToolTemplate, false)
