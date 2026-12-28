@@ -1738,7 +1738,7 @@
         const title = isTool ? '允许的工具' : '保留的说明段'
         const hintText = isTool
           ? '按模型限制可见工具；组头复选框可整组全选 / 清空；工具自带的说明段（单个或共享的 tool:* 段）会随勾选自动保留 / 撤回，不在说明段卡片里单独列出'
-          : '插件独立注册到系统提示词的说明段；取消勾选 = 置空文本撤回；点「预览」看采集到的原文；工具说明段（tool:*）已和工具绑定，不在本卡列出；顶部开关控制宿主注入的工作区指令（AGENTS.md）'
+          : '插件独立注册到系统提示词的说明段；取消勾选 = 置空文本撤回；点「预览」看采集到的原文；工具说明段（tool:*）已和工具绑定，不在本卡列出；底部开关控制宿主注入的工作区指令（AGENTS.md）'
         const instructionRow = isTool
           ? null
           : h(
@@ -1940,9 +1940,9 @@
           ),
           presetEditorNode,
           hintNode,
-          instructionRow,
           searchRow,
           groupNodes,
+          instructionRow ? h('div', { className: 'dsh-lm-instr-foot' }, instructionRow) : null,
         )
       }
 

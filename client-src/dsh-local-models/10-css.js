@@ -199,6 +199,7 @@
 .dsh-lm-sec-row { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-card-fill); min-width: 0; transition: background 140ms, border-color 140ms, box-shadow 140ms; }
 .dsh-lm-sec-row input { margin-top: 0; }
 .dsh-lm-instr-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-card-fill); font-size: 12px; cursor: pointer; user-select: none; transition: background 140ms, border-color 140ms, box-shadow 140ms; }
+.dsh-lm-instr-foot { border-top: 1px dashed var(--dsw-alias-border-l1); padding-top: 10px; }
 .dsh-lm-instr-row input { margin-top: 0; }
 .dsh-lm-instr-row:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-card-fill)); }
 .dsh-lm-instr-row.is-on { border-color: transparent; background: color-mix(in srgb, var(--dsw-alias-link) 9%, transparent); box-shadow: inset 2px 0 0 var(--dsw-alias-link); }
