@@ -1,15 +1,15 @@
 # 第三方声明（THIRD_PARTY_NOTICES）
 
 本仓库包含以下随源码内置（vendored）的第三方组件。它们原样取自 DeepSeek Harness（DSH）
-`0.3.0-rc.4` 发行包内的 `@deepseek-ai/*` 包，用于让 `dsh-local-models` 插件在 DSH 宿主之外
+`0.4.0-rc.1` 发行包内的 `@deepseek-ai/*` 包，用于让 `dsh-local-models` 插件在 DSH 宿主之外
 （例如 `npm run verify` 的离线/独立 Node 进程）也能解析到与宿主一致的 schema 校验实现。
 
 ## 内置组件清单
 
 | 组件 | 版本 | 上游来源 | 许可证 | 仓库内位置 |
 |---|---|---|---|---|
-| `@deepseek-ai/schemastery` | 3.19.0 | DSH `0.3.0-rc.4`（`deepseek-harness` 仓库 `vendor/schemastery`；作者 Shigma） | MIT | `packages/dsh-local-models/node_modules/@deepseek-ai/schemastery/` |
-| `@deepseek-ai/cosmokit` | 1.9.0 | DSH `0.3.0-rc.4`（`deepseek-harness` 仓库 `vendor/cosmokit`；作者 Shigma） | MIT | `packages/dsh-local-models/node_modules/@deepseek-ai/cosmokit/` |
+| `@deepseek-ai/schemastery` | 3.21.0 | DSH `0.4.0-rc.1`（`deepseek-harness` 仓库 `vendor/schemastery`；作者 Shigma） | MIT | `packages/dsh-local-models/node_modules/@deepseek-ai/schemastery/` |
+| `@deepseek-ai/cosmokit` | 1.11.0 | DSH `0.4.0-rc.1`（`deepseek-harness` 仓库 `vendor/cosmokit`；作者 Shigma） | MIT | `packages/dsh-local-models/node_modules/@deepseek-ai/cosmokit/` |
 
 说明：
 

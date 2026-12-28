@@ -86,7 +86,7 @@ dsh-local-models/
 
 ## 安装 / 开发步骤
 
-前置：Node.js >= 22、pnpm、DSH 桌面端（插件声明 `dsh.engines.dsh >= 0.3.0-rc.1`）、
+前置：Node.js >= 22、pnpm、DSH 桌面端（插件声明 `engines.dsh >= 0.3.0-rc.1 <0.5.0-0`）、
 `llama-server.exe` 可执行文件，以及自备的 GGUF 模型文件。
 
 ### 1. 链接到 DSH 桌面 profile
@@ -183,7 +183,7 @@ node scripts/release.mjs --out "<其他目录>" --apply # 输出到别处
 - 输出到 `dist/`（gitignored）：`dsh-local-models-<v>.tgz`、`SHA256SUMS`。
 - 校验白名单：只允许 `lib/`、`locale/`、`presets/`、`client.js`、`cordis.patch.yml`、`icon.svg`、`README.md` 等；
   `test/`、`scripts/`、`docs/` 或白名单外的 `node_modules` 一旦进了 tgz 立即失败。
-- `dsh-local-models` 的 `package.json` 把 `@deepseek-ai/schemastery@3.19.0`、`@deepseek-ai/cosmokit@1.9.0`
+- `dsh-local-models` 的 `package.json` 把 `@deepseek-ai/schemastery@3.21.0`、`@deepseek-ai/cosmokit@1.11.0`
   与 `sharp@0.35.6`（及 `@img/colour`、`@img/sharp-win32-x64`、`detect-libc`、`semver`）写在
   `dependencies` + `bundledDependencies` 里，tgz 自带这些 vendored 依赖，装到 profile 后可直接 import。
 - 安装快照到 profile（把 `link:` 切成 `file:` 的 tgz 解包副本，改仓库不再影响运行中的 DSH）：
@@ -240,7 +240,7 @@ npm run verify
 ## vendored 依赖（需要提交）
 
 `packages/dsh-local-models/node_modules/` 下的 `@deepseek-ai/schemastery`、`@deepseek-ai/cosmokit`
-（从 DSH 0.3.0-rc.4 原样复制，让插件在宿主之外也能解析同一套 schema 实现）与
+（从 DSH 0.4.0-rc.1 原样复制，让插件在宿主之外也能解析同一套 schema 实现）与
 `sharp@0.35.6` + `@img/colour` + `@img/sharp-win32-x64` + `detect-libc` + `semver`（视觉模型的
 WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp` 动态加载失败后降级为文本占位）。
 来源与许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)（同一份也在

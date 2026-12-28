@@ -28,6 +28,14 @@ test('cordis.patch.yml：cordis:group 聚合 local-models 与 local-profile 两�
   assert.match(patch, /^\s*-\s+id:\s*local-profile\s*\n\s*name:\s*dsh-local-models\/profile\s*$/m)
 })
 
+test('package.json 在顶层 engines.dsh 声明 DSH 兼容范围（0.3 / 0.4），不放在 dsh.engines', () => {
+  assert.equal(typeof pkg.engines?.dsh, 'string')
+  assert.match(pkg.engines.dsh, />=0\.3\.0-rc\.1/)
+  assert.match(pkg.engines.dsh, /<0\.5\.0-0/)
+  assert.equal(pkg.dsh?.engines, undefined)
+  assert.equal(typeof pkg.engines?.node, 'string')
+})
+
 test('两个组件入口各自导出 name / inject / apply，且互不覆盖', async () => {
   const runtime = await loadLib('index.js')
   const profile = await loadLib('profile/index.js')
