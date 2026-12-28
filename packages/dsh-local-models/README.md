@@ -149,7 +149,7 @@ node scripts/seed-dev-state.mjs --apply
 
 ## 精简层组件（local-profile）
 
-- **入口**：`package.json` 的 `exports["./profile"] → ./lib/profile/index.js`；`cordis.patch.yml` 用 `cordis:group` 聚合 `local-models`（`dsh-local-models`）与 `local-profile`（`dsh-local-models/profile`，`inject: [tools, systemPrompt, agents]`）。两组件可分别启停。
+- **入口**：`package.json` 的 `exports["./profile"] → ./lib/profile/index.js`（apply 装配；`collector.js` 放纯映射/采集/默认配置/白名单选择函数，并全部经 index 重新导出）；`cordis.patch.yml` 用 `cordis:group` 聚合 `local-models`（`dsh-local-models`）与 `local-profile`（`dsh-local-models/profile`，`inject: [tools, systemPrompt, agents]`）。两组件可分别启停。
 - **默认工具集**（`DEFAULT_PROFILES`，`tools.restrict({ allow })`；未命中原样放行）：
   | profile | 模型 | 允许工具 | 用途 |
   |---|---|---|---|
@@ -162,7 +162,7 @@ node scripts/seed-dev-state.mjs --apply
 - **清单采集**：把已安装/可见工具与说明段写入 `<stateDir>/catalog.json`（去抖 120ms、原子写）；写前由 `lib/profile/owner-discovery.js` 扫描 profile 已安装插件源码的 `name: '<tool>'` 声明，唯一命中写入 `ownerPackage`（缓存 `<stateDir>/owner-cache.json`）。
 - **面板覆盖**：`config.json` 的 `toolProfiles[模型 id]` 覆盖 `allow` / `keepMeta` / `agentInstructions`；优先级 `DEFAULT_PROFILES ← cordis.patch.yml config.profiles ← 面板 toolProfiles`；轮询 2s，签名变化才重装 `tools.restrict`。
 - **配置**（`cordis.patch.yml` 的 `local-profile.config`，可选）：`enabled` / `logPath` / `onUnmatched` / `profiles`；默认日志 `~/.dsh/local-llm/profile.log`（2 MiB 轮转）。参考模板：`presets/profiles.default.yml` 与 `presets/prompts/`。
-- **测试**：`test/profile.test.mjs`（27）、`test/profile-catalog.test.mjs`（6）、`test/profile-owner-discovery.test.mjs`（4）、`test/bundle.test.mjs`（3，单包双组件与 `cordis:group` 契约）。
+- **测试**：`test/profile.test.mjs`（27）、`test/profile-catalog.test.mjs`（6）、`test/profile-owner-discovery.test.mjs`（4）、`test/bundle.test.mjs`（4，单包双组件、`cordis:group` 与引擎版本契约）。
 
 ## 引擎托管下载（P0-1 后端）
 
