@@ -3,10 +3,12 @@
       const {
         closeImport, importOpen, wizard, patchWizard, scanOllama, inspectGguf, inspectOllama,
         runImport, toggleAutoMmproj, pickStep2Mmproj, finishImport, setImportOpen, setWizard,
+        importJob, importJobActive, cancelImport,
       } = props
       if (!importOpen || wizard === null) return null
       const w = wizard
       const busyWizard = w.importBusy === true || w.inspectBusy === true
+      const busyInspect = w.inspectBusy === true
       const closeWizard = closeImport
       const steps = h(
         'div',
@@ -352,13 +354,41 @@
                 ),
               )
             : null,
+          w.importBusy && importJob ? h(
+            'div',
+            { className: 'dsh-lm-modal-body-col', 'data-role': 'import-progress' },
+            h(
+              'div',
+              { className: 'dsh-lm-row' },
+              h('span', { className: 'dsh-lm-label' }, importJob.percent + '%'),
+              importJob.asset
+                ? h('span', { className: 'dsh-lm-muted dsh-lm-grow' }, '当前文件 ' + importJob.asset + ' · ' + formatBytes(importJob.received) + ' / ' + formatBytes(importJob.total))
+                : h('span', { className: 'dsh-lm-muted dsh-lm-grow' }, IMPORT_JOB_LABELS[importJob.state] || importJob.state),
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-track' },
+              h('div', { className: 'dsh-lm-fill', style: { width: importJob.percent + '%' } }),
+            ),
+            h(
+              'div',
+              { className: 'dsh-lm-muted' },
+              '阶段：' + (IMPORT_JOB_LABELS[importJob.state] || importJob.state) +
+                ' · 已完成 ' + formatBytes(importJob.completedBytes) + ' / ' + formatBytes(importJob.totalBytes),
+            ),
+          ) : null,
           w.error ? h('div', { className: 'dsh-lm-banner dsh-lm-banner-error', role: 'alert' }, w.error) : null,
           h(
             'div',
             { className: 'dsh-lm-foot' },
             h('span', { className: 'dsh-lm-grow' }),
             uiButton('上一步', () => patchWizard({ step: 1, error: null }), { disabled: busyWizard }),
-            uiButton(w.importBusy ? '导入中…' : '开始导入', runImport, { variant: 'primary', disabled: busyWizard }),
+            importJobActive
+              ? uiButton('取消导入', cancelImport, { variant: 'danger', disabled: busyInspect })
+              : null,
+            importJobActive
+              ? uiButton('导入中 ' + importJob.percent + '%', runImport, { variant: 'primary', disabled: true })
+              : uiButton('开始导入', runImport, { variant: 'primary', disabled: busyWizard }),
           ),
         )
       } else if (w.step === 3 && w.result) {
@@ -387,7 +417,7 @@
           className: 'dsh-lm-modal-mask',
           onClick: (event) => {
             if (event.target === event.currentTarget) {
-              if (!busyWizard) {
+              if (!busyInspect) {
                 setImportOpen(false)
                 setWizard(null)
               }
@@ -415,7 +445,7 @@
             h('button', {
               type: 'button',
               className: 'dsh-lm-btn sm',
-              disabled: busyWizard,
+              disabled: busyInspect,
               onClick: () => {
                 setImportOpen(false)
                 setWizard(null)

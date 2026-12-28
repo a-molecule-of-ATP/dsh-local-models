@@ -82,14 +82,30 @@ function ensureCopySpace(dest, bytes) {
   }
 }
 
-async function copyWithProgress(src, dest, onProgress) {
+function canceledError(signal) {
+  const error = new Error('导入已取消')
+  error.code = 'IMPORT_CANCELED'
+  if (signal && signal.reason !== undefined) {
+    try { error.cause = signal.reason } catch { /* ignore */ }
+  }
+  return error
+}
+
+async function copyWithProgress(src, dest, options = {}) {
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null
+  const signal = options.signal
   const stat = await fsp.stat(src)
   const total = stat.size
   ensureCopySpace(dest, total)
+  if (signal?.aborted) throw canceledError(signal)
   let copied = 0
   let lastReported = 0
   const meter = new Transform({
     transform(chunk, _encoding, callback) {
+      if (signal?.aborted) {
+        callback(canceledError(signal))
+        return
+      }
       copied += chunk.length
       if (onProgress && (copied === total || copied - lastReported >= 4 * 1024 * 1024)) {
         lastReported = copied
@@ -106,17 +122,25 @@ async function copyWithProgress(src, dest, onProgress) {
       callback(null, chunk)
     },
   })
-  await pipeline(fs.createReadStream(src), meter, fs.createWriteStream(dest, { flags: 'wx' }))
+  try {
+    await pipeline(fs.createReadStream(src), meter, fs.createWriteStream(dest, { flags: 'wx' }))
+  } finally {
+    if (signal?.aborted) {
+      try { await fsp.rm(dest, { force: true }) } catch { /* ignore */ }
+    }
+  }
 }
 
 /**
  * 优先硬链接；同盘/跨盘回退复制（EXDEV）。mode='copy' 永远复制，mode='link' 只硬链接。
  * 返回 { linked, copied }；linkImpl / copyImpl 仅用于单测注入。
+ * options.signal 为 AbortSignal 时透传给复制实现，取消会中止字节流并抛 code='IMPORT_CANCELED'。
  */
 export async function transferFile(src, dest, options = {}) {
   const mode = options.mode === 'copy' || options.mode === 'link' ? options.mode : 'auto'
   const linkImpl = typeof options.linkImpl === 'function' ? options.linkImpl : fsp.link
   const copyImpl = typeof options.copyImpl === 'function' ? options.copyImpl : copyWithProgress
+  if (options.signal?.aborted) throw canceledError(options.signal)
   if (mode !== 'copy') {
     try {
       await linkImpl(src, dest)
@@ -127,7 +151,7 @@ export async function transferFile(src, dest, options = {}) {
       if (code !== 'EXDEV' && code !== 'EPERM' && code !== 'ENOTSUP') throw error
     }
   }
-  await copyImpl(src, dest, { onProgress: options.onProgress })
+  await copyImpl(src, dest, { onProgress: options.onProgress, signal: options.signal })
   return { linked: false, copied: true }
 }
 
@@ -284,6 +308,7 @@ export async function importOllamaModel(entry, options = {}) {
       linkImpl: options.linkImpl,
       copyImpl: options.copyImpl,
       onProgress: options.onProgress,
+      signal: options.signal,
     })
     if (transferModel.copied) copied = true
     if (parsed.hasProjector) {
@@ -292,6 +317,7 @@ export async function importOllamaModel(entry, options = {}) {
         linkImpl: options.linkImpl,
         copyImpl: options.copyImpl,
         onProgress: options.onProgress,
+        signal: options.signal,
       })
       if (transferProj.copied) copied = true
     }
@@ -383,11 +409,13 @@ export async function importLocalGguf(input, options = {}) {
     }
     let copied = false
     for (const item of plan) {
+      if (options.signal?.aborted) throw canceledError(options.signal)
       const result = await transferFile(item.source, path.join(temp, item.name), {
         mode,
         linkImpl: options.linkImpl,
         copyImpl: options.copyImpl,
         onProgress: options.onProgress,
+        signal: options.signal,
       })
       if (result.copied) copied = true
     }

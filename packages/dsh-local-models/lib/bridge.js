@@ -105,6 +105,7 @@ export function createBridgeHandlers(manager) {
     'models-scan-ollama': async () => ({ ollama: await manager.scanOllamaModels() }),
     'models-inspect': async (payload) => ({ inspection: await manager.inspectModel(payload ?? {}) }),
     'models-import': async (payload) => manager.importModel(payload ?? {}),
+    'models-import-cancel': async () => ({ state: await manager.cancelImport() }),
     'save-settings': async (payload) => ({ state: await manager.saveSettings(payload ?? {}) }),
     'engine-install': async (payload) => {
       if (payload?.confirm !== true) throw new Error('下载引擎前需要用户确认（confirm: true）')

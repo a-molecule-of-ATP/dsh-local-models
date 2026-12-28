@@ -32,6 +32,7 @@
       const [advForms, setAdvForms] = React.useState({})
       const [unsavedPrompt, setUnsavedPrompt] = React.useState(null)
       const pendingActionRef = React.useRef(null)
+      const importHandledRef = React.useRef(null)
 
       const busyRef = React.useRef(null)
       const seqRef = React.useRef(0)
@@ -595,6 +596,7 @@
           inspection: null,
           form: null,
           importBusy: false,
+          importCtx: null,
           error: null,
           dropNote: null,
           autoNote: null,
@@ -606,7 +608,7 @@
       }
 
       const closeImport = () => {
-        if (wizard && (wizard.importBusy || wizard.inspectBusy)) return
+        if (wizard && wizard.inspectBusy === true) return
         setImportOpen(false)
         setWizard(null)
         setOpenMenu(null)
@@ -746,27 +748,74 @@
               name: name || undefined,
               profileId,
             }
-        patchWizard({ importBusy: true, error: null })
+        patchWizard({ importBusy: true, error: null, importCtx: ctxValue })
+        importHandledRef.current = null
         try {
           const payloadRes = await call('models-import', payload)
           if (!mountedRef.current) return
-          let state = payloadRes.state
-          let model = payloadRes.model
-          if (model && Number(model.contextWindow) !== ctxValue) {
-            const adjusted = { ...model, contextWindow: ctxValue }
-            const saved = await call('save-model', { model: adjusted })
-            if (saved && saved.state) state = saved.state
-            model = adjusted
+          const job = payloadRes && payloadRes.importJob
+          if (job && typeof job === 'object') {
+            setData((prev) => (prev && typeof prev === 'object' ? { ...prev, importJob: job } : prev))
           }
-          if (state && typeof state === 'object') setData(normalizeState(state))
-          const imported = payloadRes.imported && typeof payloadRes.imported === 'object'
-            ? payloadRes.imported
-            : { id, dir: '', copied: false, kind: insp.kind, name: name || id }
-          if (imported.id) setSelectedModelId(imported.id)
-          patchWizard({ importBusy: false, step: 3, result: imported, model })
         } catch (error) {
           if (!mountedRef.current) return
-          patchWizard({ importBusy: false, error: describeError(error) })
+          patchWizard({ importBusy: false, importCtx: undefined, error: describeError(error) })
+        }
+      }
+
+      // 轮询带回的导入任务终态收尾：done 进结果页（目标上下文不符时补一次 save-model），error/canceled 回填第二步。
+      React.useEffect(() => {
+        if (data === null) return
+        const job = data.importJob
+        if (!job) return
+        if (ACTIVE_IMPORT_JOB_STATES.indexOf(job.state) >= 0) {
+          importHandledRef.current = null
+          return
+        }
+        if (job.state !== 'done' && job.state !== 'error' && job.state !== 'canceled') return
+        if (importHandledRef.current === job.id) return
+        if (!wizard || wizard.importBusy !== true) return
+        importHandledRef.current = job.id
+
+        const finishImportJob = async () => {
+          if (job.state === 'done') {
+            const result = job.result && typeof job.result === 'object' ? job.result : {}
+            let model = result.model || null
+            const wantCtx = wizard.importCtx
+            if (model && wantCtx !== undefined && wantCtx !== null && Number(model.contextWindow) !== wantCtx) {
+              try {
+                const adjusted = { ...model, contextWindow: wantCtx }
+                const saved = await call('save-model', { model: adjusted })
+                if (saved && saved.state) setData(normalizeState(saved.state))
+                model = adjusted
+              } catch (error) {
+                // 上下文微调失败不阻断收尾，保留导入时的模型配置。
+              }
+            }
+            if (result.id) setSelectedModelId(result.id)
+            patchWizard({
+              importBusy: false,
+              importCtx: undefined,
+              step: 3,
+              result: { id: result.id || '', dir: result.dir || '', copied: result.copied === true, kind: result.kind, name: result.name },
+              model,
+            })
+          } else if (job.state === 'canceled') {
+            patchWizard({ importBusy: false, importCtx: undefined, step: 2, error: '导入已取消' })
+          } else {
+            const text = job.error && job.error.message ? job.error.message : '导入失败'
+            patchWizard({ importBusy: false, importCtx: undefined, step: 2, error: text })
+          }
+        }
+        finishImportJob()
+      }, [data, wizard])
+
+      const cancelImport = async () => {
+        try {
+          const res = await call('models-import-cancel', {})
+          if (res && res.state) setData(normalizeState(res.state))
+        } catch (error) {
+          patchWizard({ error: describeError(error) })
         }
       }
 
@@ -1125,9 +1174,13 @@
         engineJobActive, jobSpeed, setDownloadBackend, setDownloadOpen, startEngineInstall,
       })
 
+      const importJob = data === null ? null : data.importJob
+      const importJobActive = !!(importJob && ACTIVE_IMPORT_JOB_STATES.indexOf(importJob.state) >= 0)
+
       const importModal = renderImportWizard({
         closeImport, importOpen, wizard, patchWizard, scanOllama, inspectGguf, inspectOllama,
         runImport, toggleAutoMmproj, pickStep2Mmproj, finishImport, setImportOpen, setWizard,
+        importJob, importJobActive, cancelImport,
       })
 
       const deleteModal = renderDeleteModal({

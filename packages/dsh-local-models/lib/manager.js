@@ -9,13 +9,12 @@ import { detectGpu, gpuProcessMemoryMiB } from './gpu.js'
 import { readCatalog } from './catalog.js'
 import { ERROR_CODES, ERROR_TEMPLATES, localModelsError } from './error-codes.js'
 import {
-  importLocalGguf,
-  importOllamaModel,
   inspectGgufFile,
   isLibraryModelDir,
   removeLibraryModel,
   scanOllamaModels as scanOllamaLibrary,
 } from './model-library.js'
+import { createImportManager } from './import-manager.js'
 import { logPath, MODEL_ID_RE, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, validateModel } from './store.js'
 import { buildWhitelistModels, TOOL_PROFILE_MODELS } from './whitelist.js'
 
@@ -30,9 +29,16 @@ export async function stopOtherModels(supervisor, exceptId) {
   }
 }
 
-export function createManager({ ctx, getConfig, log, supervisor, engineManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration }) {
+export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration }) {
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
   const lastUsed = new Map()
+  let importManager = providedImportManager || null
+  const ensureImportManager = () => {
+    if (!importManager) {
+      importManager = createImportManager({ getConfig, log, saveModel: (model) => manager.saveModel(model) })
+    }
+    return importManager
+  }
   const manager = {
     lastUsed,
     touch: (id) => lastUsed.set(id, Date.now()),
@@ -89,6 +95,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
           job: engineManager.snapshot(),
           backends: listEngineBackends(),
         },
+        importJob: importManager ? importManager.snapshot() : null,
         gpu,
         preset: presetView(),
         idleMinutes: cfg.idleMinutes,
@@ -259,62 +266,13 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
     },
 
     async importModel(payload = {}) {
-      const input = payload && typeof payload === 'object' ? payload : {}
-      const kind = input.kind === 'ollama' ? 'ollama' : 'gguf'
-      const cfg = getConfig()
-      const takenIds = cfg.models.map((model) => model.id)
-      const copyRaw = input.copy !== undefined ? input.copy : input.transfer
-      const transfer = copyRaw === true || copyRaw === 'copy'
-        ? 'copy'
-        : copyRaw === 'link'
-          ? 'link'
-          : 'auto'
-      const common = {
-        id: typeof input.id === 'string' ? input.id.trim() : undefined,
-        name: typeof input.name === 'string' ? input.name.trim() : undefined,
-        profileId: input.profileId,
-        transfer,
-        takenIds,
-      }
-      let result
-      if (kind === 'ollama') {
-        let entry = input.entry && typeof input.entry === 'object' ? input.entry : null
-        if (!entry && typeof input.manifestPath === 'string' && input.manifestPath.trim()) entry = { manifestPath: input.manifestPath.trim() }
-        if (!entry) {
-          const wantedId = String(input.id ?? '').trim()
-          const hit = scanOllamaLibrary().models.find((item) => item.id === wantedId)
-          if (hit) entry = hit
-        }
-        if (!entry) throw new Error('缺少 Ollama 模型条目（先扫描并选择要导入的模型）')
-        result = await importOllamaModel(entry, common)
-      } else {
-        const modelPath = input.path ?? input.modelPath
-        if (typeof modelPath !== 'string' || modelPath.trim().length === 0) throw new Error('缺少 GGUF 文件路径')
-        result = await importLocalGguf({
-          modelPath,
-          mmprojPath: input.mmprojPath ?? null,
-          autoDetectMmproj: input.autoDetectMmproj !== false,
-        }, common)
-      }
-      try {
-        await this.saveModel(result.model)
-      } catch (error) {
-        try { if (isLibraryModelDir(result.model.gguf, result.id)) removeLibraryModel(result.id) } catch { /* best-effort rollback */ }
-        throw error
-      }
-      const state = await this.getState()
-      log(`model imported: ${result.id} (${kind}, copied=${result.copied === true})`)
-      return {
-        state,
-        model: result.model,
-        imported: {
-          id: result.id,
-          dir: result.dir,
-          copied: result.copied === true,
-          kind,
-          name: result.model.name,
-        },
-      }
+      const importJob = ensureImportManager().start(payload && typeof payload === 'object' ? payload : {})
+      return { importJob }
+    },
+
+    async cancelImport() {
+      ensureImportManager().cancel()
+      return this.getState()
     },
 
     async startEngineInstall(payload = {}) {

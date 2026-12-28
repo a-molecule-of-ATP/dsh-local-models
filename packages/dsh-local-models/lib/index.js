@@ -8,6 +8,7 @@ import { calibrationKey } from './gguf.js'
 import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
 import { createEngineManager } from './engine-manager.js'
+import { createImportManager } from './import-manager.js'
 import { configPath, loadConfig, normalizeConfig, saveConfig, stateDir } from './store.js'
 import { createManager, stopOtherModels } from './manager.js'
 import { createPresetSync } from './preset-sync.js'
@@ -85,6 +86,12 @@ export function apply(ctx, config) {
     },
   })
 
+  const importManager = createImportManager({
+    getConfig,
+    log,
+    saveModel: (model) => manager.saveModel(model),
+  })
+
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
 
   const presetSync = createPresetSync({ ctx, getConfig, log })
@@ -94,6 +101,7 @@ export function apply(ctx, config) {
     log,
     supervisor,
     engineManager,
+    importManager,
     presetView: presetSync.view,
     refreshPreset: presetSync.refresh,
     readCalibration,
@@ -247,6 +255,7 @@ export function apply(ctx, config) {
     log('dispose start')
     clearInterval(idleTimer)
     engineManager.dispose()
+    importManager.dispose()
     void supervisor.stopAll().catch(() => {})
     void presetSync.dispose().then(() => log('local preset released'))
     try {

@@ -79,6 +79,15 @@ const LOCAL_MODELS_MODULE = {
       canceled: '已取消',
     }
     const ACTIVE_JOB_STATES = ['checking', 'downloading', 'extracting']
+    const IMPORT_JOB_LABELS = {
+      preparing: '准备中',
+      copying: '复制文件',
+      saving: '写入模型库',
+      done: '导入完成',
+      error: '导入失败',
+      canceled: '已取消',
+    }
+    const ACTIVE_IMPORT_JOB_STATES = ['preparing', 'copying', 'saving']
 
     const RUNTIME_LABELS = {
       stopped: '已停止',

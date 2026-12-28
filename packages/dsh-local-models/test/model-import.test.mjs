@@ -45,6 +45,17 @@ function bootPlugin(initialConfig = {}, initialModels = []) {
   return { root, stateDir: path.join(root, 'state'), post: host.post, cleanup, routes: host.routes }
 }
 
+// models-import 现改为后台单任务：轮询 state.importJob 直到终态，返回最终快照。
+async function waitForImport(app) {
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const res = await app.post('state', {})
+    const job = res && res.state ? res.state.importJob : null
+    if (job && (job.state === 'done' || job.state === 'error' || job.state === 'canceled')) return job
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error('导入任务未在预期时间内结束')
+}
+
 test('models-import（GGUF）：入库、保存 config、自定义白名单可按模型保存；inspect 返回能力', async (t) => {
   const app = bootPlugin()
   t.after(app.cleanup)
@@ -53,7 +64,7 @@ test('models-import（GGUF）：入库、保存 config、自定义白名单可�
   const modelPath = writeGguf(path.join(dir, 'custom-vision.gguf'), qwenEntries())
   const mmprojPath = writeGguf(path.join(dir, 'custom-vision-mmproj.gguf'), mmprojEntries())
 
-  assert.equal(app.routes.length, 12)
+  assert.equal(app.routes.length, 13)
   const inspected = await app.post('models-inspect', { kind: 'gguf', path: modelPath, mmprojPath })
   assert.equal(inspected.ok, true)
   assert.equal(inspected.inspection.capabilities.vision, true)
@@ -66,18 +77,24 @@ test('models-import（GGUF）：入库、保存 config、自定义白名单可�
     kind: 'gguf', path: modelPath, mmprojPath, id: 'my-custom', name: '我的视觉模型', profileId: 'vision-ocr',
   })
   assert.equal(imported.ok, true, imported.error)
-  assert.equal(imported.imported.id, 'my-custom')
-  assert.equal(imported.imported.kind, 'gguf')
-  assert.equal(imported.model.id, 'my-custom')
-  assert.equal(imported.model.name, '我的视觉模型')
-  assert.equal(imported.model.profileId, 'vision-ocr')
-  assert.equal(imported.model.vision, true)
-  assert.equal(imported.model.thinking, 'toggle')
-  assert.equal(imported.model.contextWindow, 32768)
-  assert.equal(imported.model.maxTokens, 4096)
-  assert.equal(imported.state.models.some((m) => m.id === 'my-custom'), true)
-  assert.equal(imported.state.whitelist.models.some((m) => m.id === 'my-custom' && m.label === '我的视觉模型' && m.profileId === 'vision-ocr'), true)
-  assert.equal(fs.existsSync(imported.imported.dir), true)
+  assert.ok(['preparing', 'copying'].includes(imported.importJob.state))
+  assert.equal(imported.importJob.kind, 'gguf')
+  const job = await waitForImport(app)
+  assert.equal(job.state, 'done', job.error && job.error.message)
+  assert.equal(job.result.id, 'my-custom')
+  assert.equal(job.result.kind, 'gguf')
+  const model = job.result.model
+  assert.equal(model.id, 'my-custom')
+  assert.equal(model.name, '我的视觉模型')
+  assert.equal(model.profileId, 'vision-ocr')
+  assert.equal(model.vision, true)
+  assert.equal(model.thinking, 'toggle')
+  assert.equal(model.contextWindow, 32768)
+  assert.equal(model.maxTokens, 4096)
+  const stateAfter = await app.post('state', {})
+  assert.equal(stateAfter.state.models.some((m) => m.id === 'my-custom'), true)
+  assert.equal(stateAfter.state.whitelist.models.some((m) => m.id === 'my-custom' && m.label === '我的视觉模型' && m.profileId === 'vision-ocr'), true)
+  assert.equal(fs.existsSync(job.result.dir), true)
 
   // 自定义模型独立保存白名单，不触碰内置 3 个模型
   const saved = await app.post('save-settings', { toolProfiles: { 'my-custom': { allow: ['read', 'grep'], keepMeta: [] } } })
@@ -94,7 +111,7 @@ test('models-import（GGUF）：入库、保存 config、自定义白名单可�
   assert.equal(Array.isArray(scan.ollama.errors), true)
 
   // 删除：removeFiles 只删库内目录
-  const dirBefore = imported.imported.dir
+  const dirBefore = job.result.dir
   const deleted = await app.post('delete-model', { id: 'my-custom', removeFiles: true })
   assert.equal(deleted.ok, true, deleted.error)
   assert.equal(deleted.state.models.some((m) => m.id === 'my-custom'), false)
@@ -107,12 +124,15 @@ test('delete-model：外部 gguf 不删原文件；removeFiles 缺省不清理�
   const external = writeGguf(path.join(dir, 'external.gguf'), qwenEntries())
   const app = bootPlugin({}, [{ id: 'ext-model', name: 'Ext', gguf: external, contextWindow: 8192, maxTokens: 2048 }])
   t.after(app.cleanup)
-  const imported = await app.post('models-import', { kind: 'gguf', path: external, id: 'lib-keep' })
-  assert.equal(imported.ok, true, imported.error)
+  const started = await app.post('models-import', { kind: 'gguf', path: external, id: 'lib-keep' })
+  assert.equal(started.ok, true, started.error)
+  const job = await waitForImport(app)
+  assert.equal(job.state, 'done', job.error && job.error.message)
+  const dirPath = job.result.dir
 
   const kept = await app.post('delete-model', { id: 'lib-keep' })
   assert.equal(kept.ok, true)
-  assert.equal(fs.existsSync(imported.imported.dir), true, '未指定 removeFiles 不清理库文件')
+  assert.equal(fs.existsSync(dirPath), true, '未指定 removeFiles 不清理库文件')
 
   const removed = await app.post('delete-model', { id: 'ext-model', removeFiles: true })
   assert.equal(removed.ok, true)
@@ -120,5 +140,7 @@ test('delete-model：外部 gguf 不删原文件；removeFiles 缺省不清理�
   assert.equal(removed.state.models.some((m) => m.id === 'ext-model'), false)
 
   const badImport = await app.post('models-import', { kind: 'gguf', path: path.join(dir, 'missing.gguf') })
-  assert.equal(badImport.ok, false)
+  assert.equal(badImport.ok, true, badImport.error)
+  const badJob = await waitForImport(app)
+  assert.equal(badJob.state, 'error')
 })

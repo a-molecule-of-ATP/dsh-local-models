@@ -171,7 +171,11 @@ function makeStub(overrides = {}) {
     },
     async importModel(payload) {
       calls.push(['importModel', payload])
-      return { state: sampleState, model: { id: 'imported', name: 'Imported' }, imported: { id: 'imported', copied: false, kind: payload?.kind || 'gguf' } }
+      return { importJob: { id: 1, seq: 1, state: 'preparing', kind: payload?.kind || 'gguf', modelId: payload?.id || 'imported', result: null } }
+    },
+    async cancelImport() {
+      calls.push(['cancelImport'])
+      return sampleState
     },
     async saveSettings(patch) {
       calls.push(['saveSettings', patch])
@@ -203,6 +207,7 @@ test('createBridgeHandlers：路由集合与契约一致', () => {
     'engine-install',
     'log-tail',
     'models-import',
+    'models-import-cancel',
     'models-inspect',
     'models-scan-ollama',
     'save-model',
@@ -253,8 +258,10 @@ test('createBridgeHandlers：各路由成功返回契约规定的 data 形状', 
   assert.deepEqual(await handlers['models-inspect']({ kind: 'gguf', path: 'C:/m.gguf' }), { inspection: { kind: 'gguf', capabilities: { vision: false } } })
   assert.deepEqual(calls.at(-1), ['inspectModel', { kind: 'gguf', path: 'C:/m.gguf' }])
   const importPayload = { kind: 'gguf', path: 'C:/m.gguf', id: 'imported' }
-  assert.deepEqual(await handlers['models-import'](importPayload), { state: sampleState, model: { id: 'imported', name: 'Imported' }, imported: { id: 'imported', copied: false, kind: 'gguf' } })
+  assert.deepEqual(await handlers['models-import'](importPayload), { importJob: { id: 1, seq: 1, state: 'preparing', kind: 'gguf', modelId: 'imported', result: null } })
   assert.deepEqual(calls.at(-1), ['importModel', importPayload])
+  assert.deepEqual(await handlers['models-import-cancel']({}), { state: sampleState })
+  assert.deepEqual(calls.at(-1), ['cancelImport'])
 
   const patch = { enginePath: 'D:/engine/llama-server.exe', idleMinutes: 5, autoStartOnRequest: false }
   assert.deepEqual(await handlers['save-settings'](patch), { state: sampleState })
@@ -413,7 +420,7 @@ function rawRequest(port, { method = 'POST', path, headers = {}, body }) {
 test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正确', { skip: !createBridgeRoutes && '当前 lib/bridge.js 未导出 createBridgeRoutes' }, () => {
   const { manager } = makeStub()
   const routes = createBridgeRoutes(manager)
-  assert.equal(routes.length, 12)
+  assert.equal(routes.length, 13)
   for (const route of routes) {
     assert.equal(route.kind, 'exact')
     assert.equal(route.auth, 'anonymous')
@@ -426,6 +433,7 @@ test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正�
     'engine-install',
     'log-tail',
     'models-import',
+    'models-import-cancel',
     'models-inspect',
     'models-scan-ollama',
     'save-model',

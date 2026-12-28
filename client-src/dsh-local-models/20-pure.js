@@ -323,6 +323,35 @@
       }
     }
 
+    function normalizeImportJob(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+      const state = asString(raw.state)
+      if (!state) return null
+      const error = raw.error && typeof raw.error === 'object'
+        ? { code: asString(raw.error.code) || null, message: asString(raw.error.message) }
+        : null
+      return {
+        id: finiteNumber(raw.id),
+        seq: finiteNumber(raw.seq),
+        state,
+        kind: asString(raw.kind),
+        modelId: asString(raw.modelId),
+        name: asString(raw.name),
+        asset: raw.asset === null || raw.asset === undefined ? '' : asString(raw.asset),
+        received: finiteNumber(raw.received),
+        total: finiteNumber(raw.total),
+        completedBytes: finiteNumber(raw.completedBytes),
+        totalBytes: finiteNumber(raw.totalBytes),
+        percent: finiteNumber(raw.percent) === null ? 0 : Math.max(0, Math.min(100, finiteNumber(raw.percent))),
+        copied: raw.copied === true,
+        dir: asString(raw.dir),
+        result: raw.result && typeof raw.result === 'object' && !Array.isArray(raw.result) ? raw.result : null,
+        error,
+        startedAt: asString(raw.startedAt),
+        finishedAt: asString(raw.finishedAt),
+      }
+    }
+
     function makePresetId(prefix) {
       return prefix + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
     }
@@ -492,6 +521,7 @@
           ? source.toolProfiles
           : {},
         whitelist: source.whitelist === undefined ? EMPTY_WHITELIST : normalizeWhitelist(source.whitelist),
+        importJob: normalizeImportJob(source.importJob),
         gpu: source.gpu && typeof source.gpu === 'object'
           ? {
               name: asString(source.gpu.name),

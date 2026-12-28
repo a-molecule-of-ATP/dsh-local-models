@@ -441,6 +441,7 @@ function serializeState(db) {
     errorCodes: ERROR_CODES,
     errorTemplates: ERROR_TEMPLATES,
     engine: db.engine,
+    importJob: db.importJob ?? null,
     gpu: db.gpu,
     preset: db.preset || null,
     idleMinutes: db.idleMinutes,
@@ -500,6 +501,7 @@ function makeSandbox() {
     requires,
     failNext: null,
     rawStateBody: null,
+    importJobPhase: null,
     autoMmproj: null,
     autoMmprojCandidates: null,
     autoMmprojSkippedSymlinks: null,
@@ -713,12 +715,43 @@ function makeSandbox() {
         delete model.runtime
         delete model.budget
         db.models = db.models.filter((m) => m.id !== id).concat([{ ...model, runtime: stoppedRuntime(), budget: null }])
-        return respond({
-          ok: true,
-          state: clone(serializeState(db)),
-          model,
-          imported: { id, dir, copied: false, kind: body.kind || 'gguf', name: model.name },
-        })
+        const result = { id, dir, copied: false, kind: body.kind || 'gguf', name: model.name, model }
+        const phase = controls.importJobPhase || 'done'
+        if (phase === 'copying') {
+          db.importJob = {
+            id: 1, seq: 1, state: 'copying', kind: body.kind || 'gguf', modelId: id, name: model.name,
+            asset: 'model-00001-of-00004.gguf', received: 40, total: 100,
+            completedBytes: 400, totalBytes: 1000, percent: 40, copied: false, dir,
+            result: null, error: null,
+            startedAt: '2026-12-24T10:00:00.000Z', finishedAt: null,
+          }
+          return respond({ ok: true, importJob: clone(db.importJob) })
+        }
+        db.importJob = {
+          id: 1,
+          seq: 1,
+          state: 'done',
+          kind: body.kind || 'gguf',
+          modelId: id,
+          name: model.name,
+          asset: '',
+          received: 0,
+          total: 0,
+          completedBytes: 100,
+          totalBytes: 100,
+          percent: 100,
+          copied: false,
+          dir,
+          result,
+          error: null,
+          startedAt: '2026-12-24T10:00:00.000Z',
+          finishedAt: '2026-12-24T10:00:05.000Z',
+        }
+        return respond({ ok: true, importJob: clone(db.importJob) })
+      }
+      if (route === 'models-import-cancel') {
+        if (db.importJob) db.importJob = { ...db.importJob, state: 'canceled' }
+        return respond({ ok: true, state: clone(serializeState(db)) })
       }
       if (route === 'save-settings') {
         if (typeof body.idleMinutes === 'number') db.idleMinutes = body.idleMinutes
@@ -1808,6 +1841,7 @@ test('导入向导：GGUF 检查 → 修改上下文 → 导入并自动选中�
   await flush()
   buttonIn(dialog(), '开始导入').props.onClick()
   await flush()
+  await flush()
   const importReq = client.controls.requests.filter((req) => req.route === 'models-import').at(-1)
   assert.equal(importReq.body.kind, 'gguf')
   assert.equal(importReq.body.path, 'D:/models/demo-7b.gguf')
@@ -1854,9 +1888,48 @@ test('导入向导：GGUF 检查 → 修改上下文 → 导入并自动选中�
   assert.equal(ollamaImport.body.kind, 'ollama')
   assert.equal(ollamaImport.body.entry.id, 'qwen3.5-4b')
   assert.equal(ollamaImport.body.profileId, 'vision-ocr')
+  await flush()
   buttonIn(dialog(), '完成').props.onClick()
   await flush()
   assert.equal(findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard').length, 0)
+})
+
+test('跨盘导入进度：复制中显示百分比与取消入口，取消后回到确认页', async () => {
+  const client = await bootClient({ beforeLoad({ controls }) { controls.importJobPhase = 'copying' } })
+  const tree = () => client.tree()
+  const dialog = () => findAll(tree(), (n) => n.props && n.props['data-role'] === 'import-wizard')[0]
+
+  findAll(tree(), (n) => n.type === 'button' && n.props.className === 'dsh-lm-tile-add')[0].props.onClick()
+  await flush()
+  callChange(inputById(tree(), 'import-gguf-path'), 'D:/models/demo-7b.gguf')
+  await flush()
+  buttonIn(dialog(), '检查文件').props.onClick()
+  await flush()
+  buttonIn(dialog(), '开始导入').props.onClick()
+  await flush()
+  await flush()
+
+  // 复制中：进度区、百分比、当前文件与取消按钮可见，开始导入按钮转为禁用进度态
+  let dlg = dialog()
+  assert.ok(dlg, '导入进行中弹窗应保持打开')
+  assert.ok(findAll(dlg, (n) => n.props && n.props['data-role'] === 'import-progress').length, '应显示导入进度区')
+  assert.match(textOf(dlg), /40%/)
+  assert.match(textOf(dlg), /model-00001-of-00004\.gguf/)
+  assert.equal(findAll(dlg, (n) => n.type === 'button' && textOf(n) === '开始导入').length, 0, '复制中不应出现可点的开始导入')
+  const cancelBtn = buttonIn(dlg, '取消导入')
+  assert.ok(cancelBtn, '复制中应有取消导入按钮')
+
+  cancelBtn.props.onClick()
+  await flush()
+  await flush()
+
+  // 取消后回到第二步并提示，且只发一次取消请求
+  dlg = dialog()
+  assert.ok(dlg, '取消后弹窗仍在第二步')
+  assert.match(textOf(dlg), /导入已取消/)
+  assert.equal(findAll(dlg, (n) => n.props && n.props['data-role'] === 'import-progress').length, 0, '取消后进度区应消失')
+  assert.ok(findAll(dlg, (n) => n.type === 'button' && textOf(n) === '开始导入').length >= 1, '取消后应恢复开始导入按钮')
+  assert.equal(client.controls.requests.filter((r) => r.route === 'models-import-cancel').length, 1)
 })
 
 test('用途档位与模型文件路径不在面板露出；保存模型时保留原有值', async () => {
