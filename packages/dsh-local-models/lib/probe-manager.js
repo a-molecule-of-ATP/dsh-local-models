@@ -19,6 +19,48 @@ function measuredTotalFromCal(cal) {
 
 const TERMINAL = new Set(['done', 'error', 'canceled'])
 
+// 可用吞吐下限（token/s）。低于此值即便进程能起、显存没封顶，实际也慢到不可用（用户实测 24K 仅 5 token/s）。
+// 可通过 options.minTokensPerSec 覆盖。
+const DEFAULT_MIN_TOKENS_PER_SEC = 10
+
+// 真发一个短生成请求，测该档生成吞吐（token/s）。优先用 llama-server 自身上报的 timing，
+// 取不到再按返回文本粗估。拿不到端口/请求失败/超时返回 null（调用方保守跳过测速，不误杀）。
+async function defaultMeasureTokensPerSec(port, timeoutMs = 60000) {
+  if (!port) return null
+  const url = `http://127.0.0.1:${port}/completion`
+  const body = JSON.stringify({ prompt: 'Hello', n_predict: 32, temperature: 0, cache_prompt: false })
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const t0 = Date.now()
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      signal: controller.signal,
+    })
+    if (!res.ok) return null
+    const data = await res.json().catch(() => null)
+    if (!data || typeof data !== 'object') return null
+    const t = data.timing && typeof data.timing === 'object' ? data.timing : {}
+    const genMs = Number(t.predicted_ms)
+    const genTokens = Number(t.predicted)
+    if (Number.isFinite(genMs) && genMs > 0 && Number.isFinite(genTokens) && genTokens > 0) {
+      return (genTokens / genMs) * 1000
+    }
+    const txt = typeof data.content === 'string' ? data.content.trim() : ''
+    if (txt.length === 0) return null
+    const approxTokens = Math.max(1, Math.round(txt.split(/\s+/).length * 1.3))
+    const ms = Date.now() - t0
+    if (ms <= 0) return null
+    return (approxTokens / ms) * 1000
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * @param {object} options
  * @param {() => object} options.getConfig 读配置（定位模型）
@@ -43,6 +85,12 @@ export function createProbeManager(options = {}) {
   const saveProbeResult = typeof options.saveProbeResult === 'function' ? options.saveProbeResult : async () => {}
   const log = typeof options.log === 'function' ? options.log : () => {}
   const now = typeof options.now === 'function' ? options.now : () => new Date()
+  const minTokensPerSec = Number.isFinite(Number(options.minTokensPerSec)) && Number(options.minTokensPerSec) > 0
+    ? Number(options.minTokensPerSec)
+    : DEFAULT_MIN_TOKENS_PER_SEC
+  const measureTokensPerSec = typeof options.measureTokensPerSec === 'function'
+    ? options.measureTokensPerSec
+    : defaultMeasureTokensPerSec
 
   let job = null
   let canceled = false
@@ -51,11 +99,15 @@ export function createProbeManager(options = {}) {
   const isActive = () => job !== null && !TERMINAL.has(job.state)
   const snapshot = () => (job === null ? null : { ...job })
 
-  // 默认 probe：以候选 ctx 真起 llama-server。判据不只是「进程起来」——真溢出到 CPU 会让 token 慢到不可用。
-  // 但不能用 fitFailed：强制 -ngl 99 时 llama.cpp 每次启动都打印
+  // 每档实测吞吐（token/s），按 ctx 记录，供采集曲线点时带出。每次 run 开始清空。
+  const speedLog = new Map()
+
+  // 默认 probe：以候选 ctx 真起 llama-server。判据不只是「进程起来」——
+  // 真机证据：deepseek-r1-8b 在 24K 能起进程、显存也没封顶，实测却只有 5 token/s，根本不可用。
+  // 故可行性 = 进程能起 且 未部分 offload 到 CPU 且 实测吞吐不低于可用线。
+  // 注意不能用 fitFailed：强制 -ngl 99 时 llama.cpp 每次启动都打印
   // 「failed to fit params to free device memory … abort」（含义是「用户已指定 ngl，跳过自动回退」），
-  // 是噪声、恒为 true，用它会把所有档误判为装不下。真正代表层被挪到 CPU 的证据只有
-  // offloadedLayers < totalLayers（部分 offload）。起服后读该档 calibration，出现部分 offload 即判不可行。
+  // 是恒为 true 的噪声，用它会把所有档误判为装不下。
   async function defaultProbe(model, ctx) {
     const probeModel = { ...model, contextWindow: ctx }
     await stopOtherModels(supervisor, probeModel.id)
@@ -69,7 +121,17 @@ export function createProbeManager(options = {}) {
           const tot = Number(cal.totalLayers)
           if (Number.isFinite(off) && Number.isFinite(tot) && tot > 0 && off < tot) spilled = true
         }
-      } catch { /* 读不到 offload 证据时保守认为可行，不因此判失败 */ }
+      } catch { /* 读不到 offload 证据时不据此判失败 */ }
+      // 真发请求测吞吐：这是唯一能抓出「能起但慢到不可用」（WDDM 把 KV 搬进内存、日志无 offload 行）的判据。
+      if (!spilled) {
+        let port = null
+        try { port = (supervisor.snapshot && supervisor.snapshot(probeModel.id)?.port) ?? null } catch { port = null }
+        const tps = await measureTokensPerSec(port, ctx)
+        if (tps !== null && Number.isFinite(tps)) {
+          speedLog.set(ctx, Math.round(tps * 100) / 100)
+          if (tps < minTokensPerSec) spilled = true
+        }
+      }
       return !spilled
     } catch {
       return false
@@ -134,6 +196,7 @@ export function createProbeManager(options = {}) {
     }
 
     async function run() {
+      speedLog.clear()
       try {
         // 逐档 probe 会 supervisor.start；若目标已在运行会因端口占用/已运行而失败，先停一次保证干净起点。
         try { await stopModel(id) } catch { /* ignore */ }
@@ -147,7 +210,12 @@ export function createProbeManager(options = {}) {
               try {
                 const cal = readCalibration()[calibrationKey({ ...model, contextWindow: ctx })]
                 const mi = measuredTotalFromCal(cal)
-                if (mi !== null) probePoints.push({ context: ctx, totalMiB: mi })
+                if (mi !== null) {
+                  const point = { context: ctx, totalMiB: mi }
+                  const tps = speedLog.get(ctx)
+                  if (tps !== undefined) point.tokensPerSec = tps
+                  probePoints.push(point)
+                }
               } catch { /* 采集是尽力而为，不影响主流程 */ }
             } else {
               failedContexts.push(ctx)

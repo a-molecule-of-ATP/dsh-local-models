@@ -221,3 +221,44 @@ test('probe 真 defaultProbe：fitFailed 恒真但层全驻 GPU 时仍判可行�
   assert.equal(end.bestContext, 81920, 'fitFailed 不得作为判据；81920 仍全驻 GPU 应为最高可行档')
   assert.ok(results[0].curve.pointCount >= 4, '未溢出的低档正常进曲线')
 })
+
+// 关键回归 3：进程能起、显存没封顶、无 offload 行，但实测吞吐低于可用线（真机 24K 仅 5 token/s）。
+// 唯一能抓出这种"能起但慢到不可用"的判据是真发请求测 token/s，低于线即判不可行。
+test('probe 真 defaultProbe：吞吐低于可用线判不可行，推荐停在够快的最大档', async () => {
+  const clock = fakeClock()
+  const results = []
+  const model = { id: 'r1', contextWindow: 20480, nativeContextLength: 131072, kvType: 'q8_0', parallel: 1, flashAttn: 'on', vision: 0, fitting: 0, ngl: 99, batchSize: 2048, ubatchSize: 512 }
+  const FAST_MAX = 16384 // 该档及以下够快；再大虽能起但 token/s 掉到可用线以下
+  const calTable = {}
+  for (const ctx of candidateTiers(131072)) {
+    // 全档都"看起来正常"：fitFailed 噪声、层全驻 GPU、无 offload——只有测速能区分快慢
+    calTable[calibrationKey({ ...model, contextWindow: ctx })] = {
+      totalMiB: calByCtx(ctx).totalMiB,
+      fitFailed: true,
+      offloadedLayers: 35,
+      totalLayers: 35,
+    }
+  }
+  const probeManager = createProbeManager({
+    now: clock.now,
+    findModel: () => model,
+    saveContext: async () => {},
+    readCalibration: () => calTable,
+    saveProbeResult: async (rec) => { results.push(rec) },
+    stopOtherModels: async () => {},
+    stopModel: async () => {},
+    minTokensPerSec: 10,
+    // 假 supervisor 暴露端口，测速按 ctx 返回：<=16384 给 28 token/s，更大给 5 token/s
+    supervisor: { start: async () => {}, stop: async () => {}, snapshot: () => ({ port: 9999 }) },
+    measureTokensPerSec: async (_port, ctx) => (ctx <= FAST_MAX ? 28 : 5),
+  })
+  probeManager.start({ id: 'r1' })
+  for (let i = 0; i < 160 && probeManager.isActive(); i++) await new Promise((r) => setImmediate(r))
+  const end = probeManager.snapshot()
+  assert.equal(end.state, 'done')
+  assert.equal(end.bestContext, FAST_MAX, '慢档不得进推荐，停在够快的最大档')
+  assert.equal(results[0].minInfeasibleContext > FAST_MAX, true, '慢档记为不可行下界')
+  const pts = results[0].curve.points
+  assert.ok(pts.every((p) => p.context <= FAST_MAX), `曲线只含够快档，实际 ${pts.map((p) => p.context).join(',')}`)
+  assert.ok(pts.some((p) => p.tokensPerSec === 28), '够快档固化实测 token/s')
+})

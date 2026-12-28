@@ -42,11 +42,13 @@ export function normalizeProbePoints(points) {
     const totalMiB = Number(p?.totalMiB)
     if (!Number.isFinite(context) || context <= 0) continue
     if (!Number.isFinite(totalMiB) || totalMiB <= 0) continue
-    byContext.set(context, totalMiB)
+    const point = { context, totalMiB }
+    // 透传该档实测吞吐（token/s），作为"能起但慢到不可用"的固化证据，供后续复用与展示。
+    const tps = Number(p?.tokensPerSec)
+    if (Number.isFinite(tps) && tps > 0) point.tokensPerSec = tps
+    byContext.set(context, point)
   }
-  return [...byContext.entries()]
-    .map(([context, totalMiB]) => ({ context, totalMiB }))
-    .sort((a, b) => a.context - b.context)
+  return [...byContext.values()].sort((a, b) => a.context - b.context)
 }
 
 /**
