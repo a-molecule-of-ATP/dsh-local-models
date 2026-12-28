@@ -465,6 +465,7 @@ function makeSandbox() {
   let confirmCalls = []
   let confirmResult = true
   let clockOffset = 0
+  const sessionStore = {}
   const db = {
     engine: {
       path: 'D:/llama-poc/engine/llama-server.exe',
@@ -499,6 +500,7 @@ function makeSandbox() {
     requests,
     violations,
     requires,
+    sessionStore,
     failNext: null,
     rawStateBody: null,
     importJobPhase: null,
@@ -527,6 +529,11 @@ function makeSandbox() {
     setTimeout,
     clearTimeout,
     AbortController,
+    sessionStorage: {
+      getItem(key) { return Object.prototype.hasOwnProperty.call(sessionStore, key) ? sessionStore[key] : null },
+      setItem(key, value) { sessionStore[key] = String(value) },
+      removeItem(key) { delete sessionStore[key] },
+    },
     document: {
       hidden: false,
       listeners: {},
@@ -1626,6 +1633,64 @@ test('说明段空文本：显示「本次为空」且不显示预览按钮；�
   assert.match(hint.props.title, /条件性/)
   const withText = sectionLabel(client.tree(), 'context:file-reference')
   assert.equal(findAll(withText, (n) => n.type === 'button' && textOf(n) === '预览').length, 1)
+})
+
+test('空态说明段：点击「本次为空」弹出空正文说明弹窗，可关闭', async () => {
+  const client = await bootClient({
+    beforeLoad: ({ controls }) => {
+      controls.db.catalog.sections.push({
+        name: 'plan:status',
+        zh: '计划状态',
+        sourceId: 'DSH 核心',
+        sourceLabel: 'DSH 官方（原生）',
+        kind: 'native',
+        chars: 0,
+        text: '',
+      })
+    },
+  })
+  const emptyBtn = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'empty-section')[0]
+  assert.ok(emptyBtn, '空说明段应为可点击按钮')
+  assert.match(emptyBtn.props['aria-label'], /为何本次为空/)
+  emptyBtn.props.onClick()
+  await flush()
+  const dialog = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'section-preview')[0]
+  assert.ok(dialog, '点击空态应弹出预览对话框')
+  assert.match(textOf(dialog), /plan:status/)
+  assert.match(textOf(dialog), /本次拼装没有正文/, '空态弹窗应给出空正文说明')
+  const closeBtn = findAll(dialog, (n) => n.type === 'button' && textOf(n) === '关闭')[0]
+  closeBtn.props.onClick()
+  await flush()
+  assert.equal(findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'section-preview').length, 0, '关闭后弹窗消失')
+})
+
+test('白名单分组折叠：写入 sessionStorage 并在重挂载后恢复，组头有 aria-label', async () => {
+  const groupNodes = (tree) => findAll(tree, (n) => n.props && typeof n.props['data-group'] === 'string')
+  const client = await bootClient()
+  const before = groupNodes(client.tree())
+  const target = before.find((g) => g.props.className.indexOf('is-collapsed') === -1)
+  assert.ok(target, '应存在一个默认展开的分组')
+  const gid = target.props['data-group']
+  const toggle = findAll(target, (n) => n.type === 'button' && n.props.className === 'dsh-lm-group-toggle')[0]
+  assert.ok(toggle, '组头应有折叠按钮')
+  assert.match(toggle.props['aria-label'], /收起分组：/, '展开态组头 aria-label 应为收起')
+  toggle.props.onClick()
+  await flush()
+  const after = groupNodes(client.tree()).find((g) => g.props['data-group'] === gid)
+  assert.match(after.props.className, /is-collapsed/, '点击后该分组应折叠')
+  const serialized = client.controls.sessionStore['dsh-lm:collapsed']
+  assert.ok(serialized, '折叠状态应写入 sessionStorage')
+  assert.equal(JSON.parse(serialized)[Object.keys(JSON.parse(serialized))[0]] !== undefined, true)
+
+  // 重挂载（同一会话 sessionStorage 已存在）：该分组应恢复为折叠
+  const restored = await bootClient({
+    beforeLoad: ({ controls }) => {
+      controls.sessionStore['dsh-lm:collapsed'] = serialized
+    },
+  })
+  const restoredGroup = groupNodes(restored.tree()).find((g) => g.props['data-group'] === gid)
+  assert.ok(restoredGroup, '重挂载后仍应找到同分组')
+  assert.match(restoredGroup.props.className, /is-collapsed/, '重挂载后折叠状态应从 sessionStorage 恢复')
 })
 
 test('白名单面板：工作区指令注入（AGENTS.md）开关默认关，勾选保存 keep，恢复默认回 hide', async () => {

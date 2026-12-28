@@ -142,10 +142,14 @@
                 }, '预览')
               : item.missing
                 ? null
-                : h('span', {
+                : h('button', {
+                    type: 'button',
                     className: 'dsh-lm-sec-empty',
                     'data-empty-section': item.name,
+                    'data-role': 'empty-section',
                     title: '条件性 / 动态说明段：本次拼装时宿主未产出正文（例如未进入计划模式、未配置 MCP 服务器、对应工具未启用）',
+                    'aria-label': '查看说明段「' + item.name + '」为何本次为空',
+                    onClick: () => setPreviewSection({ name: item.name, zh: item.zh || '', chars: item.chars || 0, text: '', empty: true }),
                   }, '本次为空'),
           )
         }))
@@ -177,6 +181,7 @@
                 type: 'button',
                 className: 'dsh-lm-group-toggle',
                 'aria-expanded': !collapsedNow,
+                'aria-label': (collapsedNow ? '展开分组：' : '收起分组：') + group.sourceId,
                 title: group.sourceLabel || group.sourceId,
                 onClick: () => toggleGroup(group, index),
               },

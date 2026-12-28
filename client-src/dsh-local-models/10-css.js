@@ -210,7 +210,9 @@
 .dsh-lm-sec-label { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; cursor: pointer; }
 .dsh-lm-sec-preview { flex: none; font: inherit; font-size: 11px; line-height: 1.4; padding: 2px 8px; border-radius: 999px; cursor: pointer; color: var(--dsw-alias-label-secondary); background: transparent; border: 1px solid var(--dsw-alias-border-l2); }
 .dsh-lm-sec-preview:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-secondary); }
-.dsh-lm-sec-empty { flex: none; font-size: 10.5px; line-height: 1.4; padding: 2px 7px; border-radius: 999px; color: var(--dsw-alias-label-secondary); border: 1px dashed var(--dsw-alias-border-l2); white-space: nowrap; }
+.dsh-lm-sec-empty { flex: none; font: inherit; font-size: 10.5px; line-height: 1.4; padding: 2px 7px; border-radius: 999px; color: var(--dsw-alias-label-secondary); background: transparent; border: 1px dashed var(--dsw-alias-border-l2); white-space: nowrap; cursor: pointer; }
+.dsh-lm-sec-empty:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-secondary); }
+.dsh-lm-sec-preview:focus-visible, .dsh-lm-sec-empty:focus-visible, .dsh-lm-group-toggle:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: 2px; border-radius: 999px; }
 .dsh-lm-sec-row:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-card-fill)); }
 .dsh-lm-sec-row.is-on:hover { background: color-mix(in srgb, var(--dsw-alias-link) 11%, transparent); }
 .dsh-lm-sec-row code { font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }

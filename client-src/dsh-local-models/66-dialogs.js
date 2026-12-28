@@ -34,7 +34,9 @@
               ),
               previewSection.text
                 ? h('pre', { className: 'dsh-lm-modal-body' }, previewSection.text)
-                : h('div', { className: 'dsh-lm-modal-empty' }, '尚未采集到该说明段的原文：用本地模型发一条消息后，再点「刷新」采集。'),
+                : h('div', { className: 'dsh-lm-modal-empty' }, previewSection.empty
+                  ? '本次拼装没有正文：这是条件性 / 动态说明段，本次未进入对应场景（如计划模式、MCP 服务器、相关工具未启用），宿主没有产出内容。'
+                  : '尚未采集到该说明段的原文：用本地模型发一条消息后，再点「刷新」采集。'),
             ),
           )
     }

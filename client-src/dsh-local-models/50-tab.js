@@ -13,7 +13,13 @@
       const [toolQuery, setToolQuery] = React.useState('')
       const [sectionQuery, setSectionQuery] = React.useState('')
       const [onlyChecked, setOnlyChecked] = React.useState(false)
-      const [collapsed, setCollapsed] = React.useState({})
+      const COLLAPSED_KEY = 'dsh-lm:collapsed'
+      const [collapsed, setCollapsed] = React.useState(() => {
+        try { return JSON.parse(sessionStorage.getItem(COLLAPSED_KEY)) || {} } catch { return {} }
+      })
+      React.useEffect(() => {
+        try { sessionStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed)) } catch { /* ignore */ }
+      }, [collapsed])
       const [presetEditor, setPresetEditor] = React.useState(null)
       const [previewSection, setPreviewSection] = React.useState(null)
       const [engineDraft, setEngineDraft] = React.useState('')
