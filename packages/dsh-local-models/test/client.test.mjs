@@ -3113,6 +3113,41 @@ test('上下文悬停/拖动时显存预算条实时更新（固定槽位、静�
   assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note').length, 0)
 })
 
+test('free 未就绪时用总计显存框住上下文档位，不放开到无穷', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      const m = controls.db.models[0]
+      m.nativeContextLength = 262144
+      m.contextWindow = 20480
+      m.budget = {
+        ...m.budget,
+        weightsMiB: 5000,
+        kvMiB: 1440,
+        kvBytesPerToken: 73728,
+        runtimeMiB: 784,
+        safetyMiB: 655,
+        estimatedMiB: 7863,
+        freeMiB: null,
+        basisFreeMiB: null,
+        liveFreeMiB: null,
+        totalMiB: 8192,
+        fits: null,
+        strictFits: null,
+        toleranceMiB: 205,
+        fitContextWindow: null,
+        suggestedContextWindow: null,
+        running: false,
+      }
+    },
+  })
+  const detail = () => cardById(client.tree(), 'local-models-detail')
+  const input = () => inputById(client.tree(), 'local-models-ctx-qwen3.5-4b')
+  const tiers = String(input().props['data-tiers']).split(',').map(Number)
+  // 后端未下发 fit、free 尚未就绪：应以总计(8192)保守反推框住档位上限，而非放开到原生 262144/无穷
+  assert.ok(tiers[tiers.length - 1] <= 65536, '档位上限应被总计框住，而非无穷大，实际封顶 ' + tiers[tiers.length - 1])
+  assert.match(textOf(detail()), /推荐最大 24K/, '用总计反推的推荐最大应显示为 24K')
+})
+
 test('R1-8B + 8GB 场景：动态档位含 18K/20K/22K，推荐最大 20K，24K 标超限且不可直接启动', async () => {
   const client = await bootClient({
     beforeLoad({ controls }) {

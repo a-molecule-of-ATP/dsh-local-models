@@ -270,9 +270,11 @@ export function estimateModelVram(model, gpu = null, options = {}) {
   const headroomMiB = freeMiB === null ? null : freeMiB - estimatedMiB
 
   // 按当前 KV 单 token 成本反推可容纳上下文（向下对齐 1024；极小值退化为 256 对齐）。
+  // 未校准时扣掉一档估算容差：推荐值必须留出误差带，保证「用了推荐就一定不超」；
+  // 已校准 tolerance=0，按实测精度反推不回退。
   let fitContextWindow = null
   if (freeMiB !== null && effectiveKvBytesPerToken > 0) {
-    const availableBytes = Math.max(0, freeMiB - fixedMiB) * MIB
+    const availableBytes = Math.max(0, freeMiB - tolerance - fixedMiB) * MIB
     const rawTokens = Math.floor(availableBytes / effectiveKvBytesPerToken)
     const aligned = rawTokens >= FIT_ALIGN_TOKENS
       ? Math.floor(rawTokens / FIT_ALIGN_TOKENS) * FIT_ALIGN_TOKENS

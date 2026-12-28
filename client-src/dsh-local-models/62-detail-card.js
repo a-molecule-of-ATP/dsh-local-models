@@ -31,12 +31,14 @@
         if (!budgetInfo) return null
         const direct = finiteNumber(budgetInfo.fitContextWindow)
         if (direct !== null) return Math.max(0, Math.floor(Number(direct)))
-        const freeMiB = finiteNumber(budgetInfo.freeMiB)
         const weightsMiB = finiteNumber(budgetInfo.weightsMiB)
-        if (freeMiB === null || weightsMiB === null || kvPerToken === null) return null
+        if (weightsMiB === null || kvPerToken === null) return null
         const runtimeMiB = finiteNumber(budgetInfo.runtimeMiB) ?? 0
         const safetyMiB = finiteNumber(budgetInfo.safetyMiB) ?? 0
-        const availableMiB = freeMiB - weightsMiB - runtimeMiB - safetyMiB
+        // free 尚未就绪（强制重探测窗口）时以总计显存保守框住，避免档位瞬间放开到无穷再回落闪烁
+        const boundMiB = finiteNumber(budgetInfo.freeMiB) ?? finiteNumber(budgetInfo.totalMiB)
+        if (boundMiB === null) return null
+        const availableMiB = boundMiB - weightsMiB - runtimeMiB - safetyMiB
         if (availableMiB <= 0) return 0
         const maxTokens = Math.floor(availableMiB / kvPerToken)
         return Math.max(0, Math.min(CONTEXT_MAX, Math.floor(maxTokens / 1024) * 1024))

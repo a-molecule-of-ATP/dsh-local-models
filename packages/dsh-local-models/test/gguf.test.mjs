@@ -113,7 +113,7 @@ test('estimateModelVram：Qwen3.5 只算全注意力层 KV，固定开销含驱�
   assert.equal(budget.headroomMiB, 7043 - 2442)
   assert.equal(budget.confidence, 'high')
   assert.equal(budget.calibrated, false)
-  assert.equal(budget.fitContextWindow, 326656, '固定开销后反推 fit_max（1024 对齐）')
+  assert.equal(budget.fitContextWindow, 313344, '固定开销后再扣一档未校准容差反推 fit_max（1024 对齐）')
   assert.match(budget.architectureNote, /8 层占用 KV/)
   assert.equal(budget.hardware.backend, 'unknown')
   assert.equal(budget.hardware.deviceCount, 1)
@@ -154,7 +154,7 @@ test('estimateModelVram：非混合注意力模型使用全部层，超预算时
   assert.match(budget.note, /超出空闲显存/)
 })
 
-test('fit_max 反推：R1-8B + 8GB 场景 fit≈20K，24K 超限不可直接启动', (t) => {
+test('fit_max 反推：R1-8B + 8GB 未校准推荐留容差 fit≈17K，24K 超限不可直接启动', (t) => {
   const dir = tempDir(t)
   const gguf = path.join(dir, 'r1-8b.gguf')
   writeGguf(gguf, [
@@ -172,18 +172,22 @@ test('fit_max 反推：R1-8B + 8GB 场景 fit≈20K，24K 超限不可直接启�
   assert.equal(at20k.runtimeMiB, 224 + 560)
   assert.equal(at20k.kvMiB, 1440)
   assert.equal(at20k.fits, true)
-  assert.equal(at20k.fitContextWindow, 20480)
+  assert.equal(at20k.fitContextWindow, 17408)
   const at24k = estimateModelVram({ ...base, contextWindow: 24576 }, gpu)
   assert.equal(at24k.kvMiB, 1728)
   assert.equal(at24k.fits, false, '24K 超出可用显存，应被启动拦截')
   assert.equal(at24k.toleranceMiB, 205, '8GB 卡未校准容差 = round(8192*2.5%)')
   assert.equal(at24k.strictFits, false)
-  assert.equal(at24k.fitContextWindow, 20480)
-  assert.equal(at24k.suggestedContextWindow, 20480)
+  assert.equal(at24k.fitContextWindow, 17408)
+  assert.equal(at24k.suggestedContextWindow, 17408)
   const at22k = estimateModelVram({ ...base, contextWindow: 22528 }, gpu)
   assert.equal(at22k.strictFits, false)
   assert.equal(at22k.fits, true, '未校准容差内允许启动，但标为接近上限')
   assert.match(at22k.note, /未校准估算接近上限/)
+  // 采纳未校准推荐上下文后必须仍不超：反推已预留一档容差，空闲小幅波动也不会翻为超限
+  const atFit = estimateModelVram({ ...base, contextWindow: at20k.fitContextWindow }, gpu)
+  assert.equal(atFit.fits, true, '采纳推荐上下文后应仍判定可容纳')
+  assert.ok(atFit.headroomMiB >= atFit.toleranceMiB, '推荐值至少预留一档未校准容差，避免采纳后立即超限')
 })
 
 test('计算缓冲随 -np / FA / batch / ubatch 变化，并限制在 500–1000', () => {
