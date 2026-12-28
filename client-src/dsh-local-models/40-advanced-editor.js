@@ -173,7 +173,9 @@
                     : null,
                 )
               : null,
-            String(form.chatTemplateFile || '').trim().length > 0 && model.chatTemplateFileExists === false
+            String(form.chatTemplateFile || '').trim().length > 0 &&
+            model.chatTemplateFileExists === false &&
+            String(model.chatTemplateFile || '').trim() === String(form.chatTemplateFile || '').trim()
               ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'chat-template-missing' }, '所选聊天模板文件不存在；启动前需修正路径。')
               : null,
           ),

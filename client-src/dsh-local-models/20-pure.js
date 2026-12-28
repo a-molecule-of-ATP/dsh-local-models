@@ -97,6 +97,11 @@
       return typeof value === 'string' ? value : ''
     }
 
+    // 后端三态存在性字段：true=存在、false=不存在、null=未设置/未探测；不可把 null 折成 false。
+    function nullableBool(value) {
+      return value === true ? true : value === false ? false : null
+    }
+
     function sameSet(a, b) {
       const left = Array.isArray(a) ? a : []
       const right = Array.isArray(b) ? b : []
@@ -351,9 +356,9 @@
         imageMinTokens: finiteNumber(source.imageMinTokens),
         imageMaxTokens: finiteNumber(source.imageMaxTokens),
         chatTemplateFile: asString(source.chatTemplateFile),
-        chatTemplateFileExists: source.chatTemplateFileExists === undefined ? null : source.chatTemplateFileExists === true,
-        nativeToolTemplate: source.nativeToolTemplate === undefined ? null : source.nativeToolTemplate === true,
-        mmprojExists: source.mmprojExists === undefined ? null : source.mmprojExists === true,
+        chatTemplateFileExists: nullableBool(source.chatTemplateFileExists),
+        nativeToolTemplate: nullableBool(source.nativeToolTemplate),
+        mmprojExists: nullableBool(source.mmprojExists),
         budget: source.budget && typeof source.budget === 'object' ? source.budget : null,
         runtime: {
           state: typeof runtimeRaw.state === 'string' && runtimeRaw.state ? runtimeRaw.state : 'stopped',

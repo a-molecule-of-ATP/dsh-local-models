@@ -3058,6 +3058,28 @@ test('本地模型 preset 卡片：未注册时显示未注册与原因', async 
   assert.match(textOf(card), /未找到 agentPresets 服务/)
 })
 
+test('聊天模板存在性三态：null 不被折成 false，填入 builtin:r1-tool-calls 不误报路径不存在', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      const r1 = controls.db.models.find((m) => m.id === 'deepseek-r1-8b')
+      r1.nativeToolTemplate = false
+      r1.chatTemplateFileExists = null
+      r1.mmprojExists = null
+    },
+  })
+  const tile = findAll(client.tree(), (n) => n.type === 'button' && n.props['data-model-id'] === 'deepseek-r1-8b')[0]
+  tile.props.onClick()
+  await flush()
+  const adv = advancedEditor(client.tree())
+  assert.equal(adv.props.model.chatTemplateFileExists, null)
+  assert.equal(adv.props.model.nativeToolTemplate, false)
+  assert.equal(adv.props.model.mmprojExists, null)
+  const lane = mountAdvanced(client)
+  assert.equal(findAll(lane.tree(), (n) => n.props && n.props['data-role'] === 'chat-template-missing').length, 0)
+  lane.update({ form: { ...lane.props.form, chatTemplateFile: '  builtin:r1-tool-calls  ' } })
+  assert.equal(findAll(lane.tree(), (n) => n.props && n.props['data-role'] === 'chat-template-missing').length, 0)
+})
+
 test('聊天模板覆盖（opt-in）：高级设置提供输入与一键填入，保存提交 chatTemplateFile', async () => {
   const client = await bootClient({
     beforeLoad({ controls }) {
@@ -3081,8 +3103,10 @@ test('聊天模板覆盖（opt-in）：高级设置提供输入与一键填入�
   lane.update({ onChange: (next) => { filled = next } })
   buttonIn(lane.tree(), '填入 R1 工具模板补丁').props.onClick()
   assert.equal(filled.chatTemplateFile, 'builtin:r1-tool-calls')
-  lane.update({ form: { ...lane.props.form, chatTemplateFile: 'C:/missing.jinja' }, model: { ...lane.props.model, chatTemplateFileExists: false } })
+  lane.update({ form: { ...lane.props.form, chatTemplateFile: 'C:/missing.jinja' }, model: { ...lane.props.model, chatTemplateFile: 'C:/missing.jinja', chatTemplateFileExists: false } })
   assert.ok(findAll(lane.tree(), (n) => n.props && n.props['data-role'] === 'chat-template-missing').length > 0)
+  lane.update({ form: { ...lane.props.form, chatTemplateFile: 'builtin:r1-tool-calls' } })
+  assert.equal(findAll(lane.tree(), (n) => n.props && n.props['data-role'] === 'chat-template-missing').length, 0, '填入内置模板标识不应沿用旧路径的缺失提示')
   adv.props.onChange({ ...adv.props.form, chatTemplateFile: 'builtin:r1-tool-calls' })
   await flush()
   const next = advancedEditor(tree())
