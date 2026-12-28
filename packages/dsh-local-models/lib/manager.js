@@ -15,6 +15,7 @@ import {
   scanOllamaModels as scanOllamaLibrary,
 } from './model-library.js'
 import { createImportManager } from './import-manager.js'
+import { createProbeManager } from './probe-manager.js'
 import { logPath, MODEL_ID_RE, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, validateModel } from './store.js'
 import { buildWhitelistModels, TOOL_PROFILE_MODELS } from './whitelist.js'
 
@@ -39,6 +40,24 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
     }
     return importManager
   }
+  const probeManager = createProbeManager({
+    getConfig,
+    findModel,
+    supervisor,
+    stopOtherModels,
+    stopModel: (id) => supervisor.stop(id),
+    log,
+    saveContext: async ({ id, contextWindow }) => {
+      const cfg = getConfig()
+      const model = cfg.models.find((item) => item.id === id)
+      if (!model) return
+      model.contextWindow = Math.trunc(Number(contextWindow) || model.contextWindow)
+      saveConfig(cfg)
+      notifyModelsUpdated()
+      void refreshPreset()
+      log(`context probe saved: ${id} ctx=${model.contextWindow}`)
+    },
+  })
   const manager = {
     lastUsed,
     touch: (id) => lastUsed.set(id, Date.now()),
@@ -104,6 +123,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
           backends: listEngineBackends(),
         },
         importJob: importManager ? importManager.snapshot() : null,
+        probeJob: probeManager.snapshot(),
         gpu,
         preset: presetView(),
         idleMinutes: cfg.idleMinutes,
@@ -280,6 +300,27 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
 
     async cancelImport() {
       ensureImportManager().cancel()
+      return this.getState()
+    },
+
+    async startProbe(payload = {}) {
+      const id = String(payload?.id ?? '').trim()
+      const caps = (() => {
+        try {
+          const file = findModel(id)?.gguf
+          if (typeof file !== 'string' || file.trim().length === 0 || !fs.existsSync(file)) return null
+          const value = Number(readGgufMetadata(file)?.contextLength)
+          return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null
+        } catch {
+          return null
+        }
+      })()
+      const probeJob = probeManager.start({ id, nativeContext: caps })
+      return { probeJob }
+    },
+
+    async cancelProbe() {
+      probeManager.cancel()
       return this.getState()
     },
 

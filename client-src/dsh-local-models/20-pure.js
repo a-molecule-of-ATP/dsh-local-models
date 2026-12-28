@@ -352,6 +352,33 @@
       }
     }
 
+    function normalizeProbeJob(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+      const state = asString(raw.state)
+      if (!state) return null
+      const error = raw.error && typeof raw.error === 'object'
+        ? { code: asString(raw.error.code) || null, message: asString(raw.error.message) }
+        : null
+      const tiers = Array.isArray(raw.tiers)
+        ? raw.tiers.map((t) => finiteNumber(t)).filter((t) => t !== null)
+        : []
+      return {
+        id: finiteNumber(raw.id),
+        seq: finiteNumber(raw.seq),
+        state,
+        modelId: asString(raw.modelId),
+        tiers,
+        currentContext: finiteNumber(raw.currentContext),
+        bestContext: finiteNumber(raw.bestContext),
+        tested: finiteNumber(raw.tested) ?? 0,
+        total: finiteNumber(raw.total) ?? tiers.length,
+        steps: finiteNumber(raw.steps) ?? 0,
+        error,
+        startedAt: asString(raw.startedAt),
+        finishedAt: asString(raw.finishedAt),
+      }
+    }
+
     function makePresetId(prefix) {
       return prefix + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
     }
@@ -522,6 +549,7 @@
           : {},
         whitelist: source.whitelist === undefined ? EMPTY_WHITELIST : normalizeWhitelist(source.whitelist),
         importJob: normalizeImportJob(source.importJob),
+        probeJob: normalizeProbeJob(source.probeJob),
         gpu: source.gpu && typeof source.gpu === 'object'
           ? {
               name: asString(source.gpu.name),

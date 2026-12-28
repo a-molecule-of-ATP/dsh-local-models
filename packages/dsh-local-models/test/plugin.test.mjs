@@ -72,7 +72,7 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
     })
 
     const routes = host.routes
-    assert.equal(routes.length, 13, '应注册 13 条 bridge 路由')
+    assert.equal(routes.length, 15, '应注册 15 条 bridge 路由')
     for (const route of routes) {
       assert.equal(route.kind, 'exact')
       assert.equal(route.auth, 'anonymous')
@@ -86,6 +86,8 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
     assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/models-inspect'))
     assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/models-import'))
     assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/models-import-cancel'))
+    assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/models-probe'))
+    assert.ok(routes.some((route) => route.path === '/api/dsh-local-models/models-probe-cancel'))
   } finally {
     host.dispose()
     if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR

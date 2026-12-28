@@ -3,6 +3,7 @@
       const {
         model, advFormOf, busy, busyAny, ctxConfirmKey, ctxHotKey, dirtyKindsFor, drafts,
         onDelete, onSaveAdvanced, onSaveModel, onStart, onStop, openMenu,
+        probeJob, onProbeContext, cancelProbe,
         setAdvForms, setCtxConfirmKey, setCtxHotKey, setDrafts, setOpenMenu,
       } = props
       const runtime = model.runtime
@@ -141,6 +142,18 @@
       const setCtxHot = (hot) => {
         setCtxHotKey((prev) => (hot ? model.key : (prev === model.key ? null : prev)))
       }
+      const probeOwn = !!(probeJob && model.id && probeJob.modelId === model.id)
+      const probeActive = !!(probeOwn && ACTIVE_PROBE_JOB_STATES.indexOf(probeJob.state) >= 0)
+      const probeNotice = (() => {
+        if (!probeOwn || probeActive) return null
+        if (probeJob.state === 'canceled') return '实测已取消，可重新发起。'
+        if (probeJob.state === 'error') return '实测失败：' + ((probeJob.error && probeJob.error.message) || '未知错误')
+        if (probeJob.state === 'done') {
+          if (probeJob.bestContext === null) return (probeJob.error && probeJob.error.message) || '当前可用显存没有任何档位能装下，已停止回填。'
+          return '实测完成：可用最大上下文 ' + formatContext(probeJob.bestContext) + '，已回填本模型并保存。'
+        }
+        return null
+      })()
       const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
       const fitsFalse = !!(model.budget && model.budget.fits === false)
       const mmprojMissing = !!(model.vision === true && model.mmprojExists === false && model.raw && model.raw.mmproj)
@@ -291,6 +304,24 @@
                   : '按可用显存反推推荐最大 ' + formatContext(recommendedValue) + '（已含原生上限），点击填入（不会自动保存）',
               },
             ),
+            probeActive
+              ? uiButton(
+                  '实测中 ' + (probeJob.tested || 0) + '/' + (probeJob.total || probeJob.tiers.length),
+                  () => {},
+                  { small: true, disabled: true, title: '正在逐档真机起停 llama-server，求出绝不超预算的最大上下文' },
+                )
+              : uiButton(
+                  '一键实测',
+                  () => onProbeContext(model),
+                  {
+                    small: true,
+                    disabled: busyAny,
+                    title: '真实启动 llama-server 逐档二分，探出「真用了绝不超预算」的最大上下文并自动回填保存（会先停止运行中的模型）',
+                  },
+                ),
+            probeActive
+              ? uiButton('取消实测', () => cancelProbe(), { small: true, variant: 'danger', disabled: busyAny })
+              : null,
             changed ? h('span', { className: 'dsh-lm-ctx-dirty', 'data-role': 'ctx-dirty' }, '● 未保存改动') : null,
             changed
               ? uiButton(
@@ -434,6 +465,26 @@
               }),
             ),
           ),
+          probeOwn && probeActive
+            ? h(
+                'div',
+                { className: 'dsh-lm-ctx-preview', 'data-role': 'probe-progress', 'aria-live': 'polite' },
+                h(
+                  'div',
+                  { className: 'dsh-lm-row' },
+                  h('span', { className: 'dsh-lm-label' }, Math.round(((probeJob.tested || 0) / Math.max(1, probeJob.total || probeJob.tiers.length)) * 100) + '%'),
+                  h('span', { className: 'dsh-lm-muted dsh-lm-grow' }, probeJob.currentContext !== null ? '正在实测 ' + formatContext(probeJob.currentContext) + ' 档（' + (probeJob.tested || 0) + '/' + (probeJob.total || probeJob.tiers.length) + '）' : '准备实测…'),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-lm-track' },
+                  h('div', { className: 'dsh-lm-fill', style: { width: Math.round(((probeJob.tested || 0) / Math.max(1, probeJob.total || probeJob.tiers.length)) * 100) + '%' } }),
+                ),
+                probeJob.bestContext !== null ? h('div', { className: 'dsh-lm-muted' }, '已探明可用最大：' + formatContext(probeJob.bestContext)) : null,
+              )
+            : (probeOwn && probeNotice
+              ? h('div', { className: 'dsh-lm-ctx-preview', 'data-role': 'probe-notice', 'aria-live': 'polite' }, probeNotice)
+              : null),
           h(
             'div',
             { className: 'dsh-lm-muted dsh-lm-ctx-preview', 'aria-live': 'polite' },

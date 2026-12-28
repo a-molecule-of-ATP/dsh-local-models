@@ -442,6 +442,7 @@ function serializeState(db) {
     errorTemplates: ERROR_TEMPLATES,
     engine: db.engine,
     importJob: db.importJob ?? null,
+    probeJob: db.probeJob ?? null,
     gpu: db.gpu,
     preset: db.preset || null,
     idleMinutes: db.idleMinutes,
@@ -758,6 +759,19 @@ function makeSandbox() {
       }
       if (route === 'models-import-cancel') {
         if (db.importJob) db.importJob = { ...db.importJob, state: 'canceled' }
+        return respond({ ok: true, state: clone(serializeState(db)) })
+      }
+      if (route === 'models-probe') {
+        db.probeJob = {
+          id: 1, seq: 1, state: 'probing', modelId: String(body.id || ''),
+          tiers: [4096, 8192, 16384, 32768, 65536], currentContext: 32768, bestContext: 16384,
+          tested: 2, total: 5, steps: 2, error: null,
+          startedAt: '2026-12-24T10:00:00.000Z', finishedAt: null,
+        }
+        return respond({ ok: true, probeJob: clone(db.probeJob) })
+      }
+      if (route === 'models-probe-cancel') {
+        if (db.probeJob) db.probeJob = { ...db.probeJob, state: 'canceled', currentContext: null }
         return respond({ ok: true, state: clone(serializeState(db)) })
       }
       if (route === 'save-settings') {
@@ -1995,6 +2009,38 @@ test('跨盘导入进度：复制中显示百分比与取消入口，取消后�
   assert.equal(findAll(dlg, (n) => n.props && n.props['data-role'] === 'import-progress').length, 0, '取消后进度区应消失')
   assert.ok(findAll(dlg, (n) => n.type === 'button' && textOf(n) === '开始导入').length >= 1, '取消后应恢复开始导入按钮')
   assert.equal(client.controls.requests.filter((r) => r.route === 'models-import-cancel').length, 1)
+})
+
+test('一键实测：点击后显示二分进度，取消后转为已取消提示', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const detail = () => nodeById(tree(), 'local-models-detail')
+
+  buttonIn(detail(), '一键实测').props.onClick()
+  await flush()
+  await flush()
+
+  // 实测中：进度块可见，含百分比、当前档位与已探明最大，按钮转为禁用进度态并给出取消入口
+  let d = detail()
+  assert.ok(findAll(d, (n) => n.props && n.props['data-role'] === 'probe-progress').length, '应显示实测进度区')
+  assert.match(textOf(d), /40%/)
+  assert.match(textOf(d), /正在实测 32K 档/)
+  assert.match(textOf(d), /已探明可用最大：16K/)
+  assert.ok(buttonIn(d, '实测中 2/5'), '实测中应显示禁用进度按钮')
+  const cancelBtn = buttonIn(d, '取消实测')
+  assert.ok(cancelBtn, '实测中应有取消按钮')
+
+  cancelBtn.props.onClick()
+  await flush()
+  await flush()
+
+  // 取消后：进度区消失，转为已取消提示，且各只发一次请求
+  d = detail()
+  assert.equal(findAll(d, (n) => n.props && n.props['data-role'] === 'probe-progress').length, 0, '取消后进度区应消失')
+  assert.ok(findAll(d, (n) => n.props && n.props['data-role'] === 'probe-notice').length, '取消后应显示结果提示')
+  assert.match(textOf(d), /实测已取消/)
+  assert.equal(client.controls.requests.filter((r) => r.route === 'models-probe').length, 1)
+  assert.equal(client.controls.requests.filter((r) => r.route === 'models-probe-cancel').length, 1)
 })
 
 test('用途档位与模型文件路径不在面板露出；保存模型时保留原有值', async () => {

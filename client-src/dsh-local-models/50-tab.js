@@ -530,6 +530,32 @@
         return gguf.toLowerCase().indexOf('/local-models/models/' + id.toLowerCase() + '/') >= 0
       }
 
+      // 一键实测：真实起停 llama-server 二分求出「用了绝不超」的最大上下文。
+      // start 立即返回 probing 快照并后台跑；进度由面板每 POLL_MS 轮询 state 的 probeJob 带回，无需单独定时器。
+      const onProbeContext = (model) => {
+        if (!model.id) {
+          setMessage({ tone: 'error', text: '模型缺少 id，无法实测' })
+          return
+        }
+        runTask('probe:' + model.key, async () => {
+          const res = await call('models-probe', { id: model.id })
+          const job = res && res.probeJob
+          if (mountedRef.current && job && typeof job === 'object') {
+            setData((prev) => (prev && typeof prev === 'object' ? { ...prev, probeJob: job } : prev))
+          }
+          return { message: '开始实测：' + model.name + '（逐档真机验证，请稍候）' }
+        })
+      }
+
+      const cancelProbe = async () => {
+        try {
+          const res = await call('models-probe-cancel', {})
+          if (res && res.state) setData(normalizeState(res.state))
+        } catch (error) {
+          setMessage({ tone: 'error', text: describeError(error) })
+        }
+      }
+
       const onDelete = (model) => {
         if (busyRef.current !== null) return
         setDeleteFiles(false)
@@ -1133,6 +1159,7 @@
             model: selectedModel,
             advFormOf, busy, busyAny, ctxConfirmKey, ctxHotKey, dirtyKindsFor, drafts,
             onDelete, onSaveAdvanced, onSaveModel, onStart, onStop, openMenu,
+            probeJob: data === null ? null : data.probeJob, onProbeContext, cancelProbe,
             setAdvForms, setCtxConfirmKey, setCtxHotKey, setDrafts, setOpenMenu,
           })
         : null

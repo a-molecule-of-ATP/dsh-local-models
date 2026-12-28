@@ -89,6 +89,14 @@ const LOCAL_MODELS_MODULE = {
     }
     const ACTIVE_IMPORT_JOB_STATES = ['preparing', 'copying', 'saving']
 
+    const PROBE_JOB_LABELS = {
+      probing: '实测中',
+      done: '实测完成',
+      error: '实测失败',
+      canceled: '已取消',
+    }
+    const ACTIVE_PROBE_JOB_STATES = ['probing']
+
     const RUNTIME_LABELS = {
       stopped: '已停止',
       starting: '启动中',

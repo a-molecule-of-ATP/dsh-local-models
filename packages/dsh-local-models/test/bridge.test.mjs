@@ -177,6 +177,14 @@ function makeStub(overrides = {}) {
       calls.push(['cancelImport'])
       return sampleState
     },
+    async startProbe(payload) {
+      calls.push(['startProbe', payload])
+      return { probeJob: { id: 1, seq: 1, state: 'probing', modelId: payload?.id || 'r1', tiers: [20480], bestContext: null } }
+    },
+    async cancelProbe() {
+      calls.push(['cancelProbe'])
+      return sampleState
+    },
     async saveSettings(patch) {
       calls.push(['saveSettings', patch])
       return sampleState
@@ -209,6 +217,8 @@ test('createBridgeHandlers：路由集合与契约一致', () => {
     'models-import',
     'models-import-cancel',
     'models-inspect',
+    'models-probe',
+    'models-probe-cancel',
     'models-scan-ollama',
     'save-model',
     'save-settings',
@@ -420,7 +430,7 @@ function rawRequest(port, { method = 'POST', path, headers = {}, body }) {
 test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正确', { skip: !createBridgeRoutes && '当前 lib/bridge.js 未导出 createBridgeRoutes' }, () => {
   const { manager } = makeStub()
   const routes = createBridgeRoutes(manager)
-  assert.equal(routes.length, 13)
+  assert.equal(routes.length, 15)
   for (const route of routes) {
     assert.equal(route.kind, 'exact')
     assert.equal(route.auth, 'anonymous')
@@ -435,6 +445,8 @@ test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正�
     'models-import',
     'models-import-cancel',
     'models-inspect',
+    'models-probe',
+    'models-probe-cancel',
     'models-scan-ollama',
     'save-model',
     'save-settings',
