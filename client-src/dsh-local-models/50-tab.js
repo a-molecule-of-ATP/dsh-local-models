@@ -1,4 +1,7 @@
     // ── 主面板：引擎卡、模型条与详情、白名单、向导与弹窗
+    // 跨挂载记住上一次成功探测到的 GPU：面板刚打开或后端刚重启时，
+    // 首帧后端可能返回 gpu=null，此时先用它把上下文档位框住，避免预算瞬间放开到无穷再回落。
+    let lastGoodGpuCache = null
     function LocalModelsTab() {
       const [data, setData] = React.useState(null)
       const [loading, setLoading] = React.useState(true)
@@ -76,7 +79,13 @@
           errorTemplates = payload.state.errorTemplates && typeof payload.state.errorTemplates === 'object'
             ? payload.state.errorTemplates
             : {}
-          setData(normalizeState(payload.state))
+          const nextState = normalizeState(payload.state)
+          if (nextState.gpu && Number.isFinite(nextState.gpu.totalMiB) && nextState.gpu.totalMiB > 0) {
+            lastGoodGpuCache = nextState.gpu
+          } else if (!nextState.gpu && lastGoodGpuCache) {
+            nextState.gpu = { ...lastGoodGpuCache }
+          }
+          setData(nextState)
           setOffline(false)
           if (manual && !forceGpu) {
             setMessage({ tone: 'success', text: '已刷新状态（显存探测处于节流窗口内，沿用最近一次实时结果）' })

@@ -14,7 +14,7 @@ import {
   readGgufMetadata,
   wddmSafetyMiB,
 } from '../lib/gguf.js'
-import { gpuProcessMemoryMiB, parseGpuProcesses, parsePdhMiB } from '../lib/gpu.js'
+import { gpuProcessMemoryMiB, mergeStaleGpu, parseGpuProcesses, parsePdhMiB } from '../lib/gpu.js'
 
 const MIB = 1024 * 1024
 
@@ -350,4 +350,13 @@ test('budgetBasis：只取实时空闲，绝不把运行中模型估算占用再
   assert.equal(basis.gpu, gpu, '直接返回原 gpu，不改写空闲值')
   assert.equal(gpu.freeMiB, 5690)
   assert.deepEqual(budgetBasis(null, running), { gpu: null, basisFreeMiB: null, liveFreeMiB: null, runningFootprintMiB: 0 })
+})
+
+test('mergeStaleGpu：探测成功用新值，瞬时失败沿用上次并标 stale，无历史才返回 null', () => {
+  const lastGood = { name: 'RTX 5060 Laptop', totalMiB: 8151, freeMiB: 7899 }
+  const fresh = { name: 'RTX 5060 Laptop', totalMiB: 8151, freeMiB: 6010 }
+  assert.deepEqual(mergeStaleGpu(lastGood, fresh), { ...fresh, stale: false }, '探测成功直接采用新值')
+  assert.deepEqual(mergeStaleGpu(lastGood, null), { ...lastGood, stale: true }, '失败沿用上次成功值，避免投毒成 null')
+  assert.equal(mergeStaleGpu(null, null), null, '无任何历史才回落 null（真无卡机器）')
+  assert.equal(mergeStaleGpu(lastGood, fresh).stale, false, '成功帧不应带 stale 标记')
 })

@@ -4,6 +4,7 @@ const GPU_CACHE_MS = 5000
 const PROCESS_CACHE_MS = 2000
 let cache = { at: 0, value: undefined }
 let processCache = { at: 0, value: [] }
+let lastGoodGpu = null
 
 // 设备/显存抽象：保留 vendor / backend / unifiedMemory / devices / deviceCount / multiDevice 字段，
 // 便于后续接入 Vulkan、ROCm、Apple Metal 或核显共享内存；目前探测源为 nvidia-smi。
@@ -123,27 +124,41 @@ export async function processMemoryMiBForPid(pid, processes, { force = false } =
   return value
 }
 
+/**
+ * 探测结果合并：成功则返回新值（stale=false）；失败（fresh 为 null）但此前有成功值时，
+ * 沿用上次结果并标 stale=true，避免消费级 N 卡 nvidia-smi 偶发失败把 total/free 投毒成 null，
+ * 导致前端档位/推荐值瞬间放开到无穷再回落（切窗闪烁）。无任何历史时返回 null。
+ */
+export function mergeStaleGpu(lastGood, fresh) {
+  if (fresh) return { ...fresh, stale: false }
+  if (lastGood) return { ...lastGood, stale: true }
+  return null
+}
+
 export function detectGpu({ force = false } = {}) {
   const now = Date.now()
   if (!force && cache.value !== undefined && now - cache.at < GPU_CACHE_MS) return Promise.resolve(cache.value)
   const processesPromise = detectGpuProcesses({ force })
-  cache = { at: now, value: null }
+  // 保留上一次成功值，探测失败时回退，避免投毒成 null
+  const prevGood = lastGoodGpu
+  cache = { at: now, value: prevGood ?? null }
   return new Promise((resolve) => {
     execFile(
       'nvidia-smi',
       ['--query-gpu=name,memory.total,memory.free', '--format=csv,noheader,nounits'],
       { windowsHide: true, timeout: 4000, maxBuffer: 64 * 1024 },
       async (error, stdout) => {
+        const processes = await processesPromise
         if (error) {
-          await processesPromise
-          return resolve(null)
+          const fallback = mergeStaleGpu(prevGood, null)
+          cache = { at: Date.now(), value: fallback }
+          return resolve(fallback)
         }
         const gpu = adaptNvidia(stdout)
-        const processes = await processesPromise
-        if (!gpu) return resolve(null)
-        const value = { ...gpu, processes }
-        cache = { at: Date.now(), value }
-        resolve(value)
+        const merged = mergeStaleGpu(prevGood, gpu ? { ...gpu, processes } : null)
+        if (gpu) lastGoodGpu = { ...gpu, processes }
+        cache = { at: Date.now(), value: merged }
+        resolve(merged)
       },
     )
   })
