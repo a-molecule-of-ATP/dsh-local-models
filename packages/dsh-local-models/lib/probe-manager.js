@@ -89,11 +89,17 @@ export function createProbeManager(options = {}) {
           if (canceled) throw new Error('PROBE_CANCELED')
           if (job && job.id === seq) job = { ...job, currentContext: ctx }
           return probe(model, ctx).then((fits) => {
-            if (job && job.id === seq) job = { ...job, tested: (job.tested || 0) + 1, bestContext: fits ? (job.bestContext ?? ctx) : job.bestContext }
+            if (job && job.id === seq) {
+              // 新算法为"锚点+激进上探+收敛"，探测非升序；bestContext 须取历史最大可行档，不能停在首个成功档。
+              const nextBest = fits ? Math.max(job.bestContext || 0, ctx) : (job.bestContext || null)
+              job = { ...job, tested: (job.tested || 0) + 1, bestContext: nextBest === 0 ? null : nextBest }
+            }
             return fits
           })
         }, {
           isCancelled: () => canceled,
+          // 以模型当前上下文为保守估算种子：锚点取严格低于它的最高档（估算能装时的"低一档"）。
+          seedContext: Number.isFinite(Number(model.contextWindow)) && Number(model.contextWindow) > 0 ? Number(model.contextWindow) : null,
           onStep: (info) => { if (job && job.id === seq) log(`context probe step ${info.tested}/${info.total}: ctx=${info.context} fits=${info.fits}`) },
         })
         if (!job || job.id !== seq) return
