@@ -1,6 +1,6 @@
 # dsh-local-models
 
-DSH 本地模型运行时插件：管理 llama.cpp 引擎与本地 GGUF 模型，并以 `local-native` provider 接入 DSH 的对话链路。
+DSH 本地模型插件（单包双组件）：`local-models` 组件管理 llama.cpp 引擎与本地 GGUF 模型并以 `local-native` provider 接入 DSH 对话；`local-profile` 组件（`dsh-local-models/profile`，原 `dsh-local-profile` 包）按模型裁剪工具集与系统提示词、采集 `catalog.json`。
 
 ## 安装
 
@@ -17,7 +17,7 @@ node scripts/seed-dev-state.mjs --apply
 ## 数据与目录
 
 - 配置：`${DSH_HOME:-~/.dsh}/local-models/config.json`
-- 清单：`${DSH_HOME:-~/.dsh}/local-models/catalog.json`（由 `dsh-local-profile` 写入，面板读取）
+- 清单：`${DSH_HOME:-~/.dsh}/local-models/catalog.json`（由精简层组件 `local-profile` 写入，面板读取）
 - 日志：`${DSH_HOME:-~/.dsh}/local-models/logs/<id>.log`（启动前超 5 MiB 轮转）、`plugin.log`（超 2 MiB 轮转）
 - 模型库：`<stateDir>/models/<id>/`——单个模型为 `model.gguf`，分片保留原文件名（`*-00001-of-0000N.gguf` 等），可选 `mmproj.gguf`，并写 `model.json`（来源、能力、分片、是否复制）；同盘硬链接、跨盘回退复制（先检查剩余空间）
 - 托管引擎：`<stateDir>/runtime/<dirName>/`（如 `b13526-cuda13.5-x64`）；`.downloads/` 存 zip 与 `.part`（可续传），`.install.json` 为安装完成标记
@@ -58,7 +58,7 @@ node scripts/seed-dev-state.mjs --apply
 ```
 
 `toolProfiles` 是面板保存的按模型覆盖：`allow` 非空才生效（空数组保存等于删除覆盖、回退默认，面板禁止保存零工具）；
-`keepMeta` 显式给出数组即生效，`[]` 表示撤回全部独立说明段；`agentInstructions` 可选 `'keep' | 'hide'`，对应「保留的说明段」卡顶部的工作区指令注入开关（宿主 `@deepseek-ai/dsh-agent-instructions` 注入的 `AGENTS.md` 等 `agent-instructions` 消息，默认 `hide`）。工具名只做字符正则校验，不再限定 9 个名字；
+`keepMeta` 显式给出数组即生效，`[]` 表示撤回全部独立说明段；`agentInstructions` 可选 `'keep' | 'hide'`，对应「保留的说明段」卡底部的工作区指令注入开关（宿主 `@deepseek-ai/dsh-agent-instructions` 注入的 `AGENTS.md` 等 `agent-instructions` 消息，默认 `hide`）。工具名只做字符正则校验，不再限定 9 个名字；
 预设全局共享，每类最多 30 个、名称 1–32 字（同名保存覆盖）。
 
 字段规则：
@@ -132,7 +132,7 @@ node scripts/seed-dev-state.mjs --apply
 ## 面板与白名单
 
 - **布局**：页头 → 引擎状态卡（实时 GPU）→ 引擎与自动启动设置 → 本地模型 preset 卡（注册状态 / 自动切换说明）→ 横向模型条（点击切换）→ 选中模型详情（预算 / 上下文 / 高级设置 / 启停删）→ 全局设置 → 「允许的工具」「保留的说明段」→ 底部操作条。
-- **清单来源**：`state.whitelist.catalog` 读取自 `catalog.json` 并注解来源（`DSH 核心 · 原生内置` / 各插件）、中文释义；来源优先取 `lib/tool-dictionary.js` 的显式词典（`lib/whitelist.js` 转出同名分类函数，含人工中文简述）；词典未收录时，使用 `dsh-local-profile` 从已安装插件源码发现的 `ownerPackage`（插件包里唯一 `name: '<tool>'` 声明，`owner-cache.json` 缓存）归为「插件 · <包名>」；两者都没有才归「其他 / 未归类」。不按工具名前缀猜测，也不使用宿主 `guidance.section` 推断归属；简述回退宿主 `description` 首句（完整描述在 title 悬浮）。`node scripts/audit-catalog.mjs` 按同一标注逻辑审计未归类项；
+- **清单来源**：`state.whitelist.catalog` 读取自 `catalog.json` 并注解来源（`DSH 核心 · 原生内置` / 各插件）、中文释义；来源优先取 `lib/tool-dictionary.js` 的显式词典（`lib/whitelist.js` 转出同名分类函数，含人工中文简述）；词典未收录时，使用精简层组件 `lib/profile/owner-discovery.js` 从已安装插件源码发现的 `ownerPackage`（插件包里唯一 `name: '<tool>'` 声明，`owner-cache.json` 缓存）归为「插件 · <包名>」；两者都没有才归「其他 / 未归类」。不按工具名前缀猜测，也不使用宿主 `guidance.section` 推断归属；简述回退宿主 `description` 首句（完整描述在 title 悬浮）。`node scripts/audit-catalog.mjs` 按同一标注逻辑审计未归类项；
   `locked: true` 表示宿主自注册、`restrict` 拿不掉（如 `cua_run_code`），面板禁用勾选并标注「宿主自注册 · 不可移除」；
   说明：`whitelist.models` 按当前配置模型动态生成——三个内置 id 保持原默认值；自定义模型按 `profileId` 取 `vision-ocr` / `long-reason` / `text-code` 默认集（`validateModel` 缺省：`vision=true` → `vision-ocr`，否则 `text-code`，内置 R1 仍为 `long-reason`）；`toolProfiles` 按模型 id 保存。
   其余工具只以勾选表示是否启用（`visible` 是最近一次本地模型拼装的全局快照，可能来自另一个档位，不能当作「当前不可用」展示）。
@@ -142,10 +142,27 @@ node scripts/seed-dev-state.mjs --apply
   搜索按名称 / 中文 / 来源过滤并强制展开；工具卡额外有 `清空全部勾选`、`只看已勾选`；说明段两列紧凑网格并显示原文字数。
 - **预设**：工具卡与说明段卡各有一排用途预设（工具：日常对话 / 识图 OCR / 编程 / 网页调研 / 全部启用；说明段：仅元信息 / 元信息 + 工具说明 / 全部保留 / 全部撤回）。
   点 `+ 保存为预设` 把当前勾选存为用户预设（同名覆盖），用户预设可改名 / 删除；内置预设不可改，名称不可占用。预设只影响当前模型的草稿，保存白名单后才写入 `toolProfiles`。
-- **工作区指令注入开关**：`保留的说明段` 卡顶部新增「保留工作区指令注入」复选框（`data-role="agent-instructions-toggle"`），按模型保存 `agentInstructions: 'keep' | 'hide'`；默认不把宿主注入的 `~/.dsh/AGENTS.md` / 项目 `AGENTS.md`（`<system-reminder>` 消息）发给本地模型，勾选后保留，未保存改动同样计入白名单草稿拦截；
+- **工作区指令注入开关**：`保留的说明段` 卡底部新增「保留工作区指令注入」复选框（`data-role="agent-instructions-toggle"`），按模型保存 `agentInstructions: 'keep' | 'hide'`；默认不把宿主注入的 `~/.dsh/AGENTS.md` / 项目 `AGENTS.md`（`<system-reminder>` 消息）发给本地模型，勾选后保留，未保存改动同样计入白名单草稿拦截；
 - **草稿与保存**：各模型草稿互不影响；`保存白名单` 只提交当前模型的 `{ allow, keepMeta, agentInstructions }`（未改动、零工具时禁用，零工具时显示「至少保留一个工具」）；
-  `恢复默认` 发送 `{ toolProfiles: { [模型]: null } }` 删除覆盖；`刷新清单` 重新拉 `/state`。保存后 `dsh-local-profile` 在下个轮询周期热生效，无需重启 DSH。
+  `恢复默认` 发送 `{ toolProfiles: { [模型]: null } }` 删除覆盖；`刷新清单` 重新拉 `/state`。保存后 `local-profile` 组件在下个轮询周期热生效，无需重启 DSH。
 - **样式约束**：`client.js` 只注入 `.dsh-lm-*` 作用域 CSS，仅使用 12 个已核实的 `--dsw-alias-*` 令牌；禁用原生 `<select>/<option>`；内联 style 只用于预算条宽度百分比。
+
+## 精简层组件（local-profile）
+
+- **入口**：`package.json` 的 `exports["./profile"] → ./lib/profile/index.js`；`cordis.patch.yml` 用 `cordis:group` 聚合 `local-models`（`dsh-local-models`）与 `local-profile`（`dsh-local-models/profile`，`inject: [tools, systemPrompt, agents]`）。两组件可分别启停。
+- **默认工具集**（`DEFAULT_PROFILES`，`tools.restrict({ allow })`；未命中原样放行）：
+  | profile | 模型 | 允许工具 | 用途 |
+  |---|---|---|---|
+  | `vision-ocr` | `local-native/qwen3.5-4b` | `read_image`, `read`, `grep`, `glob`, `im_read`, `im_history` | 图片 OCR / 截图识别 |
+  | `long-reason` | `local-native/deepseek-r1-8b*` | `read`, `grep`, `glob`, `im_read`, `im_history`, `web_fetch`, `read_mcp_resource` | 长文压缩 / 摘要 |
+  | `text-code` | `local-native/qwen3.5-9b` | 上列 + `skill` | 中文与代码初筛 |
+  自定义 `local-native` 模型按 `config.json` 的 `profileId` 选模板（缺省 `vision` → `vision-ocr`、`thinking=always` → `long-reason`，否则 `text-code`）。
+- **白名单与拼装**：`system-prompt/assemble` 只保留 `keepMeta`（默认 `context:file-reference`）与白名单工具对应的 `tool:<name>` 段，并与 `context.toolStep.declarations` 取交集，其余段 `text: ''` 置空撤回（`complete:true` 跳过）；不注入任何自写提示词。
+- **消息过滤**（`agent/pre-step`，`{ global: true, prepend: true }`，先 `await next()` 再处理最终 `decision.messages`）：过滤 `skill-catalog` 与 `agent-instructions`（宿主 `@deepseek-ai/dsh-agent-instructions` 注入的 `AGENTS.md` 等，profile 显式 `agentInstructions: { mode: 'keep' }` 才保留）；`dropContexts` 默认 3 项。
+- **清单采集**：把已安装/可见工具与说明段写入 `<stateDir>/catalog.json`（去抖 120ms、原子写）；写前由 `lib/profile/owner-discovery.js` 扫描 profile 已安装插件源码的 `name: '<tool>'` 声明，唯一命中写入 `ownerPackage`（缓存 `<stateDir>/owner-cache.json`）。
+- **面板覆盖**：`config.json` 的 `toolProfiles[模型 id]` 覆盖 `allow` / `keepMeta` / `agentInstructions`；优先级 `DEFAULT_PROFILES ← cordis.patch.yml config.profiles ← 面板 toolProfiles`；轮询 2s，签名变化才重装 `tools.restrict`。
+- **配置**（`cordis.patch.yml` 的 `local-profile.config`，可选）：`enabled` / `logPath` / `onUnmatched` / `profiles`；默认日志 `~/.dsh/local-llm/profile.log`（2 MiB 轮转）。参考模板：`presets/profiles.default.yml` 与 `presets/prompts/`。
+- **测试**：`test/profile.test.mjs`（27）、`test/profile-catalog.test.mjs`（6）、`test/profile-owner-discovery.test.mjs`（4）、`test/bundle.test.mjs`（3，单包双组件与 `cordis:group` 契约）。
 
 ## 引擎托管下载（P0-1 后端）
 
@@ -165,7 +182,7 @@ node scripts/seed-dev-state.mjs --apply
 - **Ollama 扫描**：只读 `~/.ollama/models/manifests/**`，按 `schemaVersion 2` 找 `…image.model`（必需）与 `…image.projector`（可选）层，blob 路径仅从清单重新解析且必须位于模型根目录内（不信任调用方传的 blob 路径）；不启动 Ollama、不调用其 API。`entry.id` 如 `qwen3.5-4b`，`ref = name:tag`。
 - **硬链接/复制**：`transferFile` 优先 `fs.link`（同盘零复制）；`EXDEV`（及 `EPERM`/`ENOTSUP`）回退流式复制并检查剩余空间；`transfer:'link'` 只链接、`transfer:'copy'` 只复制。`model.json` 记录 `source.kind`、`files`、`shard`、`capabilities`、`copied`。
 - **容错**：id 自动 slug 并在冲突时 `-2`、`-3`…（显式给已存在 id 直接拒绝）；临时目录 `.tmp-*` 失败/重名时清理；`removeLibraryModel` 仅删 `models/<id>` 且拒绝越界、符号链接与非目录。
-- **自定义模型**：`validateModel` 新增可选 `profileId`（`vision-ocr` / `long-reason` / `text-code`）；`dsh-local-profile` 对静态 `DEFAULT_PROFILES` 未命中的 `local-native` 模型按 `config.json` 的 `profileId`（无则 `vision` / `thinking` 启发式，最后 `text-code`）解析，并应用该自定义模型自己的 `toolProfiles`。`client.js` 选中未知模型不再回退到 4B 的 whitelist 条目。
+- **自定义模型**：`validateModel` 新增可选 `profileId`（`vision-ocr` / `long-reason` / `text-code`）；`local-profile` 组件对静态 `DEFAULT_PROFILES` 未命中的 `local-native` 模型按 `config.json` 的 `profileId`（无则 `vision` / `thinking` 启发式，最后 `text-code`）解析，并应用该自定义模型自己的 `toolProfiles`。`client.js` 选中未知模型不再回退到 4B 的 whitelist 条目。
 - **UI 状态**：面板导入向导/新增入口尚未接（UI 冻结）；当前可通过 bridge 或后续 UI 调用。跨盘大文件复制为异步流式复制，暂未暴露 job 进度（同盘硬链接是即时的）。
 
 ## 插件页 bridge

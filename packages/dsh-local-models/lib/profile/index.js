@@ -4,7 +4,7 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { discoverToolOwners } from './owner-discovery.js'
 
-export const name = 'dsh-local-profile'
+export const name = 'local-profile'
 export const inject = ['tools', 'systemPrompt', 'agents']
 
 const LOG_MAX_BYTES = 2 * 1024 * 1024
@@ -278,7 +278,9 @@ function rotateIfNeeded(file) {
 export function apply(ctx, config = {}) {
   if (config.enabled === false) return
 
-  const logFile = expandHome(config.logPath || '~/.dsh/local-llm/profile.log')
+  const logFile = expandHome(config.logPath || (String(process.env.DSH_LOCAL_MODELS_STATE_DIR ?? '').trim()
+    ? path.join(stateDir(), 'profile.log')
+    : '~/.dsh/local-llm/profile.log'))
   const onUnmatched = config.onUnmatched === 'warn' ? 'warn' : 'pass'
   // 优先级：DEFAULT_PROFILES ← cordis.patch.yml 的 config.profiles ← 面板 toolProfiles 覆盖。
   // 面板改的是同一份 ~/.dsh/local-models/config.json，按 mtime 缓存，保存后下个轮询周期即生效。

@@ -20,14 +20,14 @@ function emptyCatalog() {
 let cache = { key: '', value: emptyCatalog() }
 
 /**
- * 读取由 dsh-local-profile 写出的 catalog.json，并补充来源、中文释义与 locked 标记。
+ * 读取由精简层组件 local-profile（lib/profile）写出的 catalog.json，并补充来源、中文释义与 locked 标记。
  * - installed：可用工具（全局清单 + 本地模型白名单内实际声明的工具）；visible：最近一次本地
  *   模型拼装实际下发的工具（全局快照，会随最近一次会话的档位变化，不用于展示“不可用”）。
  *   raw.locked === true —— 宿主 agent scope 自注册（如 cua_run_code / glob / grep / read），
  *   tools.restrict 拿不掉，UI 标为不可移除；由精简层按「本轮可见但不在 root 全局注册表」显式标记。
  * - 说明段只保留用户可控的独立段：跳过 complete 段（宿主重建，无法撤回）与全部 tool:*
  *   工具说明段（包括 tool:goal/tool:jobs/tool:pty 等共享段，它们跟随工具勾选自动保留/撤回，
- *   由 dsh-local-profile 按真实工具归属控制）。text 为最近一次拼装置空前的原文；chars 为
+ *   由 local-profile 组件按真实工具归属控制）。text 为最近一次拼装置空前的原文；chars 为
  *   原文字数；两者均为 0/空表示该条件性说明段本次未产出正文。
  */
 export function readCatalog() {

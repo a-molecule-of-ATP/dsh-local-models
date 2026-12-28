@@ -4,14 +4,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { discoverToolOwners, findProfileDirs, listPluginPackages } from '../lib/owner-discovery.js'
+import { discoverToolOwners, findProfileDirs, listPluginPackages } from '../lib/profile/owner-discovery.js'
 
 function makeProfile() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-owner-scan-'))
   const profile = path.join(home, 'profiles', 'desktop')
   const nm = path.join(profile, 'node_modules')
-  fs.mkdirSync(path.join(nm, 'dsh-local-profile'), { recursive: true })
-  fs.writeFileSync(path.join(nm, 'dsh-local-profile', 'package.json'), JSON.stringify({ name: 'dsh-local-profile', dsh: {} }))
+  fs.mkdirSync(path.join(nm, 'dsh-local-models'), { recursive: true })
+  fs.writeFileSync(path.join(nm, 'dsh-local-models', 'package.json'), JSON.stringify({ name: 'dsh-local-models', dsh: {} }))
   const writePlugin = (name, files) => {
     const dir = path.join(nm, ...name.split('/'))
     fs.mkdirSync(path.join(dir, 'lib'), { recursive: true })
@@ -30,7 +30,7 @@ function makeProfile() {
   return { home, profile }
 }
 
-test('findProfileDirs 只认安装了 dsh-local-profile 的 profile', () => {
+test('findProfileDirs 只认安装了 dsh-local-models 的 profile', () => {
   const { home } = makeProfile()
   const roots = findProfileDirs(path.join(home, 'profiles'))
   assert.equal(roots.length, 1)
@@ -77,5 +77,5 @@ test('listPluginPackages 忽略非插件包（无 dsh/cordis 字段）', () => {
   fs.mkdirSync(plain, { recursive: true })
   fs.writeFileSync(path.join(plain, 'package.json'), JSON.stringify({ name: 'plain-lib', version: '0.1.0' }))
   const names = listPluginPackages(profile).map((pkg) => pkg.name).sort()
-  assert.deepEqual(names, ['@scope/tools', 'dsh-local-profile', 'dsh-world-core', 'other-plugin'])
+  assert.deepEqual(names, ['@scope/tools', 'dsh-local-models', 'dsh-world-core', 'other-plugin'])
 })

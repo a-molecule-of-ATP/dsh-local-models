@@ -1,4 +1,4 @@
-// Unit tests for lib/catalog.js: annotate raw catalog written by dsh-local-profile.
+// Unit tests for lib/catalog.js: annotate raw catalog written by the local-profile component.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

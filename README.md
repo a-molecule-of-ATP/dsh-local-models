@@ -3,45 +3,50 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-24）：Phase 1、Phase 2 的显存预算/完整模型设置、Phase 3 精简层与新版面板均已完成；引擎托管下载/校验/安装后端（P0-1）与 GGUF/Ollama 模型库导入、自定义模型白名单（P0-2 后端）均已落地（面板入口待接，UI 冻结），测试 175/175 通过（运行包 150 + 精简层 25）。**
+> **当前状态（2026-12-28）：单包双组件——`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。`npm run verify` 269/269。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)。
 
-## 两个插件包
+## 单包双组件
 
-| 包 | 目录 | 作用 | 状态 |
+`dsh-local-models` 一个 npm 包通过 `cordis.patch.yml` 的 `cordis:group` 行提供两个组件（插件卡「包含的组件」显示 2 项，可各自启停）：
+
+| 组件 | 行 id | 模块入口 | 作用 |
 |---|---|---|---|
-| `dsh-local-models` | `packages/dsh-local-models/` | **运行时**：注册 `llm` 适配器 `local-native`、`llama-server` 进程管理、模型库配置、HTTP bridge，以及插件页的「本地模型」标签页 | **已实现**（含 2026-12-23 新面板） |
-| `dsh-local-profile` | `packages/dsh-local-profile/` | **精简层**：按模型裁剪本地模型的工具集与系统提示词说明段、屏蔽 skill 目录、采集运行时清单 | **已实现**，可独立安装/卸载 |
+| 运行时 | `local-models` | `dsh-local-models`（`lib/index.js`） | 注册 `llm` 适配器 `local-native`、`llama-server` 进程管理、模型库配置、HTTP bridge，以及插件页的「本地模型」标签页 |
+| 精简层 | `local-profile` | `dsh-local-models/profile`（`lib/profile/index.js`） | 按模型裁剪本地模型的工具集与系统提示词说明段、屏蔽 `skill-catalog` 与工作区指令注入、采集 `catalog.json` |
+
+> 2026-12-28 起原先独立的 `dsh-local-profile` 包已并入本包（`exports["./profile"]` 子路径入口）；`dsh-local-profile` 不再单独安装。
 
 ## 仓库结构
 
 ```text
 dsh-local-models/
 ├─ packages/
-│  ├─ dsh-local-models/            运行时插件
-│  │  ├─ lib/                      host 端：index.js（装配）/ adapter.js（local-native）/ supervisor.js（进程）/
+│  └─ dsh-local-models/            唯一插件包（bundle：运行时 + 精简层两个组件）
+│     ├─ lib/                      host 端：index.js（运行时装配）/ adapter.js（local-native）/ supervisor.js（进程）/
 │  │  │                            bridge.js（HTTP 路由）/ store.js（配置读写与校验）/ config.js（schemastery Config）/
 │  │  │                            gguf.js（门面：GGUF 解析 gguf-parse.js / 显存预算 vram-budget.js / 日志解析 server-log.js）/
 │  │  │                            gpu.js（nvidia-smi）/ whitelist.js（白名单默认值与校验）/ tool-dictionary.js（静态来源与中文词典）/
 │  │  │                            catalog.js（读取运行时清单并注解）/ logrotate.js（日志轮转）/
-│  │  │                            model-library.js（GGUF/Ollama 导入与模型库）/ engine-*.js（引擎托管下载安装）
-│  │  ├─ client.js                 浏览器端「本地模型」标签页（**生成产物**，源在仓库根 client-src/dsh-local-models/）
-│  │  ├─ client.dev.html           旧静态预览壳（已改为迁移提示页，指向 docs/ui-preview-horizontal.html）
-│  │  ├─ locale/                   zh.json / en.json（插件清单标题与描述）
-│  │  ├─ test/                     verify.mjs + *.test.mjs（假 llama-server，不碰真实模型/端口/profile）
-│  │  ├─ node_modules/@deepseek-ai/  vendored 的 schemastery 与 cosmokit（需提交，见下文）
-│  │  ├─ cordis.patch.yml          把插件 insert 进 profile 的 layer 栈
-│  │  └─ README.md                 插件说明（设置页、bridge 路由、配置字段、启动参数、排障）
-│  └─ dsh-local-profile/           精简层：工具集/说明段白名单、skill 目录屏蔽、catalog.json 采集
-     └─ lib/owner-discovery.js      从已安装插件源码的 name 声明发现工具归属（缓存 owner-cache.json）
+│     │                            model-library.js（GGUF/Ollama 导入与模型库）/ engine-*.js（引擎托管下载安装）
+│     ├─ lib/profile/              精简层组件（`exports["./profile"]`）：index.js（工具集/说明段白名单、skill 与工作区指令过滤、catalog.json 采集）/
+│     │                            owner-discovery.js（从已安装插件源码 name 声明发现工具归属，缓存 owner-cache.json）
+│     ├─ presets/                  精简层参考模板（profiles.default.yml + prompts/）
+│     ├─ client.js                 浏览器端「本地模型」标签页（**生成产物**，源在仓库根 client-src/dsh-local-models/）
+│     ├─ client.dev.html           旧静态预览壳（已改为迁移提示页，指向 docs/ui-preview-horizontal.html）
+│     ├─ locale/                   zh.json / en.json（插件清单标题与描述）
+│     ├─ test/                     verify.mjs + *.test.mjs（运行时 + 精简层全部测试；假 llama-server，不碰真实模型/端口/profile）
+│     ├─ node_modules/@deepseek-ai/  vendored 的 schemastery 与 cosmokit（需提交，见下文）
+│     ├─ cordis.patch.yml          `cordis:group` 聚合 local-models 与 local-profile 两个组件
+│     └─ README.md                 插件说明（设置页、精简层、bridge 路由、配置字段、启动参数、排障）
 ├─ client-src/dsh-local-models/    前端源码（按职责拆分的片段，manifest.json 定序；不进 npm 包）
 ├─ scripts/
 │  ├─ build-client.mjs             按 manifest 把 client-src 拼成 client.js（--check / --watch）
-│  ├─ link-dev.mjs                 把两个包以 link: 形式登记到 DSH 桌面 profile（默认 dry-run）
+│  ├─ link-dev.mjs                 把插件包以 link: 形式登记到 DSH 桌面 profile（默认 dry-run）
 │  ├─ seed-dev-state.mjs           生成开发用 ~/.dsh/local-models/config.json（默认 dry-run）
 │  ├─ audit-catalog.mjs            按面板同款标注逻辑列出 catalog 中仍未归类的工具
-│  └─ release.mjs                  verify + 打包两个 tgz 到 dist/ 并校验内容（默认 dry-run）
+│  └─ release.mjs                  verify + 打包 tgz 到 dist/ 并校验内容（默认 dry-run）
 ├─ dist/                           发布产物（*.tgz + SHA256SUMS，已 gitignore）
 ├─ docs/
 │  ├─ archive/                     历史文档（Phase 1 契约与报告，只读）
@@ -74,7 +79,7 @@ dsh-local-models/
 - **HTTP bridge**：`/api/dsh-local-models/{state,start,stop,save-model,delete-model,save-settings,log-tail}`，
   供「本地模型」标签页读写；只接受本机回环请求，全部 `POST` + JSON。路由表见
   [`packages/dsh-local-models/README.md`](packages/dsh-local-models/README.md)。
-- **精简层 `dsh-local-profile`**：按模型写 `tools.restrict({ allow })` 白名单；`system-prompt/assemble` 用
+- **精简层组件 `local-profile`**（`dsh-local-models/profile`，原 `dsh-local-profile` 包）：按模型写 `tools.restrict({ allow })` 白名单；`system-prompt/assemble` 用
   「静态白名单 ∩ `toolStep.declarations`」保留说明段、其余置空撤回（支持 `keepMeta: []` 撤回全部独立段）；
   过滤 `skill-catalog` 目录消息；同时把已安装/可见工具与说明段写入 `<stateDir>/catalog.json` 供面板勾选。
   不注入任何自写提示词。
@@ -97,21 +102,20 @@ node scripts/link-dev.mjs --apply
 node scripts/link-dev.mjs --profile "C:/path/to/profile" --apply
 ```
 
-`link-dev.mjs` 只改 profile `package.json` 的两处：`dependencies` 里的两条 link 依赖，以及
+`link-dev.mjs` 只改 profile `package.json` 的两处：`dependencies` 里的 `dsh-local-models` link 依赖，以及
 `dsh.profile.bundles` 激活列表（包名已存在则不动）：
 
 ```json
-"dsh-local-models":  "link:<仓库绝对路径>/packages/dsh-local-models",
-"dsh-local-profile": "link:<仓库绝对路径>/packages/dsh-local-profile"
+"dsh-local-models": "link:<仓库绝对路径>/packages/dsh-local-models"
 ```
 
 其余字段一律不动。脚本**不会**运行 pnpm 或 DSH，只打印后续步骤：
 
 1. 在 profile 目录执行 `pnpm install`（`link:` 只建链接，不复制文件，改代码后无需重新安装）；
 2. 保存后重启 DSH 桌面端（外部修改 profile 不会保证触发热重载）；
-3. 刷新插件页，应出现「本地模型」标签。两个包都已写入 `dsh.profile.bundles`；`dsh-local-profile` 可独立停用/卸载。
+3. 刷新插件页，应出现「本地模型」标签；插件详情页「包含的组件」显示 `local-models` 与 `local-profile` 两项，可分别启停。
 
-回滚：用备份的 `package.json.bak-link-dev-*` 覆盖回去（或删掉这两条依赖），把 `dsh-local-models`
+回滚：用备份的 `package.json.bak-link-dev-*` 覆盖回去（或删掉这条依赖），把 `dsh-local-models`
 从 `dsh.profile.bundles` 移除，再执行一次 `pnpm install`。
 
 ### 开发期热重载（HMR）
@@ -147,7 +151,13 @@ DSH 浏览器侧只加载单个 `packages/dsh-local-models/client.js`，但源�
 20-pure.js              纯函数：错误文案、上下文档位、state 归一化、保存/校验
 30-ui-atoms.js          通用 UI 原子：pill / 按钮 / 下拉 / 显存预算条
 40-advanced-editor.js   高级模型设置编辑器
-50-tab.js               主面板 LocalModelsTab
+50-tab.js               主面板 LocalModelsTab（状态/副作用/回调 + 页面骨架）
+61-model-strip.js       加载/空态/横向模型条（纯渲染）
+62-detail-card.js       模型详情卡（预算/上下文滑轨/高级设置入口）
+63-whitelist.js         工具与说明段白名单卡（分组/预设/注入开关）
+64-import-wizard.js     GGUF / Ollama 三步骤导入向导
+65-engine-card.js       引擎卡 + 引擎下载弹窗
+66-dialogs.js           说明段预览 / 删除模型 / 未保存拦截弹窗
 60-mount.js             模块闭合与 window.__ModuleLoader__.load
 ```
 
@@ -165,26 +175,26 @@ DSH 浏览器侧只加载单个 `packages/dsh-local-models/client.js`，但源�
 `scripts/release.mjs` 把当前工作树变成可分发快照（默认 dry-run，不写文件）：
 
 ```bash
-node scripts/release.mjs --version 0.2.0 --apply   # verify → 写版本 → npm pack ×2 → 校验 tgz → SHA256SUMS
+node scripts/release.mjs --version 0.2.0 --apply   # verify → 写版本 → npm pack → 校验 tgz → SHA256SUMS
 node scripts/release.mjs --apply --overwrite       # 同版本重打
 node scripts/release.mjs --out "<其他目录>" --apply # 输出到别处
 ```
 
-- 输出到 `dist/`（gitignored）：`dsh-local-models-<v>.tgz`、`dsh-local-profile-<v>.tgz`、`SHA256SUMS`。
+- 输出到 `dist/`（gitignored）：`dsh-local-models-<v>.tgz`、`SHA256SUMS`。
 - 校验白名单：只允许 `lib/`、`locale/`、`presets/`、`client.js`、`cordis.patch.yml`、`icon.svg`、`README.md` 等；
   `test/`、`scripts/`、`docs/` 或白名单外的 `node_modules` 一旦进了 tgz 立即失败。
 - `dsh-local-models` 的 `package.json` 把 `@deepseek-ai/schemastery@3.19.0`、`@deepseek-ai/cosmokit@1.9.0`
   与 `sharp@0.35.6`（及 `@img/colour`、`@img/sharp-win32-x64`、`detect-libc`、`semver`）写在
   `dependencies` + `bundledDependencies` 里，tgz 自带这些 vendored 依赖，装到 profile 后可直接 import。
-- 安装快照到 profile（把两条 `link:` 切成 `file:` 的 tgz 解包副本，改仓库不再影响运行中的 DSH）：
+- 安装快照到 profile（把 `link:` 切成 `file:` 的 tgz 解包副本，改仓库不再影响运行中的 DSH）：
 
   ```bash
   cd ~/.dsh/profiles/desktop
-  pnpm add "file:<仓库绝对路径>/dist/dsh-local-models-0.2.0.tgz" "file:<仓库绝对路径>/dist/dsh-local-profile-0.2.0.tgz"
+  pnpm add "file:<仓库绝对路径>/dist/dsh-local-models-0.2.0.tgz"
   ```
 
 - 切回开发 `link:`：`node scripts/link-dev.mjs --apply && cd ~/.dsh/profiles/desktop && pnpm install`。
-- 发布到 npm：`npm publish <tgz>`（两个包都是无 scope 的公开包名，发布前确认归属）；或把 tgz 作为
+- 发布到 npm：`npm publish <tgz>`（无 scope 的公开包名，发布前确认归属）；或把 tgz 作为
   GitHub Release 附件上传；别人安装用 `pnpm add file:<tgz>` 即可。
 
 ### 2. 生成开发用模型配置
@@ -216,7 +226,7 @@ node scripts/seed-dev-state.mjs --state-dir "C:/tmp/lm-state" --apply
 
 ```bash
 npm run verify
-# 等价于：node packages/dsh-local-models/test/verify.mjs && node packages/dsh-local-profile/test/verify.mjs
+# 等价于：node packages/dsh-local-models/test/verify.mjs（运行时 + 精简层测试已合并）
 ```
 
 测试用 `DSH_LOCAL_MODELS_STATE_DIR` 指向临时目录、用 `node:http` 在 `127.0.0.1:0` 起假 llama-server：
@@ -256,7 +266,7 @@ WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp
 - **白名单限制**：`tools.restrict()` 只过滤 inherited tools，宿主 agent scope 自注册的工具（如 `cua_run_code`）去不掉，面板只能标注「不可移除」并撤回其说明段；白名单至少保留一个工具；来源/中文词典是静态表，新装插件未命中归「其他 / 未归类」。
 - **平台**：主要在 Windows + DSH 桌面端开发验证；其它平台未验证（停止进程在 Windows 走 `taskkill /T /F`，
   其它平台走 `SIGTERM`）。
-- **`dsh-local-profile` 行为边界**：只控制工具集与说明段白名单、屏蔽 skill 目录，不注入自写提示词，也不改写 DSH 的工具 schema。
+- **精简层组件 `local-profile` 行为边界**：只控制工具集与说明段白名单、屏蔽 skill 目录与工作区指令注入，不注入自写提示词，也不改写 DSH 的工具 schema。
 - **`shared/` 为空**：Phase 1 的共享纯函数都放在 `packages/dsh-local-models/lib/` 内。
 
 ## 许可证

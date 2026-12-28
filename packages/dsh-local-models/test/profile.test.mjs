@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { apply, buildCatalog, DEFAULT_PROFILES, inject, name } from '../lib/index.js'
+import { apply, buildCatalog, DEFAULT_PROFILES, inject, name } from '../lib/profile/index.js'
 
 // 隔离 stateDir（config.json / catalog.json），避免测试读写用户的 ~/.dsh/local-models。
 const TEST_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-local-profile-state-'))
@@ -72,7 +72,7 @@ function setup(t, agents = [], configExtra = {}) {
 const localSelection = (model) => ({ provider: 'local-native', model })
 
 test('插件导出与初始化：name/inject 正确，事件齐全', (t) => {
-  assert.equal(name, 'dsh-local-profile')
+  assert.equal(name, 'local-profile')
   assert.deepEqual([...inject], ['tools', 'systemPrompt', 'agents'])
   const { ctx } = setup(t)
   for (const event of ['agent/created', 'agent/disposed', 'session/event', 'tools/change', 'agent/pre-step', 'system-prompt/assemble']) {
@@ -597,7 +597,7 @@ test('自定义模型：无 profileId 时按 vision / thinking 启发式回退�
 })
 
 test('mapToolSections：按真实工具定义与段名/正文动态绑定共享工具说明段，不写死工具名', async () => {
-  const { mapToolSections } = await import('../lib/index.js')
+  const { mapToolSections } = await import('../lib/profile/index.js')
   const defs = [
     { name: 'read', guidance: { section: 'tool:read' } },
     { name: 'web_fetch' },

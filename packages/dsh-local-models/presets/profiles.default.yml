@@ -1,6 +1,6 @@
 # 默认 profile 配置模板（v3：按用途分配工具集）
 
-本文件是 `dsh-local-profile` 的参考配置；实际启用规则来自代码内 `DEFAULT_PROFILES`
+本文件是精简层组件 `local-profile`（`dsh-local-models/profile`）的参考配置；实际启用规则来自代码内 `DEFAULT_PROFILES`
 （`cordis.patch.yml` 的 `local-profile.config.profiles` 可覆盖）。
 
 v3 行为：按用途给每个本地模型分配对口工具集；不注入提示词、删除 DSH 原生无用段落、

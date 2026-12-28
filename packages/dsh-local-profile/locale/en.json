@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Local model profile",
-    "description": "Per-model slimming for local-model sessions: shorter prompts, tool allowlists, hidden skill catalog, and a subagent suffix. Optional; local models work without it."
-  }
-}

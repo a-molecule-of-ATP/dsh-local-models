@@ -13,7 +13,7 @@ export const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
 export const PROFILE_IDS = ['vision-ocr', 'long-reason', 'text-code']
 
-/** 按用途的默认工具集；与 dsh-local-profile DEFAULT_PROFILES 对齐（跨包测试守护）。 */
+/** 按用途的默认工具集；与 lib/profile DEFAULT_PROFILES 对齐（同包测试守护）。 */
 export const PROFILE_DEFAULTS = {
   'vision-ocr': {
     allow: ['read_image', 'read', 'grep', 'glob'],

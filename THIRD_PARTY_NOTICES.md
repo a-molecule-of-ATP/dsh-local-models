@@ -53,7 +53,7 @@ SOFTWARE.
 
 ## 本仓库自身
 
-本仓库（`dsh-local-models-repo`、`dsh-local-models`、`dsh-local-profile`）的代码以 MIT
+本仓库（`dsh-local-models-repo`、`dsh-local-models` 及其内置 `local-models` / `local-profile` 组件）的代码以 MIT
 许可证发布（见各 `package.json` 的 `license` 字段）。
 
 运行时外部依赖（不随本仓库分发）：DSH 宿主（`@deepseek-ai/dsh-*`）、`llama.cpp` 的

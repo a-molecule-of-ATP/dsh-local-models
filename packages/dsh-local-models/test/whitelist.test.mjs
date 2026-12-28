@@ -1,8 +1,8 @@
 // Cross-package consistency: panel-facing defaults (whitelist.js) must match
-// dsh-local-profile's DEFAULT_PROFILES so the two independent plugins never drift.
+// lib/profile DEFAULT_PROFILES so the runtime and profile layer never drift.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_PROFILES } from '../../dsh-local-profile/lib/index.js'
+import { DEFAULT_PROFILES } from '../lib/profile/index.js'
 import {
   buildWhitelistModels,
   classifySection,
@@ -17,7 +17,7 @@ import {
   WHITELIST_MODELS,
 } from '../lib/whitelist.js'
 
-test('跨包默认值一致：WHITELIST_MODELS 与 dsh-local-profile DEFAULT_PROFILES 对齐', () => {
+test('默认值一致：WHITELIST_MODELS 与 lib/profile DEFAULT_PROFILES 对齐', () => {
   for (const model of WHITELIST_MODELS) {
     const profile = DEFAULT_PROFILES.find((item) =>
       item.match.provider === 'local-native' && item.match.model.replace(/\*$/, '') === model.id)

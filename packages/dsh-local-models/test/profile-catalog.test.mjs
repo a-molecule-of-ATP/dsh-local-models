@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { apply, buildCatalog, DEFAULT_PROFILES } from '../lib/index.js'
+import { apply, buildCatalog, DEFAULT_PROFILES } from '../lib/profile/index.js'
 
 const TEST_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-local-profile-catalog-state-'))
 const PREVIOUS_STATE_DIR = process.env.DSH_LOCAL_MODELS_STATE_DIR

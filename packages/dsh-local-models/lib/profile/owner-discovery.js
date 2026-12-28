@@ -13,14 +13,14 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'test', 'tests', '__tests__',
 const NAME_DECL_RE = /\bname\s*:\s*['"]([a-z][a-z0-9_]{1,40})['"]/g
 const PACKAGE_NAME_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
 
-/** 找到本 profile 目录：node_modules/dsh-local-profile 存在的那些 profile。 */
+/** 找到本 profile 目录：node_modules/dsh-local-models 存在的那些 profile。 */
 export function findProfileDirs(root) {
   try {
     const out = []
     for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
       const dir = path.join(root, entry.name)
-      if (fs.existsSync(path.join(dir, 'node_modules', 'dsh-local-profile'))) out.push(dir)
+      if (fs.existsSync(path.join(dir, 'node_modules', 'dsh-local-models'))) out.push(dir)
     }
     return out
   } catch {

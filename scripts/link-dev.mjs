@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * link-dev.mjs —— 把本仓库的两个插件以 `link:` 形式登记到 DSH 桌面 profile。
+ * link-dev.mjs —— 把本仓库的插件包以 `link:` 形式登记到 DSH 桌面 profile。
  *
  * 做的事（且只做这些）：
  *   1. 读取 profile 的 package.json；
- *   2. 只把 `dependencies` 里的 `dsh-local-models` 与 `dsh-local-profile` 两条
- *      设为 `link:<仓库绝对路径>/packages/<pkg>`，并把两个包名追加到
+ *   2. 只把 `dependencies` 里的 `dsh-local-models` 一条设为
+ *      `link:<仓库绝对路径>/packages/<pkg>`，并把包名追加到
  *      `dsh.profile.bundles` 激活列表（已存在则不动），其余字段一律原样保留；
  *   3. `--apply` 时先把原 package.json 备份为 `package.json.bak-link-dev-<时间戳>`，
  *      再原子写回；默认 `--dry-run` 只打印计划，不写任何文件。
@@ -33,8 +33,8 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
 
-/** 需要登记到 profile dependencies 的两个包（顺序即新增时的追加顺序）。 */
-const PLUGIN_PACKAGES = ['dsh-local-models', 'dsh-local-profile']
+/** 需要登记到 profile dependencies 的插件包（本地模型与精简层已合并为一个包、两个组件）。 */
+const PLUGIN_PACKAGES = ['dsh-local-models']
 
 function defaultProfileDir() {
   const dshHome = String(process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh')
@@ -50,7 +50,7 @@ function usage() {
   return [
     '用法：node scripts/link-dev.mjs [--apply | --dry-run] [--profile <dir>]',
     '',
-    '把本仓库的 dsh-local-models / dsh-local-profile 以 link: 形式登记到 DSH 桌面 profile 的',
+    '把本仓库的 dsh-local-models（含 local-models / local-profile 两个组件）以 link: 形式登记到 DSH 桌面 profile 的',
     'package.json（只改 dependencies 两条与 dsh.profile.bundles 激活列表，其余字段不动）。默认 dry-run，不写任何文件。',
     '',
     '选项：',
@@ -187,7 +187,7 @@ function main() {
   }
   const deps = { ...(existingDeps ?? {}) }
 
-  // 计算两条目标依赖（只碰这两个 key，其余依赖原样保留）。
+  // 计算目标依赖（只碰本仓库插件包对应的 key，其余依赖原样保留）。
   const changes = []
   for (const name of PLUGIN_PACKAGES) {
     const pkgDir = path.join(REPO_ROOT, 'packages', name)
@@ -291,7 +291,6 @@ function main() {
   process.stdout.write(`     等价写法：${pnpmCmd}\n`)
   process.stdout.write('  2) 激活插件：dsh.profile.bundles 已按上面的计划处理；若未改动（例如未传 --apply），请在 DSH 插件管理页启用，\n')
   process.stdout.write('     或手工把包名加入 dsh.profile.bundles。保存后重启 DSH 桌面端，在插件页应出现「本地模型」标签。\n')
-  process.stdout.write('     （"dsh-local-profile" 当前是 Phase 3 占位，可先不启用。）\n')
   process.stdout.write('  3) 生成开发用模型配置（默认 dry-run，加 --apply 才写入 ~/.dsh/local-models/config.json）：\n')
   process.stdout.write('       node scripts/seed-dev-state.mjs --apply\n')
   process.stdout.write('  4) 运行自测：\n')

@@ -2,7 +2,7 @@
 /**
  * 只读审计 catalog.json 与静态来源/中文词典的差异（不改任何文件）。
  *
- * 工具来源有两条：dsh-local-profile 从已安装插件源码精确发现 ownerPackage
+ * 工具来源有两条：精简层（lib/profile/owner-discovery.js）从已安装插件源码精确发现 ownerPackage
  * （name: '<tool>' 且唯一命中），以及 lib/tool-dictionary.js 的显式词典。
  * 本脚本按与面板相同的标注逻辑列出仍然「未归类」的工具及其宿主 description；
  * 正常应长期为 0，出现新条目时优先检查插件包源码的 name 声明形态，必要时再补词典。

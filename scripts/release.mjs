@@ -43,10 +43,9 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
 
-/** 两个插件包（顺序即打包/摘要顺序）。 */
+/** 插件包（本地模型 + 精简层已合并为一个包、两个组件）。 */
 const PACKAGES = [
   { name: 'dsh-local-models', dir: 'packages/dsh-local-models' },
-  { name: 'dsh-local-profile', dir: 'packages/dsh-local-profile' },
 ]
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
@@ -56,7 +55,6 @@ const COMMON_FILES = ['package.json', 'README.md', 'THIRD_PARTY_NOTICES.md', 'LI
 const COMMON_PREFIXES = ['lib/', 'locale/']
 const PKG_FILES = {
   'dsh-local-models': ['client.js'],
-  'dsh-local-profile': [],
 }
 const PKG_PREFIXES = {
   'dsh-local-models': [
@@ -67,15 +65,15 @@ const PKG_PREFIXES = {
     'node_modules/@img/sharp-win32-x64/',
     'node_modules/detect-libc/',
     'node_modules/semver/',
+    'presets/',
   ],
-  'dsh-local-profile': ['presets/'],
 }
 
 function usage() {
   return [
     '用法：node scripts/release.mjs [--version <semver>] [--apply] [--out <dir>] [--overwrite] [--skip-verify]',
     '',
-    '验证并把 dsh-local-models / dsh-local-profile 打成 dist/*.tgz（默认 dry-run，只打印计划）。',
+    '验证并把 dsh-local-models 打成 dist/*.tgz（默认 dry-run，只打印计划）。',
     '',
     '选项：',
     '  --version <semver>  同时把两个包 version 改为该值（只有 --apply 才写入）',
@@ -149,11 +147,9 @@ function runVerify() {
   process.stdout.write('[release] 检查前端产物与 client-src 一致性…\n')
   const client = run(process.execPath, [path.join(REPO_ROOT, 'scripts', 'build-client.mjs'), '--check'], { stdio: 'inherit' })
   if (client.status !== 0) fail('client.js 与 client-src 不一致，请先运行 node scripts/build-client.mjs')
-  process.stdout.write('[release] 运行 verify（两个包）…\n')
+  process.stdout.write('[release] 运行 verify…\n')
   const r = run(process.execPath, [path.join(REPO_ROOT, 'packages', 'dsh-local-models', 'test', 'verify.mjs')], { stdio: 'inherit' })
   if (r.status !== 0) fail('dsh-local-models 的 verify 失败，已中止')
-  const r2 = run(process.execPath, [path.join(REPO_ROOT, 'packages', 'dsh-local-profile', 'test', 'verify.mjs')], { stdio: 'inherit' })
-  if (r2.status !== 0) fail('dsh-local-profile 的 verify 失败，已中止')
 }
 
 /** 解压 .tgz 并返回文件条目列表（相对 `package/`）。 */
@@ -241,18 +237,17 @@ function updateShaSums(outDir, tgzPaths) {
 
 function printNextSteps(outDir, tgzs, versionOf) {
   const models = tgzs.get('dsh-local-models')
-  const profile = tgzs.get('dsh-local-profile')
   const profileDir = path.join(process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh'), 'profiles', 'desktop')
   process.stdout.write([
     '',
     '[release] 下一步：',
-    `  · 以发布快照安装到 profile（会把两条 link: 切成 file:，装的是 tgz 解包副本）：`,
-    `      cd "${profileDir}" && pnpm add "file:${models}" "file:${profile}"`,
+    `  · 以发布快照安装到 profile（会把 link: 切成 file:，装的是 tgz 解包副本）：`,
+    `      cd "${profileDir}" && pnpm add "file:${models}"`,
     `  · 切回开发 link（改仓库即生效）：`,
     `      node scripts/link-dev.mjs --apply && cd "${profileDir}" && pnpm install`,
     `  · 发布到 npm（包名未加 scope，发布前确认归属）：`,
-    `      npm publish "${models}" && npm publish "${profile}"`,
-    `  · 或把两个 tgz 作为 GitHub Release 附件上传。`,
+    `      npm publish "${models}"`,
+    `  · 或把 tgz 作为 GitHub Release 附件上传。`,
     '',
   ].join('\n'))
 }
