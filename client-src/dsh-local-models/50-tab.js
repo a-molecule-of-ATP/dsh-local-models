@@ -40,6 +40,8 @@
       const [deleteFiles, setDeleteFiles] = React.useState(false)
       const [advForms, setAdvForms] = React.useState({})
       const [unsavedPrompt, setUnsavedPrompt] = React.useState(null)
+      // 一键实测可用吞吐下限（token/s），面板可填，默认 30；实测起服后测速低于此值即判不可行。
+      const [probeMinTps, setProbeMinTps] = React.useState('30')
       const pendingActionRef = React.useRef(null)
       const importHandledRef = React.useRef(null)
 
@@ -538,7 +540,10 @@
           return
         }
         runTask('probe:' + model.key, async () => {
-          const res = await call('models-probe', { id: model.id })
+          const tpsNum = Number(String(probeMinTps).trim())
+          const payload = { id: model.id }
+          if (Number.isFinite(tpsNum) && tpsNum > 0) payload.minTokensPerSec = tpsNum
+          const res = await call('models-probe', payload)
           const job = res && res.probeJob
           if (mountedRef.current && job && typeof job === 'object') {
             setData((prev) => (prev && typeof prev === 'object' ? { ...prev, probeJob: job } : prev))
@@ -1160,6 +1165,7 @@
             advFormOf, busy, busyAny, ctxConfirmKey, ctxHotKey, dirtyKindsFor, drafts,
             onDelete, onSaveAdvanced, onSaveModel, onStart, onStop, openMenu,
             probeJob: data === null ? null : data.probeJob, onProbeContext, cancelProbe,
+            probeMinTps, setProbeMinTps,
             setAdvForms, setCtxConfirmKey, setCtxHotKey, setDrafts, setOpenMenu,
           })
         : null

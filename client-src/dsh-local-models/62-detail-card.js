@@ -4,6 +4,7 @@
         model, advFormOf, busy, busyAny, ctxConfirmKey, ctxHotKey, dirtyKindsFor, drafts,
         onDelete, onSaveAdvanced, onSaveModel, onStart, onStop, openMenu,
         probeJob, onProbeContext, cancelProbe,
+        probeMinTps, setProbeMinTps,
         setAdvForms, setCtxConfirmKey, setCtxHotKey, setDrafts, setOpenMenu,
       } = props
       const runtime = model.runtime
@@ -290,6 +291,24 @@
                 ? pill('超出原生 ' + formatContext(nativeContext) + ' · 扩展模式', 'warning')
                 : pill('原生 ' + formatContext(nativeContext), 'neutral'),
             h('span', { className: 'dsh-lm-grow' }),
+            h(
+              'label',
+              { className: 'dsh-lm-probe-tps' },
+              h('span', { className: 'dsh-lm-muted' }, '可用线≥'),
+              h('input', {
+                type: 'number',
+                min: 1,
+                max: 300,
+                step: 1,
+                value: probeMinTps,
+                disabled: busyAny || probeActive,
+                'aria-label': '一键实测可用吞吐下限（token/s）',
+                title: '实测可用线（token/s）：一键实测每起一档都会真发请求测生成速度，低于此值的档位判为「太慢、不可用」，不进推荐。填你能接受的最低生成速度。\n建议：流畅对话 25~40；能用即可、不太急 15~25；追求很快 40 以上（线越高越保守，推荐值会相应变小）。默认 30。',
+                className: 'dsh-lm-input narrow' + ((busyAny || probeActive) ? ' is-disabled' : ''),
+                onChange: (event) => setProbeMinTps(event && event.target ? String(event.target.value) : ''),
+              }),
+              h('span', { className: 'dsh-lm-muted' }, 't/s'),
+            ),
             uiButton(
               '推荐最大' + (recommendedValue !== null ? ' ' + formatContext(recommendedValue) : ''),
               () => {

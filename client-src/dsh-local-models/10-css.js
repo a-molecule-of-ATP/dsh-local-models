@@ -27,6 +27,8 @@
 .dsh-lm-input { width: 100%; height: 34px; padding: 0 12px; font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; }
 .dsh-lm-input:focus { outline: none; border-color: var(--dsw-alias-link); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-link) 22%, transparent); }
 .dsh-lm-input.narrow { width: 120px; height: 32px; }
+.dsh-lm-probe-tps { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; font-size: 12px; }
+.dsh-lm-probe-tps .dsh-lm-input { width: 52px; height: 28px; padding: 0 6px; font-size: 12px; text-align: center; }
 .dsh-lm-input.is-disabled { opacity: .5; cursor: not-allowed; }
 .dsh-lm-textarea { height: auto; min-height: 64px; padding: 6px 10px; resize: vertical; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .dsh-lm-hint { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; padding: 0; border-radius: 50%; cursor: help; font: inherit; font-size: 10px; line-height: 1; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l2); background: transparent; }

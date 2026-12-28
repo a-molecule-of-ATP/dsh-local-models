@@ -347,7 +347,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
           return null
         }
       })()
-      const probeJob = probeManager.start({ id, nativeContext: caps })
+      const probeJob = probeManager.start({ id, nativeContext: caps, minTokensPerSec: payload?.minTokensPerSec })
       return { probeJob }
     },
 

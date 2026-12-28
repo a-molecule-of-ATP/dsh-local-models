@@ -20,8 +20,8 @@ function measuredTotalFromCal(cal) {
 const TERMINAL = new Set(['done', 'error', 'canceled'])
 
 // 可用吞吐下限（token/s）。低于此值即便进程能起、显存没封顶，实际也慢到不可用（用户实测 24K 仅 5 token/s）。
-// 可通过 options.minTokensPerSec 覆盖。
-const DEFAULT_MIN_TOKENS_PER_SEC = 10
+// 默认 30；面板提供可填输入框，用户可自行调整，每次实测经 start(payload.minTokensPerSec) 覆盖。
+const DEFAULT_MIN_TOKENS_PER_SEC = 30
 
 // 真发一个短生成请求，测该档生成吞吐（token/s）。优先用 llama-server 自身上报的 timing，
 // 取不到再按返回文本粗估。拿不到端口/请求失败/超时返回 null（调用方保守跳过测速，不误杀）。
@@ -95,6 +95,8 @@ export function createProbeManager(options = {}) {
   let job = null
   let canceled = false
   let runSeq = 0
+  // 本次实测采用的吞吐可用线（由面板输入框经 payload.minTokensPerSec 传入）；null 表示回落到装配默认。
+  let activeMinTps = null
 
   const isActive = () => job !== null && !TERMINAL.has(job.state)
   const snapshot = () => (job === null ? null : { ...job })
@@ -129,7 +131,7 @@ export function createProbeManager(options = {}) {
         const tps = await measureTokensPerSec(port, ctx)
         if (tps !== null && Number.isFinite(tps)) {
           speedLog.set(ctx, Math.round(tps * 100) / 100)
-          if (tps < minTokensPerSec) spilled = true
+          if (tps < (activeMinTps ?? minTokensPerSec)) spilled = true
         }
       }
       return !spilled
@@ -155,12 +157,15 @@ export function createProbeManager(options = {}) {
 
     const seq = ++runSeq
     canceled = false
+    const rawMinTps = Number(payload?.minTokensPerSec)
+    activeMinTps = Number.isFinite(rawMinTps) && rawMinTps > 0 ? rawMinTps : null
     job = {
       id: seq,
       seq,
       state: 'probing',
       modelId: id,
       tiers,
+      minTokensPerSec: activeMinTps ?? minTokensPerSec,
       currentContext: null,
       bestContext: null,
       tested: 0,
