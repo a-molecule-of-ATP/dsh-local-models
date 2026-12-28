@@ -51,14 +51,26 @@ export function createProbeManager(options = {}) {
   const isActive = () => job !== null && !TERMINAL.has(job.state)
   const snapshot = () => (job === null ? null : { ...job })
 
-  // 默认 probe：以候选 ctx 真起 llama-server，就绪即「可行」，起不来/fit 失败/超时即「不可行」，随后停止。
-  // supervisor.start 内部会按该 ctx 写一条 calibration 记录（key 含 ctx），采纳该档后正好命中，口径闭环。
+  // 默认 probe：以候选 ctx 真起 llama-server。判据不只是「进程起来」——llama-server 显存不够时
+  // 会把放不下的层/KV 溢出到 CPU 内存继续跑（进程照样 ready，但 token 由 CPU 算，慢到不可用）。
+  // 因此起服后再读该档 calibration 的 offload 证据：只要出现 fitFailed 或 offloaded<total，
+  // 即判为「该档没真正驻留显存」=不可行，让二分回退到确实全进显存的档位。
   async function defaultProbe(model, ctx) {
     const probeModel = { ...model, contextWindow: ctx }
     await stopOtherModels(supervisor, probeModel.id)
     try {
       await supervisor.start(probeModel)
-      return true
+      let spilled = false
+      try {
+        const cal = readCalibration()[calibrationKey(probeModel)]
+        if (cal && typeof cal === 'object') {
+          const off = Number(cal.offloadedLayers)
+          const tot = Number(cal.totalLayers)
+          if (cal.fitFailed === true) spilled = true
+          else if (Number.isFinite(off) && Number.isFinite(tot) && tot > 0 && off < tot) spilled = true
+        }
+      } catch { /* 读不到 offload 证据时保守认为可行，不因此判失败 */ }
+      return !spilled
     } catch {
       return false
     } finally {

@@ -255,6 +255,12 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
               }
             }
           }
+          if (calibration) {
+            // 无论走日志 buffer 分支还是 gpu-process 分支，统一补上 offload 证据，供实测判定「是否溢出到 CPU」。
+            if (runtime.offloadedLayers !== undefined) calibration.offloadedLayers = runtime.offloadedLayers
+            if (runtime.totalLayers !== undefined) calibration.totalLayers = runtime.totalLayers
+            if (runtime.fitFailed) calibration.fitFailed = true
+          }
           if (calibration && typeof onCalibration === 'function') {
             await onCalibration({ model: rt.model, calibration, logFile: rt.logFile, pid: rt.pid })
           }

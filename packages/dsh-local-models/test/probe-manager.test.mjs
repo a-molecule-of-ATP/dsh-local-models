@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createProbeManager } from '../lib/probe-manager.js'
+import { calibrationKey } from '../lib/vram-budget.js'
+import { candidateTiers } from '../lib/context-probe.js'
 
 function fakeClock() {
   let t = Date.parse('2026-01-01T00:00:00.000Z')
@@ -148,4 +150,39 @@ test('probe 取消：已采到的点也固化，避免白测', async () => {
   assert.equal(results.length, 1, '取消时单点也退化为 single 曲线落盘')
   assert.equal(results[0].curve.kind, 'single')
   assert.equal(results[0].curve.anchorContext, 16384)
+})
+
+// 关键回归：显存不够时 llama-server 会溢出到 CPU 内存继续跑（进程照样 ready）。
+// 实测不能只认「进程起来」，否则会把 CPU 兜底的档位误判为可行，token 效率归零。
+test('probe 真 defaultProbe：溢出到 CPU 的档判为不可行，推荐只取真正驻留显存的最大档', async () => {
+  const clock = fakeClock()
+  const results = []
+  const model = { id: 'r1', contextWindow: 20480, nativeContextLength: 131072, kvType: 'q8_0', parallel: 1, flashAttn: 'on', vision: 0, fitting: 0, ngl: 99, batchSize: 2048, ubatchSize: 512 }
+  const TRUELY_FITS_MAX = 24576 // 该档及以下全进显存；再大 llama-server 溢出到 CPU 但仍能 ready
+  const calTable = {}
+  for (const ctx of candidateTiers(131072)) {
+    const key = calibrationKey({ ...model, contextWindow: ctx })
+    if (ctx <= TRUELY_FITS_MAX) calTable[key] = { totalMiB: calByCtx(ctx).totalMiB, offloadedLayers: 35, totalLayers: 35 }
+    else calTable[key] = { totalMiB: calByCtx(ctx).totalMiB, fitFailed: true, offloadedLayers: 20, totalLayers: 35 }
+  }
+  const probeManager = createProbeManager({
+    now: clock.now,
+    findModel: () => model,
+    saveContext: async () => {},
+    readCalibration: () => calTable,
+    saveProbeResult: async (rec) => { results.push(rec) },
+    stopOtherModels: async () => {},
+    stopModel: async () => {},
+    // 假 supervisor：所有档进程都能起来（模拟 ready），但不写任何判定——判定由 defaultProbe 读 calTable 的溢出证据完成
+    supervisor: { start: async () => {}, stop: async () => {} },
+  })
+  probeManager.start({ id: 'r1' })
+  for (let i = 0; i < 120 && probeManager.isActive(); i++) await new Promise((r) => setImmediate(r))
+  const end = probeManager.snapshot()
+  assert.equal(end.state, 'done')
+  assert.equal(end.bestContext, TRUELY_FITS_MAX, '推荐停在真正全进显存的最大档，而非能起进程的最大档')
+  assert.equal(results[0].minInfeasibleContext > TRUELY_FITS_MAX, true, '溢出档记为不可行下界')
+  // 溢出档不得进入曲线点：曲线只由真正驻留显存的档拟合，换显存预测才不偏乐观
+  const pts = results[0].curve.points.map((p) => p.context)
+  assert.ok(pts.every((c) => c <= TRUELY_FITS_MAX), `曲线点全为真驻显存档，实际 ${pts.join(',')}`)
 })
