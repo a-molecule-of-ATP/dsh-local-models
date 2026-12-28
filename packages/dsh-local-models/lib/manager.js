@@ -6,6 +6,7 @@ import { listEngineBackends } from './engine-plans.js'
 import { runtimeRoot } from './engine-install.js'
 import { budgetBasis, estimateModelVram, readGgufMetadata } from './gguf.js'
 import { detectGpu, processMemoryMiBForPid } from './gpu.js'
+import { predictContextMiB, predictForModel, probeResultsKey } from './probe-results.js'
 import { readCatalog } from './catalog.js'
 import { ERROR_CODES, ERROR_TEMPLATES, localModelsError } from './error-codes.js'
 import {
@@ -30,7 +31,34 @@ export async function stopOtherModels(supervisor, exceptId) {
   }
 }
 
-export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration }) {
+// 实测曲线覆盖：若该模型有一键实测固化成果，用「曲线 + 当前实时空闲」预测推荐最大档，
+// 使面板推荐随显存变化自动重算、无需重测；无成果则返回空对象，预算完全走原有静态估算。
+function probeBudgetOverlay(model, probeResults, caps, basis) {
+  if (!probeResults || typeof probeResults !== 'object') return {}
+  const record = probeResults[probeResultsKey(model)]
+  if (!record || !record.curve) return {}
+  const rawNative = caps?.nativeContextLength ?? model.nativeContextLength
+  const native = Number.isFinite(Number(rawNative)) && Number(rawNative) > 0 ? Number(rawNative) : null
+  const free = Number(basis?.basisFreeMiB)
+  const predicted = predictForModel(record, { nativeContext: native, freeMiB: Number.isFinite(free) ? free : null })
+  const overlay = {
+    probeCurve: {
+      kind: record.curve.kind || null,
+      pointCount: record.curve.pointCount ?? 0,
+      r2: record.curve.r2 ?? null,
+      maxFeasibleContext: record.maxFeasibleContext ?? record.curve.maxFeasibleContext ?? null,
+      updatedAt: record.updatedAt ?? null,
+    },
+    predictedMaxContext: predicted,
+  }
+  const predictedNow = predictContextMiB(record.curve, model.contextWindow)
+  if (predictedNow !== null) overlay.predictedContextMiB = predictedNow
+  // 仅在能预测出档位时才覆盖 fitContextWindow（前端「推荐最大」取数处），不动 suggestedContextWindow。
+  if (predicted) overlay.fitContextWindow = predicted
+  return overlay
+}
+
+export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration, readProbeResults, saveProbeResult }) {
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
   const lastUsed = new Map()
   let importManager = providedImportManager || null
@@ -46,6 +74,8 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
     supervisor,
     stopOtherModels,
     stopModel: (id) => supervisor.stop(id),
+    readCalibration: readCalibration || (() => ({})),
+    saveProbeResult: saveProbeResult || (async () => {}),
     log,
     saveContext: async ({ id, contextWindow }) => {
       const cfg = getConfig()
@@ -100,6 +130,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       // 预算一律按当前实时空闲显存估算：运行中 llama-server 的占用已在 nvidia-smi 中扣过，
       // 不再加回估算占用；切换模型时先停旧，再重新探测实时空闲校验。
       const calibration = readCalibration()
+      const probeResults = readProbeResults ? readProbeResults() : {}
       const basis = budgetBasis(gpu)
       // 面板实测按 PID 取数：先 nvidia-smi，取不到（消费级 WDDM 恒 N/A）再惰性回落 Windows PDH。
       const measuredByPid = new Map()
@@ -162,6 +193,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
               }
             : {
                 ...estimateModelVram(model, basis.gpu, { calibration }),
+                ...probeBudgetOverlay(model, probeResults, caps, basis),
                 basisFreeMiB: basis.basisFreeMiB,
                 liveFreeMiB: basis.liveFreeMiB,
               }

@@ -75,6 +75,30 @@ export function apply(ctx, config) {
   const supervisor = createSupervisor({ getEnginePath: () => getConfig().enginePath, onCalibration: saveCalibration })
   let disposed = false
 
+  // 一键实测曲线成果：按「模型 id + 去 ctx 参数签名」存到 stateDir/probe-results.json，
+  // 换上下文或换空闲显存时直接复用曲线预测，无需重测；仅模型/参数/原生上限变化才重测。
+  const probeResultsPath = () => path.join(stateDir(), 'probe-results.json')
+  const readProbeResults = () => {
+    try {
+      const raw = JSON.parse(fs.readFileSync(probeResultsPath(), 'utf8'))
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+    } catch {
+      return {}
+    }
+  }
+  const saveProbeResult = (record) => {
+    if (!record || typeof record !== 'object' || !record.signature) return
+    try {
+      const all = readProbeResults()
+      all[record.signature] = record
+      fs.mkdirSync(stateDir(), { recursive: true })
+      fs.writeFileSync(probeResultsPath(), JSON.stringify(all, null, 2), 'utf8')
+      log(`probe curve saved: ${record.signature} points=${record.pointCount} maxCtx=${record.maxFeasibleContext}`)
+    } catch (error) {
+      log(`probe curve save failed: ${error?.message ?? error}`)
+    }
+  }
+
   const engineManager = createEngineManager({
     getConfig,
     log,
@@ -105,6 +129,8 @@ export function apply(ctx, config) {
     presetView: presetSync.view,
     refreshPreset: presetSync.refresh,
     readCalibration,
+    readProbeResults,
+    saveProbeResult,
     notifyModelsUpdated,
   })
 

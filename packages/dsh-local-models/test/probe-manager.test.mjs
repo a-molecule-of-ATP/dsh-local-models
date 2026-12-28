@@ -80,3 +80,72 @@ test('probe 并发：已有任务时 start 抛错', async () => {
   assert.throws(() => probeManager.start({ id: 'r1' }), /进行中/)
   gate()
 })
+
+// 每成功一档，supervisor 会写一条含 ctx 的 calibration；这里用假 readCalibration 按 ctx 返回 totalMiB，
+// 让收尾能把逐档点拟合成曲线并落盘。
+function calByCtx(ctx) {
+  return { totalMiB: 5000 + Math.round((ctx / 1024) * 36.875) }
+}
+
+test('probe 成功：采集逐档实测显存点并落盘拟合曲线', async () => {
+  const clock = fakeClock()
+  const results = []
+  const probeManager = createProbeManager({
+    now: clock.now,
+    findModel: () => ({ id: 'r1', contextWindow: 20480, nativeContextLength: 131072 }),
+    saveContext: async () => {},
+    // 注入判定：<=49152 可行；同时模拟 supervisor 为该 ctx 写了 calibration
+    readCalibration: () => {
+      const all = {}
+      for (const c of [16384, 20480, 24576, 32768, 40960, 49152]) {
+        all[`r1@ctx${c}|kvq8_0|np1|faon|vis0|fit0|ngl99|b2048|ub512`] = calByCtx(c)
+      }
+      return all
+    },
+    saveProbeResult: async (rec) => { results.push(rec) },
+    probe: async (_model, ctx) => ctx <= 49152,
+  })
+  probeManager.start({ id: 'r1' })
+  for (let i = 0; i < 80 && probeManager.isActive(); i++) await new Promise((r) => setImmediate(r))
+  const end = probeManager.snapshot()
+  assert.equal(end.state, 'done')
+  assert.equal(results.length, 1, '收尾落盘一条曲线成果')
+  const rec = results[0]
+  assert.equal(rec.modelId, 'r1')
+  assert.ok(rec.curve.pointCount >= 2, `至少两点才能拟合，实际 ${rec.curve.pointCount}`)
+  assert.equal(rec.curve.kind, 'linear')
+  assert.equal(rec.maxFeasibleContext, 49152)
+  assert.equal(rec.minInfeasibleContext, 65536, '首个失败档记为不可行下界')
+  assert.ok(end.curve, '快照带回曲线供前端即时展示')
+})
+
+test('probe 取消：已采到的点也固化，避免白测', async () => {
+  const clock = fakeClock()
+  const results = []
+  let count = 0
+  let requestCancel
+  const cancelGate = new Promise((r) => { requestCancel = r })
+  const probeManager = createProbeManager({
+    now: clock.now,
+    findModel: () => ({ id: 'r1', contextWindow: 20480 }),
+    readCalibration: () => ({ 'r1@ctx16384|kvq8_0|np1|faon|vis0|fit0|ngl99|b2048|ub512': calByCtx(16384) }),
+    saveProbeResult: async (rec) => { results.push(rec) },
+    probe: async (_model, ctx) => {
+      count += 1
+      if (count === 1) { await cancelGate; return true } // 锚点挂起，等外部请求取消后成功返回并采到一点
+      return true
+    },
+  })
+  probeManager.start({ id: 'r1' })
+  // 等锚点探测真正开始（currentContext 被赋值），复现"起服务耗时数秒期间用户点取消"的真实时序
+  for (let i = 0; i < 50 && probeManager.snapshot().currentContext === null; i++) await new Promise((r) => setImmediate(r))
+  assert.equal(probeManager.cancel(), true)
+  requestCancel() // 放行锚点，下一档进入即命中 isCancelled → PROBE_CANCELED
+  for (let i = 0; i < 80 && probeManager.isActive(); i++) await new Promise((r) => setImmediate(r))
+  const end = probeManager.snapshot()
+  assert.equal(end.state, 'canceled')
+  assert.equal(end.bestContext, 16384, '已探明的锚点保留')
+  assert.equal(results.length, 1, '取消时单点也退化为 single 曲线落盘')
+  assert.equal(results[0].curve.kind, 'single')
+  assert.equal(results[0].curve.anchorContext, 16384)
+})

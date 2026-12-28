@@ -290,6 +290,7 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
       rt.state = 'stopped'
       rt.pid = null
       rt.port = null
+      rt.lastError = null
       return
     }
     rt.state = 'stopping'
@@ -316,6 +317,7 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
     rt.state = 'stopped'
     rt.pid = null
     rt.port = null
+    rt.lastError = null
     try {
       rt.logStream.end()
     } catch {
