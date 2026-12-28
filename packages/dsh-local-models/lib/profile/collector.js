@@ -264,51 +264,51 @@ export const applyPanelOverride = (profile, override) => {
   }
   return next
 }
-  export const mergeToolDefs = (first, second) => {
-    const byName = new Map()
-    for (const def of [...(first ?? []), ...(second ?? [])]) {
-      if (!def || !def.name) continue
-      const prev = byName.get(def.name)
-      if (!prev || (!prev.guidanceSection && def.guidanceSection)) byName.set(def.name, def)
-    }
-    return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+export const mergeToolDefs = (first, second) => {
+  const byName = new Map()
+  for (const def of [...(first ?? []), ...(second ?? [])]) {
+    if (!def || !def.name) continue
+    const prev = byName.get(def.name)
+    if (!prev || (!prev.guidanceSection && def.guidanceSection)) byName.set(def.name, def)
   }
+  return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+}
   // scope 缺省读全局视图；传入 agent 可读到 agent/预设作用域注册的工具（read/grep/glob、
   // goal/jobs/schedule 等）。agent 作用域在我们安装 tools.restrict 后只看得到白名单子集，
   // 所以带 scope 的采集必须发生在 restrict 之前。
-  export const readInstalledToolDefs = (ctx, scope) => {
-    try {
-      const service = ctx.tools
-      if (!service || typeof service.getAll !== 'function') return []
-      const list = scope === undefined ? service.getAll() : service.getAll(scope)
-      if (!Array.isArray(list)) return []
-      const out = []
-      for (const tool of list) {
-        const name = typeof tool === 'string' ? tool : String(tool?.name ?? '')
-        if (!name) continue
-        const guidance = tool && typeof tool === 'object' ? tool.guidance : undefined
-        const guidanceSection = typeof guidance?.section === 'string' && guidance.section
-          ? guidance.section
-          : ''
-        // ToolDefinition 继承 ToolSchema，自带宿主 description；新工具也应有可读说明。
-        const description = tool && typeof tool.description === 'string' ? tool.description : ''
-        out.push({ name, description, guidanceSection })
-      }
-      return out
-    } catch {
-      return []
+export const readInstalledToolDefs = (ctx, scope) => {
+  try {
+    const service = ctx.tools
+    if (!service || typeof service.getAll !== 'function') return []
+    const list = scope === undefined ? service.getAll() : service.getAll(scope)
+    if (!Array.isArray(list)) return []
+    const out = []
+    for (const tool of list) {
+      const name = typeof tool === 'string' ? tool : String(tool?.name ?? '')
+      if (!name) continue
+      const guidance = tool && typeof tool === 'object' ? tool.guidance : undefined
+      const guidanceSection = typeof guidance?.section === 'string' && guidance.section
+        ? guidance.section
+        : ''
+      // ToolDefinition 继承 ToolSchema，自带宿主 description；新工具也应有可读说明。
+      const description = tool && typeof tool.description === 'string' ? tool.description : ''
+      out.push({ name, description, guidanceSection })
     }
+    return out
+  } catch {
+    return []
   }
+}
 
-  export const profileRoots = () => {
-    const explicit = String(process.env.DSH_LOCAL_MODELS_STATE_DIR ?? '').trim()
-    if (explicit) {
-      const root = path.join(path.dirname(path.resolve(explicit)), 'profiles')
-      return fs.existsSync(root) ? [root] : []
-    }
-    const dshHome = String(process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh')
-    return [path.join(dshHome, 'profiles')]
+export const profileRoots = () => {
+  const explicit = String(process.env.DSH_LOCAL_MODELS_STATE_DIR ?? '').trim()
+  if (explicit) {
+    const root = path.join(path.dirname(path.resolve(explicit)), 'profiles')
+    return fs.existsSync(root) ? [root] : []
   }
+  const dshHome = String(process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh')
+  return [path.join(dshHome, 'profiles')]
+}
 
 export const matchModel = (pattern, model) => {
   const p = String(pattern ?? '')

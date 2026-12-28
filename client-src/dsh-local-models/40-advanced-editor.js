@@ -101,7 +101,7 @@
           field('显示名', prefix + 'name', textInput('name'), '模型显示名称'),
           field('最大输出 tokens', prefix + 'maxTokens', numberInput('maxTokens', 256, 32768, 256, false, '范围 256–32768，步进 256，默认 4096'), '范围 256–32768，步进 256，默认 4096'),
           field(form.fit ? 'GPU 层数 -ngl（已由 --fit 接管）' : 'GPU 层数 -ngl', prefix + 'ngl', numberInput('ngl', 0, 99, 1, form.fit, form.fit ? '已开启自动显存适配 --fit，此项已禁用' : '范围 0–99，99=全部，默认 99'), form.fit ? '已开启自动显存适配 --fit，此项已禁用' : '范围 0–99，99=全部，默认 99'),
-          field('并行槽数 -np', prefix + 'parallel', numberInput('parallel', 1, 16, 1, false, '范围 1–16，默认 1'), '范围 1–16，默认 1'),
+          field('并行槽数 -np', prefix + 'parallel', numberInput('parallel', 1, 8, 1, false, '范围 1–8，默认 1'), '范围 1–8，默认 1'),
           fieldSelect('思考模式', prefix + 'thinking', selectInput('thinking', THINKING_OPTIONS), '可切换 / 始终思考 / 不思考'),
           fieldSelect('Flash Attention', prefix + 'flashAttention', selectInput('flashAttention', [['on', '开启'], ['off', '关闭'], ['auto', '自动']]), '开启 / 关闭 / 自动，默认开启'),
           fieldSelect('KV 类型', prefix + 'kvType', selectInput('kvType', [['q8_0', 'q8_0（省显存）'], ['f16', 'f16（更高质量）']]), 'q8_0 省显存 / f16 更高质量'),
@@ -137,7 +137,7 @@
               ? h(
                   'div',
                   { className: 'dsh-lm-adv-tokens' },
-                  field('图片最小 tokens（0–8192，步进 256，默认 0）', prefix + 'imageMinTokens', numberInput('imageMinTokens', 0, 8192, 256, false, '范围 0–8192，步进 256，默认 0（不限制）', '0')),
+                  field('图片最小 tokens（0–4096，步进 256，默认 0）', prefix + 'imageMinTokens', numberInput('imageMinTokens', 0, 4096, 256, false, '范围 0–4096，步进 256，默认 0（不限制）', '0')),
                   field('图片最大 tokens（0–8192，步进 256，默认 0）', prefix + 'imageMaxTokens', numberInput('imageMaxTokens', 0, 8192, 256, false, '范围 0–8192，步进 256，默认 0（不限制）', '0')),
                 )
               : null,

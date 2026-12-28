@@ -69,7 +69,7 @@ node scripts/seed-dev-state.mjs --apply
 - `thinking`：`toggle`（Qwen，提供 off/low 思考档）、`always`（R1，不提供关思考档）、`none`。
 - `ngl`：0–999，默认 99；`fit:true` 时使用 `--fit on` 并省略 `-ngl`。
 - `flashAttention`：`on / off / auto`；`kvType`：`q8_0 / f16`；`parallel`：1–8。
-- `imageMinTokens` / `imageMaxTokens`：视觉模型的图片 token 预算，可留空。
+- `imageMinTokens`（0–4096）/ `imageMaxTokens`（0–8192）：视觉模型的图片 token 预算，可留空；步进 256。
 - `mmproj` 非空时通常同时设 `vision: true`。
 - `extraArgs`：第一项须以 `--` 开头，后续项可以是参数值；最多 32 项。
 

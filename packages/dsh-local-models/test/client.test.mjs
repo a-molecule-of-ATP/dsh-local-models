@@ -2712,7 +2712,7 @@ test('高级设置布局联动：字段标题/约束/联动由渲染树保证；
     assert.ok(findAll(tree(), (n) => n.props && n.props.className === 'dsh-lm-muted' && textOf(n) === label).length > 0, `缺少字段标签：${label}`)
   }
   assert.equal(findAll(tree(), (n) => textOf(n).includes('最大输出 tokens（256–32768，步进 256）')).length, 0)
-  assert.equal(findAll(tree(), (n) => textOf(n).includes('并行槽数 -np（1–16）')).length, 0)
+  assert.equal(findAll(tree(), (n) => textOf(n).includes('并行槽数 -np（1–8）')).length, 0)
 
   const maxTokens = inputById(tree(), id('maxTokens'))
   assert.equal(maxTokens.props.min, 256)
@@ -2720,9 +2720,9 @@ test('高级设置布局联动：字段标题/约束/联动由渲染树保证；
   assert.equal(maxTokens.props.step, 256)
   assert.equal(maxTokens.props.title, '范围 256–32768，步进 256，默认 4096')
   const parallel = inputById(tree(), id('parallel'))
-  assert.equal(parallel.props.title, '范围 1–16，默认 1')
+  assert.equal(parallel.props.title, '范围 1–8，默认 1')
   assert.equal(parallel.props.min, 1)
-  assert.equal(parallel.props.max, 16)
+  assert.equal(parallel.props.max, 8)
   const ngl = () => inputById(tree(), id('ngl'))
   assert.equal(ngl().props.disabled, false)
   assert.equal(ngl().props.title, '范围 0–99，99=全部，默认 99')
@@ -2741,10 +2741,10 @@ test('高级设置布局联动：字段标题/约束/联动由渲染树保证；
   for (const key of ['imageMinTokens', 'imageMaxTokens']) {
     const input = inputById(tree(), id(key))
     assert.equal(input.props.min, 0)
-    assert.equal(input.props.max, 8192)
+    assert.equal(input.props.max, key === 'imageMinTokens' ? 4096 : 8192)
     assert.equal(input.props.step, 256)
     assert.equal(input.props.placeholder, '0')
-    assert.match(input.props.title, /范围 0–8192，步进 256，默认 0/)
+    assert.match(input.props.title, key === 'imageMinTokens' ? /范围 0–4096，步进 256，默认 0/ : /范围 0–8192，步进 256，默认 0/)
   }
   lane.update({ form: { ...form0, vision: false } })
   assert.equal(visionBlock(), undefined)
