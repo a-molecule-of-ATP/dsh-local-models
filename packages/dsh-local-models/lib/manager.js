@@ -20,7 +20,6 @@ import {
 } from './model-library.js'
 import { createRunHistory, runParamsOf } from './run-history.js'
 import { searchModels } from './model-search.js'
-import { createModelDownloader, suggestedModelId } from './model-download.js'
 import { resolveTunePlan, tunePresetCatalog, pickTuneParams, TUNE_PRESET_IDS } from './tuner.js'
 import { createImportManager } from './import-manager.js'
 import { createProbeManager } from './probe-manager.js'
@@ -172,16 +171,11 @@ export function probeBudgetOverlay(model, probeResults, caps, basis, base) {
   return overlay
 }
 
-export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration, readProbeResults, saveProbeResult, runHistory: providedRunHistory, detectGpu: providedDetectGpu, processMemory: providedProcessMemory, modelsRoot, fetchImpl }) {
+export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration, readProbeResults, saveProbeResult, runHistory: providedRunHistory, detectGpu: providedDetectGpu, processMemory: providedProcessMemory, fetchImpl }) {
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
   const tuneDetectGpu = typeof providedDetectGpu === 'function' ? providedDetectGpu : detectGpu
   const tuneProcessMemory = typeof providedProcessMemory === 'function' ? providedProcessMemory : processMemoryMiBForPid
   const runHistory = providedRunHistory || createRunHistory()
-  const modelDownloader = createModelDownloader({
-    modelsRoot: () => modelsRoot || null,
-    fetchImpl,
-    log: (message) => log?.(message),
-  })
   const lastUsed = new Map()
   // 外部进程模型（配置了 baseUrl）：插件只负责把请求路由到该 OpenAI 兼容端点，不启动、不结束、不探测其显存。
   // 默认视为「可直接接入」；用户点「停止」只在本插件内停用路由，不会结束外部进程；点「启动」会探测端点可达性。
@@ -1119,31 +1113,6 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
 
     async modelSearch(payload = {}) {
       return searchModels(payload, { fetchImpl })
-    },
-
-    modelDownload(payload = {}) {
-      const input = payload && typeof payload === 'object' ? payload : {}
-      const modelId = String(input.modelId ?? '').trim() || suggestedModelId(input.repo)
-      const dest = input.dest
-        ? undefined
-        : (modelsRoot ? path.join(modelsRoot, modelId) : undefined)
-      const job = modelDownloader.start({ ...input, modelId, ...(dest ? { dest } : {}) })
-      return {
-        job,
-        destination: {
-          directory: job.dest,
-          modelId,
-          hint: '主模型为 model.gguf，分片保留原名，mmproj 存为 mmproj.gguf；若 dest 是模型库外路径，下载后仍需导入/移入模型库。',
-        },
-      }
-    },
-
-    modelDownloadStatus(payload = {}) {
-      return modelDownloader.status(payload)
-    },
-
-    modelDownloadCancel(payload = {}) {
-      return modelDownloader.cancel(payload)
     },
 
     async adoptModelToLibrary(payload = {}) {

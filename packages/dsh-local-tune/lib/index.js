@@ -593,7 +593,7 @@ function renderSearch(data) {
     for (const option of data.ask.options) lines.push(`- ${option.label}`)
   }
   if (Array.isArray(data?.warnings) && data.warnings.length > 0) lines.push(`警告：${data.warnings.join('；')}`)
-  lines.push('下一步：按 preDownloadCheck 检查下载器；用 ask 确认后调用 local_model_download（传 confirmed:true），再用 local_model_download_status 查看进度。')
+  lines.push('下一步：按 preDownloadCheck 先检查是否有下载器类工具/插件；有则按其规范下载到默认目录；没有则先调用 ask 询问用户如何处理。')
   return lines.join('\n')
 }
 
@@ -607,14 +607,7 @@ function renderDownload(data) {
     lines.push(`- ${file.fileName || file.path}：${file.state}${file.error ? ' — ' + file.error : ''}`)
   }
   if (job.error) lines.push(`错误：${job.error}`)
-  lines.push('下一步：用 local_model_download_status 查询进度；完成后可导入/校验 GGUF 并启动。')
   return lines.join('\n')
-}
-
-function renderDownloadStatus(data) {
-  const job = data?.job
-  if (!job) return `本地模型下载任务：暂无任务（共 ${Array.isArray(data?.jobs) ? data.jobs.length : 0} 条）`
-  return renderDownload({ job })
 }
 
 function hasCustomParams(args) {

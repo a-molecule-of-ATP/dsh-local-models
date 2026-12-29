@@ -27,7 +27,7 @@
 
 1. `local_model_search` 只搜索不下载，返回 `candidates`（仓库、量化选项、文件列表、mmproj）和 `destination.directory`（默认 `<stateDir>/models/<id>/`）。
 2. 返回结果附带 `preDownloadCheck` 与 `instruction`：模型必须先检查当前可用工具/插件/本机命令里有没有下载器类能力；**有则按该下载器规范调用**，没有则**必须先调用 `ask` 工具询问用户**如何处理。返回的 `ask.options` 直接给出可选仓库/量化档位。
-3. 下载器核心（支持 `.part` 断点续传、取消与大小校验）在 `dsh-local-models` 的 `lib/model-download.js` 中提供给内部/后续 CLI 或面板使用；当前不额外注册下载类 Agent 工具，避免绕过“先检查已有下载器”的规则。
+3. 本包不提供内置下载工具；下载动作由已有的下载器工具或用户处理。
 
 ### 自定义参数 `params`（`local_model_tune`）
 

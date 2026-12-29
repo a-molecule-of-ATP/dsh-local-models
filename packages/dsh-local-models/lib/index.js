@@ -194,7 +194,6 @@ export function apply(ctx, config) {
     saveProbeResult,
     runHistory,
     notifyModelsUpdated,
-    modelsRoot: path.join(stateDir(), 'models'),
     fetchImpl: ctx?.fetch ?? undefined,
   })
 
@@ -211,9 +210,6 @@ export function apply(ctx, config) {
         preview: (payload) => manager.tunePreview(payload),
         apply: (payload) => manager.tuneApply(payload),
         search: (payload) => manager.modelSearch(payload),
-        download: (payload) => manager.modelDownload(payload),
-        downloadStatus: (payload) => manager.modelDownloadStatus(payload),
-        downloadCancel: (payload) => manager.modelDownloadCancel(payload),
         defaultModelsDir: path.join(stateDir(), 'models'),
       })
       log('localModelsTuner service provided')
