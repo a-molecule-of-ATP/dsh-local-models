@@ -3,12 +3,14 @@
       const groups = []
       const byKey = new Map()
       for (const item of items) {
-        const key = item.sourceId + '\u0000' + item.sourceLabel + '\u0000' + item.kind
+        const key = item.sourceId + '\u0000' + item.kind
         let group = byKey.get(key)
         if (!group) {
           group = { sourceId: item.sourceId, sourceLabel: item.sourceLabel, kind: item.kind, items: [] }
           byKey.set(key, group)
           groups.push(group)
+        } else if (typeof item.sourceLabel === 'string' && item.sourceLabel && (!group.sourceLabel || (group.sourceLabel.startsWith('插件 · ') && !item.sourceLabel.startsWith('插件 · ')))) {
+          group.sourceLabel = item.sourceLabel
         }
         group.items.push(item)
       }

@@ -45,6 +45,7 @@
         visibleGroups.push({ group, matched })
       }
       const groupKeyOf = (group) => kind + ':' + group.sourceId
+      const groupTitleOf = (group) => (/[\u4e00-\u9fff]/.test(group.sourceId || '') ? group.sourceId : (group.sourceLabel || group.sourceId))
       const defaultCollapsedFor = (group, index) => {
         if (group.sourceId === MISSING_GROUP_ID) return false
         return index !== 0
@@ -181,13 +182,13 @@
                 type: 'button',
                 className: 'dsh-lm-group-toggle',
                 'aria-expanded': !collapsedNow,
-                'aria-label': (collapsedNow ? '展开分组：' : '收起分组：') + group.sourceId,
+                'aria-label': (collapsedNow ? '展开分组：' : '收起分组：') + groupTitleOf(group),
                 title: group.sourceLabel || group.sourceId,
                 onClick: () => toggleGroup(group, index),
               },
               h('span', { className: 'dsh-lm-chevron' }, '▸'),
               h('span', { className: dotClass, 'aria-hidden': 'true' }),
-              h('span', { className: 'dsh-lm-group-title' + (group.kind === 'native' ? ' native' : '') }, group.sourceId),
+              h('span', { className: 'dsh-lm-group-title' + (group.kind === 'native' ? ' native' : '') }, groupTitleOf(group)),
             ),
             h(
               'label',
@@ -201,7 +202,7 @@
                 type: 'checkbox',
                 checked: allOn,
                 disabled: busyAny || checkable.length === 0,
-                'aria-label': '整组全选：' + group.sourceId,
+                'aria-label': '整组全选：' + groupTitleOf(group),
                 ref: (node) => {
                   if (node && typeof node === 'object') node.indeterminate = indeterminate
                 },
