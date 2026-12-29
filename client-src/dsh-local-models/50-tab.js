@@ -27,7 +27,7 @@
       const [previewSection, setPreviewSection] = React.useState(null)
       const [engineDraft, setEngineDraft] = React.useState('')
       const [autoStartDraft, setAutoStartDraft] = React.useState(true)
-      const [prewarmDraft, setPrewarmDraft] = React.useState(false)
+      const [prewarmDraft, setPrewarmDraft] = React.useState(true)
       const [engineSettingsOpen, setEngineSettingsOpen] = React.useState(true)
       const [openMenu, setOpenMenu] = React.useState(null)
       const [downloadOpen, setDownloadOpen] = React.useState(false)
@@ -216,7 +216,7 @@
           setAutoStartDraft((prev) => (prev === next ? prev : next))
         }
         if (!prewarmDirtyRef.current) {
-          const next = data.prewarmLastModel === true
+          const next = data.prewarmEngine !== false
           setPrewarmDraft((prev) => (prev === next ? prev : next))
         }
       }, [data])
@@ -1008,7 +1008,7 @@
           await call('save-settings', {
             enginePath,
             autoStartOnRequest: autoStartDraft !== false,
-            prewarmLastModel: prewarmDraft === true,
+            prewarmEngine: prewarmDraft !== false,
             idleMinutes: value,
           })
           idleDirtyRef.current = false

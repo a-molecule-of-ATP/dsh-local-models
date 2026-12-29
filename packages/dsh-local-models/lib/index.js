@@ -10,7 +10,8 @@ import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
 import { createEngineManager } from './engine-manager.js'
 import { createImportManager } from './import-manager.js'
-import { configPath, isExternalModel, loadConfig, normalizeConfig, saveConfig, stateDir } from './store.js'
+import { configPath, loadConfig, normalizeConfig, saveConfig, stateDir } from './store.js'
+import { prewarmEngine } from './engine-prewarm.js'
 import { createManager } from './manager.js'
 import { createPresetSync } from './preset-sync.js'
 
@@ -73,24 +74,6 @@ export function apply(ctx, config) {
       log(`vram calibration save failed: ${error?.message ?? error}`)
     }
   }
-  const lastModelPath = () => path.join(stateDir(), 'last-model.json')
-  const readLastModelId = () => {
-    try {
-      const raw = JSON.parse(fs.readFileSync(lastModelPath(), 'utf8'))
-      return typeof raw?.modelId === 'string' && raw.modelId.trim() ? raw.modelId.trim() : null
-    } catch {
-      return null
-    }
-  }
-  const rememberLastModel = (modelId) => {
-    if (!modelId) return
-    try {
-      fs.mkdirSync(stateDir(), { recursive: true })
-      fs.writeFileSync(lastModelPath(), JSON.stringify({ modelId, at: new Date().toISOString() }, null, 2), 'utf8')
-    } catch {
-      /* best-effort */
-    }
-  }
   const runHistory = createRunHistory({ filePath: path.join(stateDir(), 'run-history.json') })
   const activeRuns = new Map()
   let lastVramSampleAt = 0
@@ -100,7 +83,6 @@ export function apply(ctx, config) {
       const modelId = typeof event.modelId === 'string' ? event.modelId : (event.model?.id ?? '')
       if (!modelId) return
       if (event.type === 'started') {
-        if (event.origin !== 'probe') rememberLastModel(modelId)
         const id = runHistory.startRun({
           modelId,
           modelName: event.model?.name || modelId,
@@ -380,45 +362,36 @@ export function apply(ctx, config) {
   }, 30000)
   if (typeof idleTimer.unref === 'function') idleTimer.unref()
 
-  // 可选预热：DSH 启动后若开启了 prewarmLastModel，提前拉起上次运行过的托管模型，
-  // 首条消息无需再等 llama-server 冷启动。失败只记日志，不影响后续按需启动。
+  // 可选预热：DSH 启动后若开启了 prewarmEngine，仅预热 llama-server 可执行文件与 GPU 后端
+  //（--list-devices，旧构建回退 --version），不加载模型、不占显存；失败只记日志。
   let prewarmStarted = false
   let prewarmTimer = null
-  const prewarmLastModel = async () => {
+  const prewarmEngineOnce = async () => {
     if (prewarmStarted || disposed) return
     prewarmStarted = true
     try {
       const cfg = getConfig()
-      if (cfg.prewarmLastModel !== true) return
-      const modelId = readLastModelId()
-      if (!modelId) return
-      const model = cfg.models.find((item) => item.id === modelId)
-      if (!model || isExternalModel(model)) return
+      if (cfg.prewarmEngine === false) return
       if (!cfg.enginePath || !fs.existsSync(cfg.enginePath)) {
-        log(`prewarm skipped: engine missing (${modelId})`)
+        log('engine prewarm skipped: engine path missing')
         return
       }
-      if (!model.gguf || !fs.existsSync(model.gguf)) {
-        log(`prewarm skipped: model file missing (${modelId})`)
-        return
-      }
-      const rt = supervisor.snapshot(modelId)
-      if (rt.state === 'running' || rt.state === 'starting') return
-      log(`prewarm start: ${modelId}`)
-      await manager.start(modelId, { origin: 'prewarm' })
-      log(`prewarm ready: ${modelId}`)
+      log(`engine prewarm start: ${cfg.enginePath}`)
+      const result = await prewarmEngine(cfg.enginePath)
+      if (result.ok) log(`engine prewarm ok (${result.mode})`)
+      else log(`engine prewarm failed (${result.mode ?? 'none'}): ${result.error}`)
     } catch (error) {
-      log(`prewarm failed: ${error?.message ?? error}`)
+      log(`engine prewarm failed: ${error?.message ?? error}`)
     }
   }
   if (typeof ctx.on === 'function') {
     try {
-      ctx.on('ready', () => { void prewarmLastModel() })
+      ctx.on('ready', () => { void prewarmEngineOnce() })
     } catch {
       /* optional ready hook */
     }
   }
-  prewarmTimer = setTimeout(() => { void prewarmLastModel() }, 3000)
+  prewarmTimer = setTimeout(() => { void prewarmEngineOnce() }, 1500)
   if (typeof prewarmTimer.unref === 'function') prewarmTimer.unref()
 
   const dispose = () => {

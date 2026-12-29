@@ -29,7 +29,7 @@ node scripts/seed-dev-state.mjs --apply
   "enginePath": "D:/llama-poc/engine/llama-server.exe",
   "idleMinutes": 10,
   "autoStartOnRequest": true,
-  "prewarmLastModel": false,
+  "prewarmEngine": true,
   "models": [
     {
       "id": "qwen3.5-4b",
@@ -123,7 +123,7 @@ node scripts/seed-dev-state.mjs --apply
 ```
 
 引擎路径、GGUF 或 mmproj 不存在时会明确报错；不会静默回退 CPU。启动后轮询 `/v1/models`，最多等待 120 秒。Windows 停止使用 `taskkill /PID <pid> /T /F`；macOS/Linux 以 `detached:true` 建独立进程组，停止先向 `-pid` 组发 `SIGTERM`，8 秒未退出再发 `SIGKILL`，组不存在时回落单 PID。DSH 退出或插件释放时会清理进程。
-- **启动预热**：全局设置 `prewarmLastModel`（默认 false，面板「DSH 启动时预热上次运行的模型」）开启后，每次托管模型启动成功都会把模型 id 记到 `<stateDir>/last-model.json`；下次插件 `apply` 收到 `ready`（或 3 秒兜底定时器）时若引擎、模型文件存在且当前未运行，则以 `origin='prewarm'` 调用 `manager.start` 提前拉起上次模型（同样走实时显存预算校验，失败只记日志不拦截后续按需启动）。
+- **启动预热引擎**：全局设置 `prewarmEngine`（默认 true，面板「DSH 启动时预热引擎」）开启后，插件 `apply` 收到 `ready`（或 1.5 秒兜底定时器）时在后台执行 `llama-server --list-devices` 预热可执行文件与 CUDA/Metal/Vulkan 后端设备枚举；旧构建不支持该参数时回退 `--version`。**不加载模型、不启动模型进程、不占显存**；失败只记日志，不影响后续按需启动。
 
 ## DSH 适配器
 
@@ -217,7 +217,7 @@ node scripts/seed-dev-state.mjs --apply
 | `/api/dsh-local-models/stop` | `{id?}` | 停一个或全部 |
 | `/api/dsh-local-models/save-model` | `{model}` | 新增/覆盖模型卡 |
 | `/api/dsh-local-models/delete-model` | `{id, removeFiles?}` | 停止并删除配置；仅当 `gguf` 位于库内 `models/<id>/` 且 `removeFiles: true` 时清理库目录，外部 GGUF 永不删除 |
-| `/api/dsh-local-models/save-settings` | `{enginePath?, idleMinutes?, autoStartOnRequest?, prewarmLastModel?, toolProfiles?, toolPresets?, sectionPresets?}` | 保存全局设置 / 白名单覆盖（按模型键合并，`null` 删除）/ 预设（整体替换） |
+| `/api/dsh-local-models/save-settings` | `{enginePath?, idleMinutes?, autoStartOnRequest?, prewarmEngine?, toolProfiles?, toolPresets?, sectionPresets?}` | 保存全局设置 / 白名单覆盖（按模型键合并，`null` 删除）/ 预设（整体替换） |
 | `/api/dsh-local-models/engine-install` | `{confirm: true, version?, backend?}` | 后台下载/校验/解压托管引擎；`confirm` 非 `true` 拒绝；同一时刻仅一个任务；进度读 `state.engine.job` |
 | `/api/dsh-local-models/engine-cancel` | `{}` | 取消进行中的引擎任务（保留 `.part` 与已下载 zip，可续传） |
 | `/api/dsh-local-models/models-scan-ollama` | `{}` | 只读扫描 `~/.ollama/models/manifests`，返回 `{ollama:{root, models[], errors[]}}`；坏清单/缺失 blob 记入 `errors` 不中断 |

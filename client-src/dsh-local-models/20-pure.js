@@ -727,7 +727,7 @@
         idleMinutes: finiteNumber(source.idleMinutes),
         autoStartOnRequest:
           typeof source.autoStartOnRequest === 'boolean' ? source.autoStartOnRequest : null,
-        prewarmLastModel: source.prewarmLastModel === true,
+        prewarmEngine: source.prewarmEngine !== false,
         toolProfiles: source.toolProfiles && typeof source.toolProfiles === 'object' && !Array.isArray(source.toolProfiles)
           ? source.toolProfiles
           : {},

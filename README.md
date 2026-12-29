@@ -5,7 +5,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 5 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，覆盖诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 34/34 测试文件（362 例）通过。**
+> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 5 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，覆盖诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 35/35 测试文件（363 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）。
 
@@ -316,7 +316,7 @@ WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp
   Flash Attention、KV 类型、并行槽数、图片 token、思考模式与额外参数。
 - **元数据以导入探测与保存配置为准**：导入向导会先调用 `models-inspect` 读取 GGUF / Ollama 元数据并给出上下文、`thinking`、`vision` 等建议；保存后运行时按模型卡字段工作，不会在每次启动时重新读取 GGUF 头覆盖配置。
 - **仅本机可用**：bridge 只接受回环地址请求；无鉴权、无远程访问、无多用户隔离。
-- **进程生命周期简单**：运行时状态在内存里，重启 DSH 默认不恢复上次运行的模型（有任务发消息会按 `autoStartOnRequest` 自动拉起；可在设置里开启 `prewarmLastModel`，启动时预热上次运行的托管模型）；
+- **进程生命周期简单**：运行时状态在内存里，重启 DSH 默认不恢复上次运行的模型（有任务发消息会按 `autoStartOnRequest` 自动拉起；`prewarmEngine` 默认开启，启动时仅预热 llama-server 可执行文件与 GPU 后端，不加载模型、不占显存）；
   同一模型只保留一个运行实例，但显存允许时可同时运行多个模型（不同模型各自独立进程/端口）；配置 `baseUrl` 的外部模型直接路由到已有 OpenAI 兼容服务（如 llama-server / Ollama / LM Studio），插件不启动/不结束外部进程、不校验其显存预算；删除模型默认只删配置、不动磁盘上的 GGUF，仅当模型位于模型库内并勾选「同时删除模型库内文件」时才清理 `models/<id>/`，外部 GGUF 永不删除；模型库里的孤儿目录需在磁盘管理卡片中单独确认清理。
 - **运行历史边界**：最多保留 200 条（面板展示最近 50 条），每次运行仅保留最近 30 条请求明细、其余按累计值聚合；显存峰值依赖启动校准与请求结束时的按 PID 实测采样，
   取不到 GPU 进程显存时只显示已拿到校准值的峰值；上下文探测（`origin=probe`）不写入历史。

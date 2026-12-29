@@ -1276,7 +1276,7 @@ test('全局设置：空闲卸载保存与非法输入拦截', async () => {
 
   callChange(input(), '30')
   callCheck(inputById(client.tree(), 'local-models-auto-start'), false)
-  callCheck(inputById(client.tree(), 'local-models-prewarm'), true)
+  callCheck(inputById(client.tree(), 'local-models-prewarm'), false)
   callChange(inputById(client.tree(), 'local-models-engine-path'), 'D:/other/llama-server.exe')
   await flush()
   saveSettings().props.onClick()
@@ -1286,7 +1286,7 @@ test('全局设置：空闲卸载保存与非法输入拦截', async () => {
   assert.deepEqual(reqs[0].body, {
     enginePath: 'D:/other/llama-server.exe',
     autoStartOnRequest: false,
-    prewarmLastModel: true,
+    prewarmEngine: false,
     idleMinutes: 30,
   })
   assert.equal(client.controls.db.idleMinutes, 30)

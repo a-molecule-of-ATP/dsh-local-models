@@ -144,9 +144,9 @@
                             setPrewarmDraft(!!(event && event.target && event.target.checked))
                           },
                         }),
-                        h('span', null, 'DSH 启动时预热上次运行的模型'),
+                        h('span', null, 'DSH 启动时预热引擎'),
                       ),
-                      h('span', { className: 'dsh-lm-muted' }, '提前拉起模型进程，首条消息省去冷启动；会提前占用显存'),
+                      h('span', { className: 'dsh-lm-muted' }, '后台运行引擎设备探测预热可执行文件与 GPU 后端；不加载模型、不占显存'),
                     ),
                     h(
                       'div',
