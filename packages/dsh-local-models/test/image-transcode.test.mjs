@@ -1,8 +1,9 @@
 // Unit tests for lib/image-transcode.js — WebP/GIF/动图/长边限制/PNG-JPG 直通。
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import sharp from 'sharp'
-import { prepareImagesForVision, pickFrameIndices, summarizePrepared } from '../lib/image-transcode.js'
+import { parsePngDimensions, prepareImagesForVision, prepareImagesWithCli, pickFrameIndices, sniffImageDimensions, summarizePrepared } from '../lib/image-transcode.js'
 
 async function solidPng(color, width = 16, height = 8) {
   return sharp({ create: { width, height, channels: 3, background: color } }).png().toBuffer()
@@ -101,4 +102,35 @@ test('超长边 PNG 等比缩小到 1536 以内并转 RGB；小图 PNG/JPG 原�
 
 test('损坏/非图片字节给出明确错误而不是静默返回空', async () => {
   await assert.rejects(() => prepareImagesForVision(Buffer.from([1, 2, 3, 4]), 'image/png'), /图片|Input|unsupported/i)
+})
+
+test('跨平台回退：sharp 不可用时通过 ImageMagick/sips/ffmpeg 输出 PNG 帧', async () => {
+  const png = await solidPng({ r: 10, g: 20, b: 30 }, 12, 6)
+  assert.deepEqual(parsePngDimensions(png), { width: 12, height: 6 })
+  assert.equal(sniffImageDimensions(png).width, 12)
+
+  const calls = []
+  const fakeMagick = async (file, args) => {
+    calls.push([file, args])
+    const pattern = args[args.length - 1]
+    fs.writeFileSync(pattern.replace('%03d', '001'), png)
+  }
+  const out = await prepareImagesWithCli(Buffer.from('fake-webp'), 'image/webp', { platform: 'linux', run: fakeMagick })
+  assert.equal(out.transcoder, 'magick')
+  assert.equal(out.mode, 'webp-to-png')
+  assert.equal(out.images.length, 1)
+  assert.equal(out.images[0].width, 12)
+  assert.equal(calls[0][0], 'magick')
+  assert.ok(calls[0][1].includes('-alpha'))
+
+  let sipsArgs = null
+  const fakeSips = async (file, args) => {
+    sipsArgs = [file, args]
+    const outPath = args[args.indexOf('--out') + 1]
+    fs.writeFileSync(outPath, png)
+  }
+  const mac = await prepareImagesWithCli(Buffer.from('fake-gif'), 'image/gif', { platform: 'darwin', run: fakeSips })
+  assert.equal(mac.transcoder, 'sips')
+  assert.equal(mac.images[0].width, 12)
+  assert.equal(sipsArgs[0], 'sips')
 })

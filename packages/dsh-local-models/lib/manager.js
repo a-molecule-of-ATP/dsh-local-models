@@ -21,6 +21,7 @@ import {
 import { createRunHistory, runParamsOf } from './run-history.js'
 import { searchModels } from './model-search.js'
 import { resolveTunePlan, tunePresetCatalog, pickTuneParams, TUNE_PRESET_IDS } from './tuner.js'
+import { normalizeEvalCandidates, runTuneEvaluation } from './tune-eval.js'
 import { createImportManager } from './import-manager.js'
 import { createProbeManager } from './probe-manager.js'
 import { externalApiBase, isExternalModel, logPath, MODEL_ID_RE, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, validateModel } from './store.js'
@@ -171,7 +172,7 @@ export function probeBudgetOverlay(model, probeResults, caps, basis, base) {
   return overlay
 }
 
-export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration, readProbeResults, saveProbeResult, runHistory: providedRunHistory, detectGpu: providedDetectGpu, processMemory: providedProcessMemory, fetchImpl }) {
+export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration, readProbeResults, saveProbeResult, runHistory: providedRunHistory, detectGpu: providedDetectGpu, processMemory: providedProcessMemory, fetchImpl, evalReportPath }) {
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
   const tuneDetectGpu = typeof providedDetectGpu === 'function' ? providedDetectGpu : detectGpu
   const tuneProcessMemory = typeof providedProcessMemory === 'function' ? providedProcessMemory : processMemoryMiBForPid
@@ -1032,6 +1033,113 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         startupLog,
         ...plan,
       }
+    },
+
+    // 自动调参评测循环：逐个候选应用参数、启动、发固定基准请求、记录速度/TTFT/显存，结束后恢复原参数与原运行状态。
+    async tuneEvaluate(payload = {}) {
+      const { input, model, id } = tuneTarget(payload)
+      if (isExternalModel(model)) throw new Error(`外部模型 ${id} 由外部进程提供服务，不支持自动调参评测`)
+      const candidates = normalizeEvalCandidates(input.candidates, TUNE_PRESET_IDS.map((preset) => ({ preset })))
+      if (candidates.length === 0) throw new Error('没有可评测的候选（需要 preset 或 params）')
+      const original = { ...model }
+      const wasRunning = supervisor.snapshot(id)?.state === 'running'
+      const fetchFn = typeof fetchImpl === 'function' ? fetchImpl : fetch
+      let report
+      try {
+        report = await runTuneEvaluation({
+          modelId: id,
+          candidates,
+          runs: input.runs,
+          prompt: input.prompt,
+          maxTokens: input.maxTokens,
+          saveReport: async (value) => {
+            if (!evalReportPath) return
+            fs.mkdirSync(path.dirname(evalReportPath), { recursive: true })
+            fs.writeFileSync(evalReportPath, JSON.stringify(value, null, 2), 'utf8')
+          },
+          runCandidate: async (candidate) => {
+            let applied
+            try {
+              applied = await this.tuneApply({
+                modelId: id,
+                preset: candidate.preset,
+                params: candidate.params,
+                dryRun: true,
+              })
+            } catch (error) {
+              return { infeasible: true, reason: error?.message ?? String(error) }
+            }
+            if (!applied.feasible) return { infeasible: true, reason: applied.reason || '显存预算不足', params: applied.params }
+            const run = await this.tuneApply({
+              modelId: id,
+              preset: candidate.preset,
+              params: candidate.params,
+              start: true,
+            })
+            if (!run.started) return { ok: false, error: run.startError || '试启动失败', params: run.params }
+            const rt = supervisor.snapshot(id)
+            if (!rt?.port) return { ok: false, error: '启动后没有可用端口', params: run.params }
+            const started = Date.now()
+            let body = null
+            let response = null
+            try {
+              response = await fetchFn(`http://127.0.0.1:${rt.port}/v1/chat/completions`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: id,
+                  messages: [{ role: 'user', content: candidate.prompt }],
+                  max_tokens: candidate.maxTokens,
+                  temperature: 0,
+                  stream: false,
+                }),
+                signal: AbortSignal.timeout(120000),
+              })
+              if (!response.ok) throw new Error(`基准请求 HTTP ${response.status}`)
+              body = await response.json()
+            } catch (error) {
+              try { await this.stop(id) } catch { /* ignore */ }
+              return { ok: false, error: error?.message ?? String(error), params: run.params }
+            }
+            const elapsedMs = Date.now() - started
+            let peakVramMiB = null
+            try {
+              const gpu = await tuneDetectGpu({ force: true })
+              peakVramMiB = await tuneProcessMemory(rt.pid, gpu?.processes)
+            } catch { /* 显存取不到不影响评测 */ }
+            try { await this.stop(id) } catch { /* ignore */ }
+            const completionTokens = Number(body?.usage?.completion_tokens ?? 0)
+            const promptTokens = Number(body?.usage?.prompt_tokens ?? 0)
+            const timingSpeed = Number(body?.timings?.predicted_per_second ?? NaN)
+            const promptMs = Number(body?.timings?.prompt_ms ?? NaN)
+            const tokensPerSec = Number.isFinite(timingSpeed) && timingSpeed > 0
+              ? Math.round(timingSpeed * 100) / 100
+              : completionTokens > 0 ? Math.round((completionTokens / Math.max(1, elapsedMs - (Number.isFinite(promptMs) ? promptMs : 0))) * 100000) / 100 : null
+            return {
+              ok: true,
+              tokensPerSec,
+              ttftMs: Number.isFinite(promptMs) ? Math.round(promptMs) : null,
+              peakVramMiB,
+              elapsedMs,
+              promptTokens,
+              completionTokens,
+              params: run.params,
+            }
+          },
+        })
+      } finally {
+        try {
+          await this.stop(id)
+        } catch { /* ignore */ }
+        try {
+          await this.saveModel(original)
+          if (wasRunning) await this.start(id).catch(() => {})
+        } catch (error) {
+          log?.(`tune evaluate restore failed: ${error?.message ?? error}`)
+        }
+      }
+      log?.(`tune evaluated: ${id} candidates=${report.candidates.length} best=${report.best?.label ?? 'none'}`)
+      return report
     },
 
     // 给 Agent 看诊断信息：当前参数/预算/实测曲线/信号 + 最近运行历史 + 日志尾部，用于自主决定下一轮调参。

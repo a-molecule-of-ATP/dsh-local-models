@@ -37,6 +37,8 @@ export const DISCOVERY_TOOL_NAMES = [
   'local_model_search',
 ]
 
+export const EVAL_TOOL_NAMES = ['local_model_eval']
+
 const TUNE_PARAM_PROPERTIES = {
   contextWindow: {
     type: 'integer',
@@ -305,6 +307,30 @@ const SEARCH_PARAMETERS = {
   required: ['query'],
 }
 
+const EVAL_PARAMETERS = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    modelId: { type: 'string', description: '要评测的本地模型 id。' },
+    candidates: {
+      type: 'array',
+      description: '候选参数组合（最多 8 个）；不传则评测 low-vram / balanced / long-context 三个预设。每项 {label?, preset?, params?}。',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string' },
+          preset: { type: 'string', enum: PRESET_IDS },
+          params: { type: 'object', properties: TUNE_PARAM_PROPERTIES },
+        },
+      },
+    },
+    runs: { type: 'integer', minimum: 1, maximum: 5, description: '每个候选重复基准次数（默认 2，最多 5）。' },
+    prompt: { type: 'string', description: '可选：固定基准提示词。' },
+    maxTokens: { type: 'integer', minimum: 16, maximum: 1024, description: '基准生成最大 tokens（默认 128）。' },
+  },
+  required: ['modelId'],
+}
+
 export const TOOL_OUTPUT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -323,6 +349,7 @@ export const TOOL_DESCRIPTIONS = {
   history: '查看本地模型的运行性能历史（可按 modelId 过滤）：每次运行的状态、停止/退出原因与错误、启动参数快照、用时、TTFT、生成速度 tokens/s、显存峰值、输入/输出 tokens 与最近请求错误，用于对比不同参数的效果。只读。',
   tune: '按显存预算预览或应用本地模型参数：不传 preset/params 时对比三个预设；传 preset 和/或 params 且 dryRun:true 时只预览预算、改动与可行性；不设 dryRun（或 false）时保存配置并按需试启动（start:true）。params 可自定义 contextWindow（2048–1048576）、maxTokens（256–32768）、kvType（q8_0/f16）、flashAttention（on/off/auto）、parallel（1–8）、ngl（0–999）、fit（布尔）、extraArgs（字符串数组，首项 -- 开头，最多 32 项），以及语义化高级参数：MoE 专家放置/缓存（cpuMoe / nCpuMoe / moeCacheMiB / moeCacheCpuShare）、投机解码 MTP/DFlash/DSpark/ngram（specType / specDraftModel / specDraftMax / specDraftMin / specDraftNgl / specDraftUbatch / specDraftCpuMoe）、主机提示缓存（cacheRamMiB / ctxCheckpoints）；preset 只是起点，可被 params 覆盖。apply 会写入 ~/.dsh/local-models/config.json 并在需要时先停止运行中的模型；仅在用户要求调参或你正在按诊断结果自主调优时调用；feasible=false 会拒绝写入。',
   search: '搜索在线 GGUF 模型仓库（ModelScope 优先、HuggingFace 兼容），返回候选仓库与可选量化档位、文件路径、大小和默认下载目录。只读搜索，不会自动下载。重要：返回结果会附带 preDownloadCheck 与 ask 选项；你必须先检查当前可用工具/插件里是否已有下载器类能力：有则按该下载器规范调用并把文件放入 destination.directory；没有则必须先调用 ask 工具让用户确认要下载的仓库、量化档位、是否含 mmproj 以及存放目录，用户未确认前不得下载。',
+  evaluate: '自动调参评测循环：对候选参数组合（不传则三个预设）逐个按显存预算校验、应用、启动 llama-server、发送固定基准请求若干次，收集平均速度 tokens/s、TTFT、显存峰值与成功率，生成排序报告和最佳推荐，报告落盘 <stateDir>/tune-eval.json；结束后自动恢复原参数与原运行状态。注意评测会真实起停模型并清空该模型的运行历史追加记录；耗时较长，仅在用户明确要求评测时调用。',
 }
 
 export const TOOL_PARAMETERS = {
@@ -332,6 +359,7 @@ export const TOOL_PARAMETERS = {
   history: HISTORY_PARAMETERS,
   tune: TUNE_PARAMETERS,
   search: SEARCH_PARAMETERS,
+  evaluate: EVAL_PARAMETERS,
 }
 
 function isFiniteNumber(value) {
@@ -610,6 +638,20 @@ function renderDownload(data) {
   return lines.join('\n')
 }
 
+function renderEval(data) {
+  const lines = [`自动调参评测报告（模型 ${data?.modelId || '?'}，每候选 ${data?.runsPerCandidate ?? '?'} 次）`]
+  const candidates = Array.isArray(data?.candidates) ? data.candidates : []
+  if (candidates.length === 0) lines.push('- 没有可评测的候选参数组合')
+  candidates.forEach((item, index) => {
+    const status = item.feasible === false ? `不可行：${item.reason || '预算不足'}` : `成功率 ${Math.round((item.successRate ?? 0) * 100)}%`
+    lines.push(`${index + 1}. ${item.label} — ${status}；平均速度 ${item.avgTokensPerSec ?? '未知'} tok/s；TTFT ${item.avgTtftMs ?? '未知'} ms；显存峰值 ${item.peakVramMiB ?? '未知'} MiB`)
+    if (Array.isArray(item.errors) && item.errors.length > 0) lines.push(`   错误：${item.errors.join('；').slice(0, 300)}`)
+  })
+  if (data?.best) lines.push(`推荐：${data.best.label}（平均速度 ${data.best.avgTokensPerSec ?? '未知'} tok/s）`)
+  else lines.push('推荐：无（没有成功完成的候选）')
+  return lines.join('\n')
+}
+
 function hasCustomParams(args) {
   return args?.params !== undefined || args?.contextWindow !== undefined || args?.maxTokens !== undefined
 }
@@ -624,6 +666,7 @@ function presentCallTitle(toolKey, args) {
     history: '运行性能历史',
     tune: args?.dryRun === true || (!args?.preset && !hasCustomParams(args || {})) ? '本地模型调优预览' : '本地模型调优',
     search: '在线模型搜索',
+    evaluate: '自动调参评测',
   }
   return `${titles[toolKey]}${model}${toolKey === 'tune' ? preset : ''}`
 }
@@ -731,6 +774,20 @@ export function apply(ctx, config = {}) {
   })
 
   // 在线模型搜索：只注册这一个工具；下载由模型按结果提示先检查现有下载器/CLI，否则用 ask 询问用户。
+  if (typeof tuner.evaluate === 'function') {
+    register('evaluate', 'local_model_eval', EVAL_PARAMETERS, async (args) => {
+      const modelId = String(args?.modelId ?? '').trim()
+      if (!modelId) throw new Error('local_model_eval 需要 modelId；可先调用 local_model_status 获取已配置模型')
+      return tuner.evaluate({
+        modelId,
+        candidates: args?.candidates,
+        runs: args?.runs,
+        prompt: args?.prompt,
+        maxTokens: args?.maxTokens,
+      })
+    }, renderEval)
+  }
+
   const hasDiscovery = typeof tuner.search === 'function'
   if (!hasDiscovery) return
 

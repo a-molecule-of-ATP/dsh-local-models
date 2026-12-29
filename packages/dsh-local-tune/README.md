@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../../LICENSE)
 
-把本地模型的「状态 / 诊断 / 日志 / 历史 / 调参」以及「在线模型搜索」按用途拆成专注的 DSH Agent 工具：5 个调优工具 + 1 个在线搜索工具。它不直接读写配置，也不重复实现显存预算：通过 Cordis 服务 `localModelsTuner` 调用 `dsh-local-models` 的后端能力，让对话里的 Agent 完成 **搜索 → 检查下载器 / ask 确认 → 诊断 → 自定义调参 → 试启动 → 再诊断** 的闭环，预设只作为起点。
+把本地模型的「状态 / 诊断 / 日志 / 历史 / 调参 / 自动评测」以及「在线模型搜索」按用途拆成专注的 DSH Agent 工具：5 个调优工具 + 1 个在线搜索工具 + 1 个自动评测工具。它不直接读写配置，也不重复实现显存预算：通过 Cordis 服务 `localModelsTuner` 调用 `dsh-local-models` 的后端能力，让对话里的 Agent 完成 **搜索 → 检查下载器 / ask 确认 → 诊断 → 自定义调参 → 试启动 → 批量评测 → 再诊断** 的闭环，预设只作为起点。
 
 ## 依赖与安装
 
@@ -20,6 +20,7 @@
 | `local_model_history` | 运行历史 | — | `modelId`、`historyLimit`、`requestLimit` | 返回运行性能历史：状态/停止原因/错误、参数快照、用时、TTFT/速度 tokens/s、显存峰值、输入输出 tokens、最近请求错误。只读 |
 | `local_model_tune` | 调参 | `modelId` | `preset`、`params`、`contextWindow`、`maxTokens`、`dryRun`、`start` | 不传 `preset`/`params` 时对比全部三个预设；传 `preset` 和/或 `params` + `dryRun:true` 只预览预算与改动；不设 `dryRun` 则保存配置（运行中会先停），`start:true` 保存后试启动并返回结果/启动日志尾部；`feasible=false` 拒绝写入 |
 | `local_model_search` | 在线搜索模型 | `query` | `source`（all/modelscope/huggingface）、`limit` | 搜索 ModelScope/HuggingFace GGUF 仓库，返回候选、量化档位、分片、mmproj 与默认下载目录；结果要求模型先检查当前可用工具/插件是否有下载器，没有必须先调用 `ask` 询问用户 |
+| `local_model_eval` | 自动调参评测 | `modelId` | `candidates`（最多 8 个 `{label,preset,params}`，缺省三预设）、`runs`（1–5，默认 2）、`prompt`、`maxTokens`（默认 128） | 逐个预算校验→应用→启动→发固定基准提示→收集平均速度/TTFT/显存峰值/成功率，排序输出报告和推荐，落盘 `<stateDir>/tune-eval.json`，结束后恢复原参数与原运行状态 |
 
 工具输出同时有结构化 `data` 与中文渲染文本（诊断信号、日志行、历史指标、参数改动、预算、试启动结果、搜索结果与下载进度），便于 Agent 直接引用。
 

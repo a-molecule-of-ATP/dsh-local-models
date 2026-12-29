@@ -195,6 +195,7 @@ export function apply(ctx, config) {
     runHistory,
     notifyModelsUpdated,
     fetchImpl: ctx?.fetch ?? undefined,
+    evalReportPath: path.join(stateDir(), 'tune-eval.json'),
   })
 
   // 参数预设/一键调优服务：供独立插件包 dsh-local-tune 的 agent 工具注入调用。
@@ -210,6 +211,7 @@ export function apply(ctx, config) {
         preview: (payload) => manager.tunePreview(payload),
         apply: (payload) => manager.tuneApply(payload),
         search: (payload) => manager.modelSearch(payload),
+        evaluate: (payload) => manager.tuneEvaluate(payload),
         defaultModelsDir: path.join(stateDir(), 'models'),
       })
       log('localModelsTuner service provided')
