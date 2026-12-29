@@ -7,6 +7,7 @@ import { loadLib, makeTempDir, removeDir } from './helpers.mjs'
 
 const tuner = await loadLib('tuner.js')
 const { createManager } = await loadLib('manager.js')
+const { createRunHistory } = await loadLib('run-history.js')
 
 const MIB = 1024 * 1024
 
@@ -208,11 +209,13 @@ function setupManager() {
   }
   const events = []
   const runtimes = {}
+  const failState = { failStart: false }
   const supervisor = {
     listRuntime: () => runtimes,
     snapshot: (id) => runtimes[id] ?? { state: 'stopped', pid: null, port: null, contextWindow: null },
     async start(model) {
       events.push(['start', model.id])
+      if (failState.failStart) throw new Error('模拟启动失败：CUDA out of memory')
       runtimes[model.id] = { state: 'running', pid: 1234, port: 18080, contextWindow: model.contextWindow }
       return runtimes[model.id]
     },
@@ -232,6 +235,7 @@ function setupManager() {
     dispose() {},
   }
   const gpu = { name: 'Fake GPU', backend: 'cuda', totalMiB: 16384, freeMiB: 14000, processes: [] }
+  const history = createRunHistory()
   const manager = createManager({
     ctx: { emit(name, payload) { events.push(['emit', name, payload]) } },
     getConfig: () => cfg,
@@ -245,6 +249,7 @@ function setupManager() {
     readProbeResults: () => ({}),
     detectGpu: async () => gpu,
     processMemory: async () => 2048,
+    runHistory: history,
   })
   return {
     dir,
@@ -253,6 +258,8 @@ function setupManager() {
     events,
     runtimes,
     gpu,
+    history,
+    failState,
     manager,
     cleanup() {
       if (process.env.DSH_LOCAL_MODELS_STATE_DIR === dir) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
@@ -312,7 +319,7 @@ test('manager tuneApply：dryRun 不写配置；apply 会停运行中模型并�
     assert.equal(env.cfg.models[0].kvType, 'f16', 'dryRun 不改内存配置')
     assert.equal(env.events.some((e) => e[0] === 'stop'), false)
 
-    await assert.rejects(() => env.manager.tuneApply({ modelId: 'm1' }), /缺少 preset/)
+    await assert.rejects(() => env.manager.tuneApply({ modelId: 'm1' }), /缺少调参参数/)
 
     const applied = await env.manager.tuneApply({ modelId: 'm1', preset: 'balanced' })
     assert.equal(applied.applied, true)
@@ -350,6 +357,246 @@ test('manager tuneApply：不可行（显存不足）时拒绝且不改配置', 
     )
     assert.equal(env.cfg.models[0].kvType, 'f16', '未写入配置')
     assert.equal(env.events.some((e) => e[0] === 'stop'), false)
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('resolveTunePlan：自定义 params 补丁（非预设）、与 preset 叠加及范围校验', () => {
+  const model = fakeModel()
+  const evaluate = makeFakeEvaluate({ freeMiB: 8000, fixedMiB: 2000, kvMiBPer1K: 100 })
+  const patch = {
+    contextWindow: 16384,
+    maxTokens: 1024,
+    kvType: 'q8_0',
+    flashAttention: 'on',
+    parallel: 1,
+    ngl: 60,
+    fit: true,
+    extraArgs: ['--flash-attn', 'on'],
+  }
+  const custom = tuner.resolveTunePlan({ model, patch, nativeContextLength: 262144, evaluate })
+  assert.equal(custom.preset, 'custom')
+  assert.equal(custom.presetName, '自定义参数')
+  assert.equal(custom.feasible, true)
+  assert.deepEqual(custom.params, patch)
+  assert.equal(custom.recommendedContextWindow, 16384)
+  assert.equal(custom.changes.ngl.from, 99)
+  assert.equal(custom.changes.ngl.to, 60)
+  assert.equal(custom.changes.fit.from, false)
+  assert.equal(custom.changes.fit.to, true)
+  assert.deepEqual(custom.changes.extraArgs.from, [])
+  assert.deepEqual(custom.changes.extraArgs.to, ['--flash-attn', 'on'])
+
+  // 只改 maxTokens：其余参数（包括 kvType=f16、parallel=4）原样保留
+  const onlyMax = tuner.resolveTunePlan({ model, patch: { maxTokens: 2048 }, evaluate })
+  assert.equal(onlyMax.params.contextWindow, 32768)
+  assert.equal(onlyMax.params.maxTokens, 2048)
+  assert.equal(onlyMax.params.kvType, 'f16')
+  assert.equal(onlyMax.params.parallel, 4)
+  assert.equal(onlyMax.changes.maxTokens.to, 2048)
+
+  // preset + patch 叠加：patch 覆盖预设的上下文/输出及基础字段
+  const combo = tuner.resolveTunePlan({
+    model,
+    presetId: 'low-vram',
+    patch: { contextWindow: 12288, maxTokens: 1536, kvType: 'f16' },
+    nativeContextLength: 262144,
+    evaluate,
+  })
+  assert.equal(combo.preset, 'low-vram')
+  assert.equal(combo.params.contextWindow, 12288)
+  assert.equal(combo.params.maxTokens, 1536)
+  assert.equal(combo.params.kvType, 'f16')
+  assert.equal(combo.params.flashAttention, 'on')
+  assert.equal(combo.params.parallel, 1)
+  assert.equal(combo.feasible, true)
+
+  assert.throws(() => tuner.resolveTunePlan({ model, evaluate }), /缺少调参参数/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: [], evaluate }), /params 必须是对象/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { foo: 1 }, evaluate }), /不支持的自定义调参字段/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { contextWindow: 1024 }, evaluate }), /contextWindow 需在 2048–1048576 之间/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { maxTokens: 64 }, evaluate }), /maxTokens 需在 256–32768 之间/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { kvType: 'q4' }, evaluate }), /kvType 只能是 q8_0 \/ f16/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { flashAttention: 'yes' }, evaluate }), /flashAttention 只能是 on \/ off \/ auto/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { parallel: 9 }, evaluate }), /parallel 需为 1–8 的整数/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { ngl: -1 }, evaluate }), /ngl 需为 0–999 的整数/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { fit: 'yes' }, evaluate }), /fit 必须是布尔值/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { extraArgs: ['x'] }, evaluate }), /extraArgs 必须以 -- 参数开头/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { extraArgs: 'x' }, evaluate }), /extraArgs 必须是字符串数组/)
+  // 自定义参数超预算同样不可行
+  const over = tuner.resolveTunePlan({ model, patch: { contextWindow: 131072 }, nativeContextLength: 262144, evaluate })
+  assert.equal(over.feasible, false)
+  assert.match(over.reason, /超出空闲显存/)
+})
+
+test('manager tunePreview/tuneApply 自定义 params 与 start 试启动（成功 / 失败返回日志）', async () => {
+  const env = setupManager()
+  try {
+    const preview = await env.manager.tunePreview({
+      modelId: 'm1',
+      params: { contextWindow: 16384, maxTokens: 2048, kvType: 'q8_0', flashAttention: 'on', parallel: 1, ngl: 60 },
+    })
+    assert.equal(preview.presets.length, 1)
+    assert.equal(preview.plan.preset, 'custom')
+    assert.equal(preview.plan.presetName, '自定义参数')
+    assert.equal(preview.plan.params.contextWindow, 16384)
+    assert.equal(preview.plan.params.ngl, 60)
+    assert.equal(preview.plan.changes.ngl.from, 99)
+    assert.equal(preview.plan.changes.ngl.to, 60)
+    assert.equal(preview.plan.feasible, true)
+
+    const dry = await env.manager.tuneApply({ modelId: 'm1', params: { contextWindow: 16384, maxTokens: 2048 }, dryRun: true })
+    assert.equal(dry.applied, false)
+    assert.equal(dry.dryRun, true)
+    assert.equal(dry.preset, 'custom')
+    assert.equal(dry.params.contextWindow, 16384)
+    assert.equal(env.cfg.models[0].contextWindow, 32768, 'dryRun 不改内存配置')
+
+    const applied = await env.manager.tuneApply({
+      modelId: 'm1',
+      params: { contextWindow: 16384, maxTokens: 2048, ngl: 60, extraArgs: ['--flash-attn', 'on'] },
+      start: true,
+    })
+    assert.equal(applied.applied, true)
+    assert.equal(applied.preset, 'custom')
+    assert.equal(applied.startRequested, true)
+    assert.equal(applied.started, true)
+    assert.equal(applied.startError, null)
+    assert.equal(applied.runtime.state, 'running')
+    assert.equal(applied.model.running, true)
+    assert.deepEqual(env.cfg.models[0].extraArgs, ['--flash-attn', 'on'])
+    assert.equal(env.cfg.models[0].contextWindow, 16384)
+    assert.equal(env.cfg.models[0].maxTokens, 2048)
+    assert.equal(env.cfg.models[0].ngl, 60)
+    assert.ok(env.events.some((e) => e[0] === 'start' && e[1] === 'm1'))
+
+    // 启动失败：配置仍保存，返回 startError 与 startupLog
+    env.failState.failStart = true
+    fs.mkdirSync(path.join(env.dir, 'logs'), { recursive: true })
+    fs.writeFileSync(path.join(env.dir, 'logs', 'm1.log'), 'llama_model_loader: loaded\nCUDA error: out of memory during startup\n')
+    const failed = await env.manager.tuneApply({
+      modelId: 'm1',
+      params: { contextWindow: 8192, maxTokens: 1024, ngl: 99 },
+      start: true,
+    })
+    assert.equal(failed.applied, true)
+    assert.equal(failed.started, false)
+    assert.match(failed.startError, /模拟启动失败：CUDA out of memory/)
+    assert.match(failed.startupLog, /CUDA error: out of memory during startup/)
+    assert.equal(failed.model.running, false)
+    assert.equal(env.cfg.models[0].contextWindow, 8192)
+    assert.equal(env.cfg.models[0].ngl, 99)
+    assert.equal(env.runtimes.m1.state, 'stopped')
+
+    // preset + params 叠加
+    const combo = await env.manager.tunePreview({ modelId: 'm1', preset: 'low-vram', params: { contextWindow: 12288, maxTokens: 1536 } })
+    assert.equal(combo.plan.preset, 'low-vram')
+    assert.equal(combo.plan.params.contextWindow, 12288)
+    assert.equal(combo.plan.params.maxTokens, 1536)
+    assert.equal(combo.plan.params.flashAttention, 'on')
+    assert.equal(combo.plan.params.parallel, 1)
+
+    await assert.rejects(() => env.manager.tunePreview({ modelId: 'm1', params: { foo: 1 } }), /不支持的自定义调参字段/)
+    await assert.rejects(() => env.manager.tunePreview({ modelId: 'm1', params: { contextWindow: 1024 } }), /contextWindow 需在 2048–1048576 之间/)
+    await assert.rejects(() => env.manager.tuneApply({ modelId: 'm1', params: { kvType: 'q4' } }), /kvType 只能是 q8_0 \/ f16/)
+    await assert.rejects(() => env.manager.tuneApply({ modelId: 'm1', params: {} }), /缺少调参参数/)
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('manager tuneDiagnose / tuneLogs / tuneHistory：日志、运行历史与诊断信号', async () => {
+  const env = setupManager()
+  try {
+    // 尚无任何历史与日志
+    const empty = await env.manager.tuneDiagnose({ modelId: 'm1' })
+    assert.equal(empty.model.id, 'm1')
+    assert.equal(empty.gpu.name, 'Fake GPU')
+    assert.equal(empty.log.empty, true)
+    assert.equal(empty.recentRuns.length, 0)
+    assert.ok(empty.signals.some((line) => line.includes('还没有运行历史')))
+    assert.ok(empty.signals.some((line) => line.includes('当前 kvType=f16')))
+    assert.ok(empty.signals.some((line) => line.includes('flashAttention=off')))
+    assert.ok(empty.signals.some((line) => line.includes('parallel=4')))
+    assert.equal(empty.tunables.contextWindow, '2048–1048576 的整数')
+
+    // 写一条启动失败历史 + 一条成功运行历史（带请求指标与显存峰值）
+    const failedId = env.history.recordStartFailure({
+      modelId: 'm1',
+      modelName: 'Model 1',
+      origin: 'manual',
+      error: 'CUDA out of memory while loading model',
+      params: { contextWindow: 32768, maxTokens: 4096, kvType: 'f16', parallel: 4 },
+    })
+    assert.ok(failedId)
+    const runId = env.history.startRun({
+      modelId: 'm1',
+      modelName: 'Model 1',
+      origin: 'request',
+      params: { contextWindow: 16384, maxTokens: 2048, kvType: 'q8_0', flashAttention: 'on', parallel: 1 },
+    })
+    env.history.addRequest(runId, {
+      durationMs: 1200,
+      ttftMs: 250,
+      tokensPerSec: 42.5,
+      inputTokens: 100,
+      outputTokens: 50,
+      finishKind: 'stop',
+    })
+    env.history.noteVram(runId, 5120)
+    env.history.finishRun(runId, { status: 'stopped', stopReason: 'user' })
+
+    // 写日志：包含 OOM / error 关键词
+    fs.mkdirSync(path.join(env.dir, 'logs'), { recursive: true })
+    fs.writeFileSync(path.join(env.dir, 'logs', 'm1.log'), [
+      'llama_model_loader: loaded meta data',
+      'CUDA error: out of memory',
+      'failed to allocate KV cache',
+      'ggml_backend_load_all: OK',
+    ].join('\n'))
+
+    const diag = await env.manager.tuneDiagnose({ modelId: 'm1', historyLimit: 5, logBytes: 4096 })
+    assert.equal(diag.recentRuns.length, 2)
+    assert.equal(diag.recentRuns[0].status, 'stopped', '最新在前')
+    assert.equal(diag.recentRuns[0].avgTokensPerSec, 42.5)
+    assert.equal(diag.recentRuns[0].peakVramMiB, 5120)
+    assert.equal(diag.recentRuns[0].recentRequests.length, 1)
+    assert.equal(diag.recentRuns[1].status, 'failed')
+    assert.match(diag.recentRuns[1].error, /out of memory/)
+    assert.equal(diag.log.empty, false)
+    assert.equal(diag.log.oomSuspected, true)
+    assert.ok(diag.log.errorLines.some((line) => line.includes('CUDA error: out of memory')))
+    assert.ok(diag.log.text.includes('llama_model_loader'))
+    assert.ok(diag.signals.some((line) => line.includes('最近运行性能')))
+    assert.ok(diag.signals.some((line) => line.includes('日志中发现疑似 OOM')))
+    assert.ok(diag.signals.some((line) => line.includes('日志末尾有')))
+    assert.ok(diag.signals.some((line) => line.includes('最近一次启动失败')))
+
+    const filtered = await env.manager.tuneLogs({ modelId: 'm1', grep: 'error|oom', maxLines: 10 })
+    assert.equal(filtered.grep, 'error|oom')
+    assert.equal(filtered.oomSuspected, true)
+    assert.match(filtered.text, /CUDA error: out of memory/)
+    assert.doesNotMatch(filtered.text, /loaded meta data/)
+    assert.equal(filtered.returnedLines, 1)
+    assert.equal(filtered.errorLines.length, 2)
+    await assert.rejects(() => env.manager.tuneLogs({ modelId: 'm1', grep: '(' }), /grep 正则无效/)
+    await assert.rejects(() => env.manager.tuneLogs({ modelId: 'missing' }), /没有这个模型/)
+    const limited = await env.manager.tuneLogs({ modelId: 'm1', maxLines: 1 })
+    assert.equal(limited.returnedLines, 1)
+    assert.equal(limited.truncated, true)
+    assert.match(limited.text, /ggml_backend_load_all: OK/)
+
+    const history = env.manager.tuneHistory({ modelId: 'm1', limit: 5, requestLimit: 2 })
+    assert.equal(history.modelId, 'm1')
+    assert.equal(history.runs.length, 2)
+    assert.equal(history.runs[0].requestCount, 1)
+    assert.equal(history.runs[0].params.kvType, 'q8_0')
+    assert.equal(history.runs[1].stopReason, 'start-failed')
+    const all = env.manager.tuneHistory({ limit: 1 })
+    assert.equal(all.modelId, null)
+    assert.equal(all.runs.length, 1)
+    assert.throws(() => env.manager.tuneHistory({ modelId: 'missing' }), /没有这个模型/)
   } finally {
     env.cleanup()
   }

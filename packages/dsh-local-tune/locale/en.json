@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Local model tuner",
-    "description": "Agent tool for local GGUF models: preview and apply tuning presets (low VRAM / balanced / long context) based on the current VRAM budget."
+    "description": "Agent tool for local GGUF models: diagnose (params / VRAM budget / logs / run history / signals), apply custom parameter patches and test-start; presets (low VRAM / balanced / long context) are just starting points."
   }
 }

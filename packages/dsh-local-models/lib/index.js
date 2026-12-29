@@ -202,6 +202,9 @@ export function apply(ctx, config) {
     if (typeof ctx.provide === 'function') {
       releaseTunerService = ctx.provide('localModelsTuner', {
         list: (payload) => manager.tuneList(payload),
+        diagnose: (payload) => manager.tuneDiagnose(payload),
+        logs: (payload) => manager.tuneLogs(payload),
+        history: (payload) => manager.tuneHistory(payload),
         preview: (payload) => manager.tunePreview(payload),
         apply: (payload) => manager.tuneApply(payload),
       })

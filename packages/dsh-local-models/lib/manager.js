@@ -304,6 +304,174 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       return null
     }
   }
+  const TUNE_LOG_ERROR_RE = /\b(error|fatal|panic|failed|failure|out of memory|oom|cuda error|invalid argument|unsupported|exceed|abort|crash)\b/i
+  const TUNE_LOG_OOM_RE = /out of memory|oom|cuda error|failed to allocate|unable to allocate|insufficient memory|alloc[a-z]*\s+fail/i
+  const stripAnsi = (text) => String(text ?? '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+  const readTuneLogTail = (id, bytes) => {
+    if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
+    const size = Math.min(65536, Math.max(0, Number(bytes) || 8192))
+    const file = logPath(id)
+    try {
+      const stat = fs.statSync(file)
+      const want = Math.min(size, stat.size)
+      if (want === 0) return ''
+      const fd = fs.openSync(file, 'r')
+      try {
+        const buffer = Buffer.allocUnsafe(want)
+        fs.readSync(fd, buffer, 0, want, stat.size - want)
+        return buffer.toString('utf8')
+      } finally {
+        fs.closeSync(fd)
+      }
+    } catch {
+      return ''
+    }
+  }
+  const tuneLogSummary = (id, rawText) => {
+    const clean = stripAnsi(rawText)
+    const allLines = clean.split(/\r?\n/).map((line) => line.trimEnd()).filter((line) => line.length > 0)
+    const errorLines = allLines.filter((line) => TUNE_LOG_ERROR_RE.test(line)).slice(-12)
+    return {
+      modelId: id,
+      text: clean,
+      lineCount: allLines.length,
+      errorLines,
+      oomSuspected: TUNE_LOG_OOM_RE.test(clean),
+    }
+  }
+  const tuneLogsFor = (id, input = {}) => {
+    const bytes = Math.min(65536, Math.max(256, Math.trunc(Number(input.bytes ?? input.logBytes) || 8192)))
+    const rawText = readTuneLogTail(id, bytes)
+    const summary = tuneLogSummary(id, rawText)
+    const allLines = summary.text.split(/\r?\n/).map((line) => line.trimEnd())
+    const maxLines = Math.min(200, Math.max(1, Math.trunc(Number(input.maxLines ?? input.logLines) || 80)))
+    let pattern = null
+    const grepRaw = typeof input.grep === 'string' ? input.grep.trim() : ''
+    if (grepRaw) {
+      try {
+        pattern = new RegExp(grepRaw, 'i')
+      } catch {
+        throw new Error(`grep 正则无效：${grepRaw}`)
+      }
+    }
+    const filtered = pattern ? allLines.filter((line) => pattern.test(line)) : allLines
+    const kept = filtered.slice(-maxLines)
+    return {
+      bytes,
+      text: kept.join('\n'),
+      lineCount: summary.lineCount,
+      returnedLines: kept.length,
+      truncated: filtered.length > kept.length,
+      grep: grepRaw || null,
+      errorLines: summary.errorLines,
+      oomSuspected: summary.oomSuspected,
+      empty: summary.lineCount === 0,
+    }
+  }
+  const compactTuneRun = (run, requestLimit = 3) => {
+    const requests = Array.isArray(run?.requests) ? run.requests.slice(-requestLimit) : []
+    return {
+      id: run?.id ?? null,
+      status: run?.status ?? null,
+      origin: run?.origin ?? null,
+      stopReason: run?.stopReason ?? null,
+      error: run?.error ?? null,
+      startedAt: run?.startedAt ?? null,
+      endedAt: run?.endedAt ?? null,
+      durationMs: run?.durationMs ?? null,
+      params: run?.params ?? null,
+      peakVramMiB: run?.peakVramMiB ?? null,
+      requestCount: run?.requestCount ?? 0,
+      ttftMs: run?.ttftMs ?? null,
+      avgTtftMs: run?.avgTtftMs ?? null,
+      tokensPerSec: run?.tokensPerSec ?? null,
+      avgTokensPerSec: run?.avgTokensPerSec ?? null,
+      inputTokens: run?.inputTokens ?? 0,
+      outputTokens: run?.outputTokens ?? 0,
+      totalTokens: run?.totalTokens ?? 0,
+      lastRequestAt: run?.lastRequestAt ?? null,
+      recentRequests: requests,
+    }
+  }
+  const tunePlansFor = (input, model, env, caps) => {
+    const evaluate = (candidate) => tuneBudgetFor(env, candidate, caps)
+    const nativeContextLength = caps?.nativeContextLength ?? null
+    const requested = input.preset === undefined || input.preset === null || String(input.preset).trim() === ''
+      ? null
+      : String(input.preset).trim()
+    const hasCustom = input.params !== undefined || input.contextWindow !== undefined || input.maxTokens !== undefined
+    if (requested) {
+      return [resolveTunePlan({
+        model,
+        presetId: requested,
+        patch: input.params,
+        contextWindow: input.contextWindow,
+        maxTokens: input.maxTokens,
+        nativeContextLength,
+        evaluate,
+      })]
+    }
+    if (hasCustom) {
+      return [resolveTunePlan({
+        model,
+        patch: input.params,
+        contextWindow: input.contextWindow,
+        maxTokens: input.maxTokens,
+        nativeContextLength,
+        evaluate,
+      })]
+    }
+    return [...TUNE_PRESET_IDS].map((presetId) => resolveTunePlan({ model, presetId, nativeContextLength, evaluate }))
+  }
+  const buildTuneSignals = ({ model, summary, budgetRaw, runs, logInfo, gpu }) => {
+    const signals = []
+    const push = (text) => { if (text) signals.push(text) }
+    const budget = summary?.budget ?? {}
+    if (!gpu || budget.freeMiB === null) push('显存探测不可用：无法计算可靠预算或推荐上下文，apply 会被拒绝。')
+    if (summary?.running) push('模型当前运行中：保存新参数会先停止它；apply 带 start:true 可在保存后立即重启验证。')
+    if (budget.fits === false) {
+      push(`当前参数预计超出空闲显存（预估 ${budget.estimatedMiB ?? '未知'} MiB / 空闲 ${budget.freeMiB ?? '未知'} MiB），启动会被预算校验拒绝；可降低 contextWindow、改 kvType=q8_0、flashAttention=on 或 parallel=1 后重新 preview。`)
+    }
+    const native = summary?.nativeContextLength ?? null
+    if (native !== null && Number(model?.contextWindow) > native) {
+      push(`当前 contextWindow ${model.contextWindow} 超过模型原生上限 ${native}，可能被引擎截断或启动异常。`)
+    }
+    const fit = budgetRaw?.fitContextWindow
+    if (Number.isFinite(Number(fit)) && fit > 0 && Number(model?.contextWindow) > Number(fit)) {
+      push(`按当前 KV/并行设置，空闲显存最多容纳约 ${Math.trunc(Number(fit))} tokens，当前 contextWindow=${model.contextWindow} 超出可容纳上限，建议降到不高于 ${Math.trunc(Number(fit))}。`)
+    }
+    if (model?.kvType === 'f16') push('当前 kvType=f16：KV cache 约是 q8_0 的两倍，显存紧张时改 q8_0 能显著降低占用。')
+    if (model?.flashAttention === 'off') push('当前 flashAttention=off：通常比 on/auto 更慢且更耗显存，可考虑改为 on。')
+    if (Number(model?.parallel) > 1) push(`当前 parallel=${model.parallel}：并行槽位会放大 KV/上下文占用，单对话场景 parallel=1 更省显存。`)
+    if (budgetRaw?.probeCurve && Number.isFinite(Number(budgetRaw.probeCurve.maxFeasibleContext))) {
+      push(`已有实测曲线：最大可行上下文约 ${budgetRaw.probeCurve.maxFeasibleContext} tokens（${budgetRaw.probeCurve.pointCount ?? '?'} 个实测点）。`)
+    }
+    const lastRun = runs?.[0]
+    const failureRun = Array.isArray(runs) ? runs.find((run) => run.status === 'failed' || run.status === 'crashed') : null
+    if (failureRun) {
+      if (failureRun.status === 'failed') {
+        push(`最近一次启动失败（${failureRun.stopReason || 'start-failed'}）：${failureRun.error || '无错误信息'}；结合日志排查（常见：显存不足、上下文过大、引擎路径或额外参数错误）。`)
+      } else {
+        push(`最近一次运行异常退出（${failureRun.stopReason || 'crashed'}）：${failureRun.error || '无错误信息'}；查看日志确认是否 OOM / CUDA 错误。`)
+      }
+    }
+    if (lastRun) {
+      const speed = lastRun.avgTokensPerSec ?? lastRun.tokensPerSec
+      const ttft = lastRun.avgTtftMs ?? lastRun.ttftMs
+      if (speed !== null || ttft !== null) {
+        push(`最近运行性能：平均速度 ${speed ?? '未知'} tokens/s，平均 TTFT ${ttft ?? '未知'} ms，显存峰值 ${lastRun.peakVramMiB ?? '未知'} MiB，请求 ${lastRun.requestCount ?? 0} 次。`)
+      }
+      if (Array.isArray(lastRun.recentRequests) && lastRun.recentRequests.some((item) => item?.error)) {
+        push('最近运行中有请求返回错误；查看 history 的 recentRequests 与日志定位是上下文超限、超时还是引擎错误。')
+      }
+    } else {
+      push('还没有运行历史：可 apply（带 start:true 试启动）后再次 diagnose 查看日志、失败原因或性能。')
+    }
+    if (logInfo?.oomSuspected) push('日志中发现疑似 OOM / 显存分配失败关键词：优先降低 contextWindow 或 KV 显存（q8_0 + Flash Attention on），并确认没有其它程序占显存。')
+    if (logInfo?.errorLines?.length) push(`日志末尾有 ${logInfo.errorLines.length} 条错误/警告关键词行，可用 action:"logs"（grep）进一步查看。`)
+    else if (logInfo?.empty && !summary?.running) push('日志为空或模型尚未启动过；apply 后可用 start:true 试启动并再次 diagnose。')
+    return signals
+  }
 
   const manager = {
     lastUsed,
@@ -640,19 +808,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       const gpu = await tuneGpuOnce()
       const env = await tuneEnvironment(model, gpu)
       const caps = readNativeContextCaps(model)
-      const evaluate = (candidate) => tuneBudgetFor(env, candidate, caps)
-      const requested = input.preset === undefined || input.preset === null || String(input.preset).trim() === ''
-        ? null
-        : String(input.preset).trim()
-      const presetIds = requested ? [requested] : [...TUNE_PRESET_IDS]
-      const plans = presetIds.map((presetId) => resolveTunePlan({
-        model,
-        presetId,
-        contextWindow: input.contextWindow,
-        maxTokens: input.maxTokens,
-        nativeContextLength: caps?.nativeContextLength ?? null,
-        evaluate,
-      }))
+      const plans = tunePlansFor(input, model, env, caps)
       return {
         model: tuneModelSummary(model, env, caps),
         gpu: tuneGpuSummary(env.gpu),
@@ -663,40 +819,124 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
 
     async tuneApply(payload = {}) {
       const { input, model, id } = tuneTarget(payload)
-      if (input.preset === undefined || input.preset === null || String(input.preset).trim() === '') {
-        throw new Error(`缺少 preset（可用：${TUNE_PRESET_IDS.join(' / ')}）`)
+      const hasPreset = input.preset !== undefined && input.preset !== null && String(input.preset).trim() !== ''
+      const hasCustom = input.params !== undefined || input.contextWindow !== undefined || input.maxTokens !== undefined
+      if (!hasPreset && !hasCustom) {
+        throw new Error(`缺少调参参数：请提供 preset（可用：${TUNE_PRESET_IDS.join(' / ')}）或 params 自定义字段（可先 action:"preview" 对比）`)
       }
       const gpu = await tuneGpuOnce()
       const env = await tuneEnvironment(model, gpu)
       const caps = readNativeContextCaps(model)
-      const evaluate = (candidate) => tuneBudgetFor(env, candidate, caps)
-      const plan = resolveTunePlan({
-        model,
-        presetId: String(input.preset).trim(),
-        contextWindow: input.contextWindow,
-        maxTokens: input.maxTokens,
-        nativeContextLength: caps?.nativeContextLength ?? null,
-        evaluate,
-      })
+      const plans = tunePlansFor(input, model, env, caps)
+      const plan = plans[0]
       const modelSummary = tuneModelSummary(model, env, caps)
       const result = { model: modelSummary, gpu: tuneGpuSummary(env.gpu), ...plan }
       if (input.dryRun === true) {
         return { applied: false, dryRun: true, wasRunning: modelSummary.running, ...result }
       }
       if (!plan.feasible) {
-        throw new Error(`无法应用预设「${plan.presetName}」：${plan.reason || '显存预算不足'}。请先用 action:"preview" 查看其它预设，或释放显存后重试。`)
+        const label = plan.preset === 'custom' ? '自定义参数' : `预设「${plan.presetName}」`
+        throw new Error(`无法应用${label}：${plan.reason || '显存预算不足'}。请先用 action:"preview" 调整参数，或释放显存后重试。`)
       }
       const wasRunning = modelSummary.running
       await this.saveModel({ ...model, ...plan.params })
-      log(`tune applied: ${id} preset=${plan.preset} ctx=${plan.params.contextWindow} maxTokens=${plan.params.maxTokens}`)
+      const wantStart = input.start === true
+      let started = null
+      let startError = null
+      let runtime = null
+      let startupLog = null
+      if (wantStart) {
+        try {
+          await this.start(id)
+          started = true
+        } catch (error) {
+          started = false
+          startError = error?.message ?? String(error)
+        }
+        const rt = supervisor.snapshot(id)
+        runtime = { state: rt?.state ?? 'stopped', pid: rt?.pid ?? null, port: rt?.port ?? null }
+        if (!started) startupLog = stripAnsi(readTuneLogTail(id, 4096)).slice(-2000)
+      }
+      log(`tune applied: ${id} preset=${plan.preset} ctx=${plan.params.contextWindow} maxTokens=${plan.params.maxTokens} started=${wantStart ? started : 'no'}`)
       return {
         applied: true,
         dryRun: false,
         wasRunning,
-        model: { id: model.id, name: model.name, running: false, runtimeState: 'stopped' },
+        model: {
+          id: model.id,
+          name: model.name,
+          running: started === true,
+          runtimeState: runtime?.state ?? 'stopped',
+        },
         gpu: tuneGpuSummary(env.gpu),
+        startRequested: wantStart,
+        started,
+        startError,
+        runtime,
+        startupLog,
         ...plan,
       }
+    },
+
+    // 给 Agent 看诊断信息：当前参数/预算/实测曲线/信号 + 最近运行历史 + 日志尾部，用于自主决定下一轮调参。
+    async tuneDiagnose(payload = {}) {
+      const { input, model, id } = tuneTarget(payload)
+      const gpu = await tuneGpuOnce()
+      const env = await tuneEnvironment(model, gpu)
+      const caps = readNativeContextCaps(model)
+      const summary = tuneModelSummary(model, env, caps)
+      const budgetRaw = tuneBudgetFor(env, model, caps)
+      const historyLimit = Math.min(50, Math.max(1, Math.trunc(Number(input.historyLimit ?? input.historyRuns) || 10)))
+      const runs = runHistory.list({ modelId: id, limit: historyLimit }).map((run) => compactTuneRun(run, 3))
+      const logBytes = Math.min(65536, Math.max(256, Math.trunc(Number(input.logBytes ?? input.bytes) || 8192)))
+      const logSummary = tuneLogSummary(id, readTuneLogTail(id, logBytes))
+      const logInfo = {
+        bytes: logBytes,
+        text: logSummary.text,
+        lineCount: logSummary.lineCount,
+        errorLines: logSummary.errorLines,
+        oomSuspected: logSummary.oomSuspected,
+        empty: logSummary.lineCount === 0,
+      }
+      const signals = buildTuneSignals({ model, summary, budgetRaw, runs, logInfo, gpu: env.gpu })
+      return {
+        model: summary,
+        gpu: tuneGpuSummary(env.gpu),
+        budget: summary.budget,
+        probeCurve: budgetRaw?.probeCurve ?? null,
+        signals,
+        recentRuns: runs,
+        log: logInfo,
+        tunables: {
+          contextWindow: '2048–1048576 的整数',
+          maxTokens: '256–32768 的整数',
+          kvType: 'q8_0 / f16',
+          flashAttention: 'on / off / auto',
+          parallel: '1–8 的整数',
+          ngl: '0–999 的整数（整数层数，99 通常表示尽量全部 offload 到 GPU）',
+          fit: '布尔值 true / false',
+          extraArgs: '字符串数组（首项以 -- 开头，最多 32 项）',
+        },
+      }
+    },
+
+    async tuneLogs(payload = {}) {
+      const { input, id } = tuneTarget(payload)
+      const info = tuneLogsFor(id, input)
+      return { modelId: id, ...info }
+    },
+
+    tuneHistory(payload = {}) {
+      const input = payload && typeof payload === 'object' ? payload : {}
+      const filterId = String(input.modelId ?? input.id ?? '').trim()
+      if (filterId && !findModel(filterId)) {
+        const available = getConfig().models.map((model) => model.id)
+        throw new Error(`没有这个模型：${filterId}（可用模型：${available.length > 0 ? available.join(', ') : '(无)'}）`)
+      }
+      const limit = Math.min(100, Math.max(1, Math.trunc(Number(input.limit ?? input.historyLimit) || 20)))
+      const requestLimit = Math.min(20, Math.max(0, Math.trunc(Number(input.requestLimit) || 3)))
+      const runs = runHistory.list({ modelId: filterId || null, limit }).map((run) => compactTuneRun(run, requestLimit))
+      return { modelId: filterId || null, limit, runs }
     },
 
     async adoptModelToLibrary(payload = {}) {

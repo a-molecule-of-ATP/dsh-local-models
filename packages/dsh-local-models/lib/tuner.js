@@ -1,18 +1,19 @@
-// 参数预设 / 一键调优：预设定义 + 预算重算 + 推荐上下文选择（纯逻辑，不直接读写配置文件）。
+// 参数预设 / 一键调优：预设定义 + 自定义参数补丁校验 + 预算重算 + 推荐上下文选择（纯逻辑，不直接读写配置文件）。
 // 显存估算由调用方通过 evaluate(candidate) 注入（manager 复用 estimateModelVram + 实测校准 + 实测曲线），
 // 因此本模块可以在测试里用任意假 GPU/预算做确定性验证。
 //
-// 三个预设的差异只在「上下文/最大输出」与 KV/并行/Flash Attention 的保守程度：
-// - low-vram：省显存优先，固定 q8_0 + Flash Attention + parallel 1，上下文最多 8K，maxTokens 最多 2048；
-// - balanced：均衡，同样 q8_0 + Flash Attention + parallel 1，上下文最多 32K，maxTokens 最多 4096；
-// - long-context：长上下文优先，同样 q8_0 + Flash Attention + parallel 1，吃掉当前空闲显存能容纳的最大上下文。
-// 预设不改 ngl / fit / extraArgs / thinking / vision 等其它字段，避免覆盖用户的特殊配置。
+// 两种用法：
+// 1) 预设（presetId=low-vram / balanced / long-context）：统一 KV/FA/parallel 基础参数后，按当前空闲显存自动选推荐上下文；
+// 2) 自定义补丁（patch）：Agent 读取诊断/日志/运行历史后，自主指定任意可调字段；也可与 preset 叠加（patch 覆盖预设）。
+// 预设只是起点，不限制 Agent 指定任意 contextWindow / maxTokens / kvType / flashAttention / parallel / ngl / fit / extraArgs。
 
 export const TUNE_BASE_PARAMS = Object.freeze({
   kvType: 'q8_0',
   flashAttention: 'on',
   parallel: 1,
 })
+
+export const TUNE_PRESET_PARAMS = TUNE_BASE_PARAMS
 
 export const TUNE_PRESETS = Object.freeze([
   Object.freeze({
@@ -39,6 +40,18 @@ export const TUNE_PRESETS = Object.freeze([
 ])
 
 export const TUNE_PRESET_IDS = Object.freeze(TUNE_PRESETS.map((item) => item.id))
+
+// 允许通过 params 自定义调整的字段（与 validateModel 的取值约束保持一致；改不到模型文件/视觉/思考模式等结构字段）。
+export const TUNE_PATCH_KEYS = Object.freeze([
+  'contextWindow',
+  'maxTokens',
+  'kvType',
+  'flashAttention',
+  'parallel',
+  'ngl',
+  'fit',
+  'extraArgs',
+])
 
 const MIN_CONTEXT = 4096
 const MIN_CONTEXT_FLOOR = 2048
@@ -77,13 +90,19 @@ export function pickTuneParams(model) {
     parallel: Math.max(1, Math.trunc(Number(model?.parallel) || 1)),
     ngl: Math.trunc(Number(model?.ngl ?? 99)),
     fit: model?.fit === true,
+    extraArgs: Array.isArray(model?.extraArgs) ? [...model.extraArgs] : [],
   }
+}
+
+function sameValue(a, b) {
+  if (Array.isArray(a) || Array.isArray(b)) return JSON.stringify(a ?? []) === JSON.stringify(b ?? [])
+  return a === b
 }
 
 function diffParams(before, after) {
   const changes = {}
   for (const key of Object.keys(after)) {
-    if (before[key] !== after[key]) changes[key] = { from: before[key], to: after[key] }
+    if (!sameValue(before[key], after[key])) changes[key] = { from: before[key], to: after[key] }
   }
   return changes
 }
@@ -114,6 +133,62 @@ function normalizeMaxTokensOverride(value) {
   return num
 }
 
+export function normalizeTunePatch(raw) {
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('params 必须是对象')
+  const allowed = new Set(TUNE_PATCH_KEYS)
+  const unknown = Object.keys(raw).filter((key) => !allowed.has(key))
+  if (unknown.length > 0) {
+    throw new Error(`不支持的自定义调参字段：${unknown.join(', ')}（可调字段：${TUNE_PATCH_KEYS.join(' / ')}）`)
+  }
+  const patch = {}
+  if (raw.contextWindow !== undefined) {
+    const value = normalizeContextOverride(raw.contextWindow)
+    if (value !== null) patch.contextWindow = value
+  }
+  if (raw.maxTokens !== undefined) {
+    const value = normalizeMaxTokensOverride(raw.maxTokens)
+    if (value !== null) patch.maxTokens = value
+  }
+  if (raw.kvType !== undefined) {
+    const value = String(raw.kvType)
+    if (!['q8_0', 'f16'].includes(value)) throw new Error('kvType 只能是 q8_0 / f16')
+    patch.kvType = value
+  }
+  if (raw.flashAttention !== undefined) {
+    const value = String(raw.flashAttention)
+    if (!['on', 'off', 'auto'].includes(value)) throw new Error('flashAttention 只能是 on / off / auto')
+    patch.flashAttention = value
+  }
+  if (raw.parallel !== undefined) {
+    const num = Number(raw.parallel)
+    if (!Number.isInteger(num) || num < 1 || num > 8) throw new Error('parallel 需为 1–8 的整数')
+    patch.parallel = num
+  }
+  if (raw.ngl !== undefined) {
+    const num = Number(raw.ngl)
+    if (!Number.isInteger(num) || num < 0 || num > 999) throw new Error('ngl 需为 0–999 的整数')
+    patch.ngl = num
+  }
+  if (raw.fit !== undefined) {
+    if (typeof raw.fit !== 'boolean') throw new Error('fit 必须是布尔值 true / false')
+    patch.fit = raw.fit
+  }
+  if (raw.extraArgs !== undefined) {
+    if (!Array.isArray(raw.extraArgs)) throw new Error('extraArgs 必须是字符串数组')
+    const list = []
+    for (const item of raw.extraArgs) {
+      const text = String(item ?? '').trim()
+      if (text.length === 0) continue
+      if (list.length === 0 && !text.startsWith('--')) throw new Error(`extraArgs 必须以 -- 参数开头：${text}`)
+      list.push(text)
+    }
+    if (list.length > 32) throw new Error('extraArgs 最多 32 项')
+    patch.extraArgs = list
+  }
+  return patch
+}
+
 function normalizeBudget(budget, nativeCap) {
   if (!budget || typeof budget !== 'object') return null
   const rawFit = finiteNumber(budget.fitContextWindow)
@@ -141,13 +216,14 @@ function normalizeBudget(budget, nativeCap) {
 }
 
 /**
- * 计算某个预设/自定义参数应用到模型后的推荐上下文、参数差异与预算。
+ * 计算「预设和/或自定义参数补丁」应用到模型后的推荐上下文、参数差异与预算。
  *
  * @param {object} input
  * @param {object} input.model 当前模型配置（validateModel 归一化后的对象）
- * @param {string} input.presetId low-vram / balanced / long-context
- * @param {number} [input.contextWindow] 显式覆盖上下文（绕过预设推荐）
- * @param {number} [input.maxTokens] 显式覆盖最大输出
+ * @param {string} [input.presetId] low-vram / balanced / long-context；与 patch 同时给出时 patch 覆盖预设
+ * @param {object} [input.patch] 自定义参数补丁（见 TUNE_PATCH_KEYS）
+ * @param {number} [input.contextWindow] 兼容旧调用的顶层覆盖（等价于 patch.contextWindow）
+ * @param {number} [input.maxTokens] 兼容旧调用的顶层覆盖（等价于 patch.maxTokens）
  * @param {number|null} [input.nativeContextLength] GGUF 原生上下文上限（只用于封顶推荐值）
  * @param {(candidate: object) => object} input.evaluate 预算评估函数（同步，返回 budget 对象）
  */
@@ -155,70 +231,105 @@ export function resolveTunePlan(input) {
   const { model, evaluate } = input ?? {}
   if (!model || typeof model !== 'object') throw new Error('缺少模型配置')
   if (typeof evaluate !== 'function') throw new Error('缺少预算评估函数')
-  const preset = getTunePreset(input.presetId)
+  const hasPreset = input.presetId !== undefined && input.presetId !== null && String(input.presetId).trim() !== ''
+  const preset = hasPreset ? getTunePreset(input.presetId) : null
+  const compatibilityPatch = {}
+  if (input.contextWindow !== undefined) compatibilityPatch.contextWindow = input.contextWindow
+  if (input.maxTokens !== undefined) compatibilityPatch.maxTokens = input.maxTokens
+  let patchInput = {}
+  if (input.patch !== undefined && input.patch !== null) {
+    if (typeof input.patch !== 'object' || Array.isArray(input.patch)) throw new Error('params 必须是对象')
+    patchInput = input.patch
+  }
+  const rawPatch = { ...patchInput, ...compatibilityPatch }
+  if (!hasPreset && Object.keys(rawPatch).length === 0) {
+    throw new Error('缺少调参参数：请提供 preset 或 params（至少一个可调字段）')
+  }
+  const patch = normalizeTunePatch(rawPatch)
+
   const nativeCap = (() => {
     const raw = finiteNumber(input.nativeContextLength)
     return raw !== null && raw > 0 ? Math.trunc(raw) : null
   })()
-  const contextOverride = normalizeContextOverride(input.contextWindow)
-  const maxTokensOverride = normalizeMaxTokensOverride(input.maxTokens)
+  const contextOverride = patch.contextWindow !== undefined ? patch.contextWindow : null
+  const maxTokensOverride = patch.maxTokens !== undefined ? patch.maxTokens : null
+  const { contextWindow: _ctx, maxTokens: _max, ...basePatch } = patch
+  const before = pickTuneParams(model)
 
-  // 先按预设的基础显存参数评估一次，拿到「这套 KV/并行/Flash Attention」下当前空闲显存能容纳的最大上下文。
-  const skeleton = {
-    ...model,
-    ...TUNE_BASE_PARAMS,
-  }
-  const skeletonBudget = evaluate(skeleton)
-  const rawFit = finiteNumber(skeletonBudget?.fitContextWindow)
-  let maxFitContextWindow = rawFit !== null && rawFit > 0 ? Math.trunc(rawFit) : null
-  if (maxFitContextWindow !== null && nativeCap !== null) {
-    maxFitContextWindow = Math.min(maxFitContextWindow, nativeCap)
-  }
-  if (maxFitContextWindow !== null) maxFitContextWindow = Math.max(0, Math.trunc(maxFitContextWindow))
-
-  const floorContext = nativeCap !== null ? Math.min(MIN_CONTEXT, nativeCap) : MIN_CONTEXT
+  let chosenContext
+  let chosenMaxTokens
+  let maxFitContextWindow = null
   let feasible = true
   let reason = null
-  let contextWindow
+  let candidate
+  let finalBudgetRaw
 
-  if (contextOverride !== null) {
-    contextWindow = contextOverride
-  } else if (maxFitContextWindow === null) {
-    // 取不到显存/GGUF 预算：给保守目标，明确标注无法验证显存。
-    const cap = preset.targetContextCap === null
-      ? Math.min(nativeCap ?? FALLBACK_LONG_CONTEXT, FALLBACK_LONG_CONTEXT)
-      : preset.targetContextCap
-    const raw = Math.max(floorContext, Math.min(cap, nativeCap ?? cap))
-    contextWindow = Math.max(MIN_CONTEXT_FLOOR, alignDown1024(raw))
-    feasible = false
-    reason = '无法获取显存预算（GPU 探测或 GGUF 元数据不可用），推荐值仅为保守目标；apply 前请先确认设备显存。'
-  } else if (maxFitContextWindow < floorContext) {
-    contextWindow = Math.max(MIN_CONTEXT_FLOOR, maxFitContextWindow > 0 ? alignDown1024(maxFitContextWindow) : NaN) || MIN_CONTEXT
-    if (!Number.isFinite(contextWindow) || contextWindow < MIN_CONTEXT_FLOOR) contextWindow = MIN_CONTEXT
-    feasible = false
-    reason = `当前空闲显存最多只能容纳约 ${maxFitContextWindow} tokens（低于最低档 ${floorContext}），连「${preset.name}」也放不下；请先释放显存或换更小的模型。`
+  if (preset) {
+    // 预设：先按「预设基础参数 + 补丁里的显存相关字段」评估一次，拿到这套 KV/并行/FA 下可容纳的最大上下文。
+    const baseOverrides = { ...TUNE_BASE_PARAMS, ...basePatch }
+    const skeleton = { ...model, ...baseOverrides }
+    const skeletonBudget = evaluate(skeleton)
+    const rawFit = finiteNumber(skeletonBudget?.fitContextWindow)
+    maxFitContextWindow = rawFit !== null && rawFit > 0 ? Math.trunc(rawFit) : null
+    if (maxFitContextWindow !== null && nativeCap !== null) {
+      maxFitContextWindow = Math.min(maxFitContextWindow, nativeCap)
+    }
+    if (maxFitContextWindow !== null) maxFitContextWindow = Math.max(0, Math.trunc(maxFitContextWindow))
+
+    const floorContext = nativeCap !== null ? Math.min(MIN_CONTEXT, nativeCap) : MIN_CONTEXT
+    if (contextOverride !== null) {
+      chosenContext = contextOverride
+    } else if (maxFitContextWindow === null) {
+      // 取不到显存/GGUF 预算：给保守目标，明确标注无法验证显存。
+      const cap = preset.targetContextCap === null
+        ? Math.min(nativeCap ?? FALLBACK_LONG_CONTEXT, FALLBACK_LONG_CONTEXT)
+        : preset.targetContextCap
+      const raw = Math.max(floorContext, Math.min(cap, nativeCap ?? cap))
+      chosenContext = Math.max(MIN_CONTEXT_FLOOR, alignDown1024(raw))
+      feasible = false
+      reason = '无法获取显存预算（GPU 探测或 GGUF 元数据不可用），推荐值仅为保守目标；请先确认设备显存。'
+    } else if (maxFitContextWindow < floorContext) {
+      const aligned = maxFitContextWindow > 0 ? alignDown1024(maxFitContextWindow) : 0
+      chosenContext = Math.max(MIN_CONTEXT_FLOOR, aligned)
+      feasible = false
+      reason = `当前空闲显存最多只能容纳约 ${maxFitContextWindow} tokens（低于最低档 ${floorContext}），连「${preset.name}」也放不下；请先释放显存或换更小的模型。`
+    } else {
+      const capped = preset.targetContextCap === null
+        ? (nativeCap !== null ? maxFitContextWindow : Math.min(maxFitContextWindow, LONG_CONTEXT_MAX_NO_NATIVE))
+        : Math.min(maxFitContextWindow, preset.targetContextCap)
+      chosenContext = Math.max(floorContext, alignDown1024(capped))
+      if (nativeCap !== null) chosenContext = Math.min(chosenContext, nativeCap)
+      chosenContext = Math.max(MIN_CONTEXT_FLOOR, chosenContext)
+    }
+
+    chosenMaxTokens = maxTokensOverride !== null
+      ? maxTokensOverride
+      : Math.max(MIN_MAX_TOKENS, Math.min(preset.maxTokens, Math.max(MIN_MAX_TOKENS, Math.floor(chosenContext / 4))))
+
+    candidate = {
+      ...model,
+      ...baseOverrides,
+      contextWindow: chosenContext,
+      maxTokens: chosenMaxTokens,
+    }
+    finalBudgetRaw = evaluate(candidate)
   } else {
-    const capped = preset.targetContextCap === null
-      ? (nativeCap !== null ? maxFitContextWindow : Math.min(maxFitContextWindow, LONG_CONTEXT_MAX_NO_NATIVE))
-      : Math.min(maxFitContextWindow, preset.targetContextCap)
-    contextWindow = Math.max(floorContext, alignDown1024(capped))
-    if (nativeCap !== null) contextWindow = Math.min(contextWindow, nativeCap)
-    contextWindow = Math.max(MIN_CONTEXT_FLOOR, contextWindow)
+    // 纯自定义补丁：在模型当前配置上只改 patch 给出的字段，保留其它字段不动。
+    candidate = {
+      ...model,
+      ...patch,
+    }
+    chosenContext = candidate.contextWindow
+    chosenMaxTokens = candidate.maxTokens
+    finalBudgetRaw = evaluate(candidate)
+    const rawFit = finiteNumber(finalBudgetRaw?.fitContextWindow)
+    maxFitContextWindow = rawFit !== null && rawFit > 0 ? Math.trunc(rawFit) : null
+    if (maxFitContextWindow !== null && nativeCap !== null) {
+      maxFitContextWindow = Math.min(maxFitContextWindow, nativeCap)
+    }
   }
 
-  const maxTokens = maxTokensOverride !== null
-    ? maxTokensOverride
-    : Math.max(MIN_MAX_TOKENS, Math.min(preset.maxTokens, Math.max(MIN_MAX_TOKENS, Math.floor(contextWindow / 4))))
-
-  const candidate = {
-    ...model,
-    ...TUNE_BASE_PARAMS,
-    contextWindow,
-    maxTokens,
-  }
-  const finalBudgetRaw = evaluate(candidate)
   const finalBudget = normalizeBudget(finalBudgetRaw, nativeCap)
-
   if (!finalBudget || finalBudget.fits === null) {
     feasible = false
     reason = reason || '无法获取显存预算（GPU 探测或 GGUF 元数据不可用），无法确认该参数能否安全启动；请先修复显存探测后再应用。'
@@ -227,25 +338,20 @@ export function resolveTunePlan(input) {
     reason = reason || `按预算评估超出空闲显存：${finalBudget.note || `预计需要 ${finalBudget.estimatedMiB} MiB，空闲 ${finalBudget.freeMiB} MiB`}`
   }
 
-  const before = pickTuneParams(model)
   const after = pickTuneParams(candidate)
+  const presetId = preset ? preset.id : 'custom'
+  const presetName = preset ? preset.name : '自定义参数'
   return {
-    preset: preset.id,
-    presetName: preset.name,
-    description: preset.description,
+    preset: presetId,
+    presetName,
+    description: preset ? preset.description : '按 params 自定义修改模型参数（保留未指定的字段）。',
     feasible,
     reason,
     nativeContextLength: nativeCap,
     maxFitContextWindow,
-    recommendedContextWindow: feasible ? contextWindow : null,
-    contextWindow,
-    params: {
-      contextWindow: after.contextWindow,
-      maxTokens: after.maxTokens,
-      kvType: after.kvType,
-      flashAttention: after.flashAttention,
-      parallel: after.parallel,
-    },
+    recommendedContextWindow: feasible ? chosenContext : null,
+    contextWindow: chosenContext,
+    params: after,
     currentParams: before,
     changes: diffParams(before, after),
     budget: finalBudget,

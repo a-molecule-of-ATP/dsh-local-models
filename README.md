@@ -5,7 +5,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 `local_model_tune` 工具（参数预设 / 一键调优），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 33/33 测试文件（345 例）通过。**
+> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 `local_model_tune` 工具（诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 33/33 测试文件（349 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）。
 
@@ -33,8 +33,8 @@
 
 **配套 Agent 工具包 `dsh-local-tune`**：独立 npm 包（`packages/dsh-local-tune/`，bundle 组件行 `local-tune`），
 通过 `inject: ['tools', 'localModelsTuner']` 注入本包提供的 Cordis 服务并注册 Agent 工具 `local_model_tune`
-（`list` / `preview` / `apply` 三个 action，预设 `low-vram` 省显存 / `balanced` 均衡 / `long-context` 长上下文优先）。
-本包 `lib/tuner.js` 负责预设定义、预算重算与推荐上下文，`manager.tuneList/tunePreview/tuneApply` 作为服务实现；
+（`list` / `diagnose` / `logs` / `history` / `preview` / `apply` 六个 action；Agent 可看诊断信号、模型日志与运行性能历史，用 `params` 自定义调参、`apply` 时 `start: true` 试启动并再诊断迭代，预设 `low-vram` / `balanced` / `long-context` 仅作起点与对比）。
+本包 `lib/tuner.js` 负责预设与自定义参数校验、预算重算，`manager.tuneDiagnose/tuneLogs/tuneHistory` 汇总诊断信号与日志/历史、`tuneList/tunePreview/tuneApply` 提供调优接口；
 两包互相独立发布，`dsh-local-models` 未启用时 `dsh-local-tune` 不会激活注册悬空工具。
 
 ## 仓库结构
@@ -51,7 +51,7 @@ dsh-local-models/
 │  │  │                            context-probe.js（一键实测选档与二分收敛）/ probe-manager.js（逐档真机起停 job 控制器）/
 │  │  │                            probe-results.js（实测显存曲线拟合与预测，落盘 probe-results.json）/
 │  │  │                            run-history.js（运行性能历史：启动参数/请求聚合/显存峰值，落盘 run-history.json）/
-│  │  │                            tuner.js（参数预设定义、预算重算与推荐上下文；manager 提供 tuneList/tunePreview/tuneApply）/
+│  │  │                            tuner.js（预设定义 + 自定义 params 校验、预算重算；manager 提供 tuneDiagnose/tuneLogs/tuneHistory/tuneList/tunePreview/tuneApply）/
 │  │  │                            model-inspect.js（GGUF 检视：根目录/分片/mmproj 探测）/ model-import.js（Ollama 清单扫描、硬链接/复制、入库与移入模型库）/
 │  │  │                            model-library.js（模型库门面、目录管理、磁盘占用盘点/孤儿清理）/ engine-*.js（引擎托管下载安装）
 │  │  ├─ lib/profile/              精简层组件（`exports["./profile"]`）：index.js（apply 装配、工具集/说明段白名单与消息过滤）/
@@ -69,7 +69,7 @@ dsh-local-models/
 │     ├─ cordis.patch.yml          注册 local-tune 组件（inject tools + localModelsTuner）
 │     ├─ locale/                   zh.json / en.json
 │     ├─ test/                     verify.mjs + tool.test.mjs / integration.test.mjs
-│     └─ README.md                 工具说明（action、预设、可行性判定、调用示例）
+│     └─ README.md                 工具说明（6 个 action、自定义参数、预设、可行性判定、诊断/试启动示例）
 ├─ client-src/dsh-local-models/    前端源码（按职责拆分的片段，manifest.json 定序；不进 npm 包）
 ├─ scripts/
 │  ├─ build-client.mjs             按 manifest 把 client-src 拼成 client.js（--check / --watch）
@@ -118,9 +118,11 @@ dsh-local-models/
   启动参数快照（`contextWindow` / `maxTokens` / `kvType` / `parallel` / `flashAttention` / `fit` / `ngl` / `vision` / `extraArgs`）、
   上下文档位、请求数、TTFT（最近/平均）、生成速度 tokens/s（优先 llama-server 响应 `timings.predicted_per_second`，否则按首字后耗时估算）、显存峰值（校准值与请求结束按 PID 实测取最大）、输入/输出 tokens、用时、停止原因与异常退出原因；
   按时间倒序展示最近 50 条（磁盘最多保留 200 条），并按参数组合分组对比平均速度、平均 TTFT、显存峰值与最近运行。落盘 `<stateDir>/run-history.json`（临时文件 + 原子替换，损坏文件容错为空）。
-- **Agent 工具 `local_model_tune`（独立包 `dsh-local-tune`）**：把参数预设 / 一键调优交给 Agent 调用。三个预设——`low-vram` 省显存（`kv q8_0` + Flash Attention on + parallel 1，上下文≤8K、输出≤2048）、`balanced` 均衡（同基础参数，上下文≤32K、输出≤4096）、`long-context` 长上下文优先（同基础参数，上下文取当前空闲显存能容纳的最大档、原生未知时最多 262144，输出≤4096），只改 `kvType` / `flashAttention` / `parallel` / `contextWindow` / `maxTokens`，保留 `ngl` / `fit` / `extraArgs` / `thinking` / `vision` / `mmproj`。
-  工具三个 action：`list`（模型、当前参数、实时显存、预算、预设）、`preview`（不传 `preset` 对比全部预设，返回推荐上下文、参数改动、预估占用/能否容纳/余量与可行性原因，不写配置）、`apply`（支持 `contextWindow` / `maxTokens` 覆盖与 `dryRun`，复用 `manager.saveModel` 先停运行中模型再保存；`feasible=false` 拒绝写入）。
-  预算复用实时 GPU 探测 + 实测校准 + 实测曲线；目标模型运行中时按“停止后回收自身占用”的口径估算空闲。`dsh-local-models` 通过 `ctx.provide('localModelsTuner', ...)` 暴露服务，`dsh-local-tune` 注入该服务后注册工具（本地模型未启用时不会注册）。详见 [`packages/dsh-local-tune/README.md`](packages/dsh-local-tune/README.md)。
+- **Agent 工具 `local_model_tune`（独立包 `dsh-local-tune`）**：让 Agent 自主诊断并调参，预设只作起点。
+  六个 action：`list`（模型、当前参数、实时显存、预算、预设起点）、`diagnose`（当前参数/GPU/预算/实测曲线 + 中文诊断信号：OOM 日志、最近启动失败或崩溃、低速度/高 TTFT、预算超限、FA 关闭、kv=f16、parallel>1 等 + 最近 N 条运行与请求错误 + 日志尾部/错误关键词行 + 可调字段说明）、`logs`（读取/过滤日志尾部：`logBytes`/`logGrep`/`logLines`，返回错误行与 OOM 探测）、`history`（按模型返回运行性能历史）、`preview`（`preset` 或 `params` 自定义补丁，可叠加；无参数时对比三个预设；不写配置）、`apply`（写配置并要求方案 `feasible=true`，支持 `params` / `contextWindow` / `maxTokens` / `dryRun` 与 `start: true` 试启动；试启动成功返回 PID/端口/状态，失败返回 `startError` 与启动日志尾部且保留已保存配置，便于再诊断调参）。
+  自定义 `params` 可调 `contextWindow`（2048–1048576）、`maxTokens`（256–32768）、`kvType`（`q8_0`/`f16`）、`flashAttention`（`on`/`off`/`auto`）、`parallel`（1–8）、`ngl`（0–999）、`fit`（boolean）、`extraArgs`（`--` 开头的字符串数组，≤32 项）；可同时传 `preset` + `params`（`params` 覆盖预设）。
+  预设——`low-vram` 省显存（`kv q8_0` + FA on + parallel 1，上下文≤8K、输出≤2048）、`balanced` 均衡（同基础参数，上下文≤32K、输出≤4096）、`long-context` 长上下文优先（同基础参数，上下文取可容纳最大档、原生未知时最多 262144，输出≤4096），保留 `ngl` / `fit` / `extraArgs` / `thinking` / `vision` / `mmproj`。
+  预算复用实时 GPU 探测 + 实测校准 + 实测曲线；目标模型运行中时按“停止后回收自身占用”的口径估算空闲。`dsh-local-models` 通过 `ctx.provide('localModelsTuner', { list, diagnose, logs, history, preview, apply })` 暴露服务，`dsh-local-tune` 注入该服务后注册工具（本地模型未启用或服务方法不全时不会注册）。详见 [`packages/dsh-local-tune/README.md`](packages/dsh-local-tune/README.md)。
 - **启动 / 停止**：每个模型用随机空闲端口在 `127.0.0.1` 拉起 `llama-server`，带 `-m`、`-c`（上下文）、
   `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -np 1 --jinja --no-webui --metrics`，有 `mmproj` 时加 `--mmproj`；
   启动后轮询 `/v1/models` 直到就绪（最多 120 秒）。支持手动停止、按空闲分钟数自动卸载、插件卸载时停掉全部进程。
@@ -318,7 +320,7 @@ WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp
   同一模型只保留一个运行实例；删除模型默认只删配置、不动磁盘上的 GGUF，仅当模型位于模型库内并勾选「同时删除模型库内文件」时才清理 `models/<id>/`，外部 GGUF 永不删除；模型库里的孤儿目录需在磁盘管理卡片中单独确认清理。
 - **运行历史边界**：最多保留 200 条（面板展示最近 50 条），每次运行仅保留最近 30 条请求明细、其余按累计值聚合；显存峰值依赖启动校准与请求结束时的按 PID 实测采样，
   取不到 GPU 进程显存时只显示已拿到校准值的峰值；上下文探测（`origin=probe`）不写入历史。
-- **调优工具边界**：`local_model_tune` 的推荐上下文是预算口径（静态 GGUF 估算 / 实测校准 / 实测曲线），真机启动仍以 llama-server 实测为准；`preview` 对比全部预设时会按当前空闲显存计算，显存被其它程序占用时推荐档会相应变低；`apply` 会停止正在运行的目标模型且不会自动重启；不提供按速度（tokens/s）自动选档或后台自动调优，只在 Agent 调用工具时按需计算与写入。
+- **调优工具边界**：`local_model_tune` 的推荐上下文是预算口径（静态 GGUF 估算 / 实测校准 / 实测曲线），真机启动仍以 llama-server 实测为准；`preview` 对比全部预设时会按当前空闲显存计算，显存被其它程序占用时推荐档会相应变低；`apply` 会停止正在运行的目标模型，`start: true` 时会按新参数试启动，`start` 失败会保留已保存配置并返回启动日志尾部；诊断信号基于日志关键词与历史统计，不会自动改参数，也不提供后台自动调优，参数选择与迭代由 Agent 在对话中决定。
 - **日志轮转**：`<stateDir>/plugin.log` 超 2 MiB、`<stateDir>/logs/<id>.log` 在下次启动前超 5 MiB 时改名为 `.1` 备份；不是按天/按大小实时切分，长时间运行仍建议定期清理 `.1`。
 - **白名单限制**：`tools.restrict()` 只过滤 inherited tools，宿主 agent scope 自注册的工具（如 `cua_run_code`）去不掉，面板只能标注「不可移除」并撤回其说明段；白名单至少保留一个工具；来源/中文词典是静态表，新装插件未命中归「其他 / 未归类」。
 - **平台**：主要在 Windows + DSH 桌面端开发验证；其它平台未验证（停止进程在 Windows 走 `taskkill /T /F`，
