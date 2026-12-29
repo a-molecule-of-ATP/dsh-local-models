@@ -84,7 +84,8 @@ test('cordis.patch.yml：cordis:group 聚合 local-models、local-profile 与 lo
 test('package.json 在顶层 engines.dsh 声明 DSH 兼容范围（0.3 / 0.4），不放在 dsh.engines', () => {
   assert.equal(typeof pkg.engines?.dsh, 'string')
   assert.match(pkg.engines.dsh, />=0\.3\.0-rc\.1/)
-  assert.match(pkg.engines.dsh, /<0\.5\.0-0/)
+  assert.match(pkg.engines.dsh, /<0\.4\.0-0/)
+  assert.match(pkg.engines.dsh, /\^0\.4\.0-rc\.1/)
   assert.equal(pkg.dsh?.engines, undefined)
   assert.equal(typeof pkg.engines?.node, 'string')
 })

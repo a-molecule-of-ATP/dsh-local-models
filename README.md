@@ -162,7 +162,7 @@ dsh-local-models/
 
 ## 安装 / 开发步骤
 
-前置：Node.js >= 20（插件 `package.json` 的 `engines.node`；开发验证使用 Node.js 22）、pnpm、DSH 桌面端（插件声明 `engines.dsh >= 0.3.0-rc.1 <0.5.0-0`）、
+前置：Node.js >= 20（插件 `package.json` 的 `engines.node`；开发验证使用 Node.js 22）、pnpm、DSH 桌面端（插件声明 `engines.dsh >= 0.3.0-rc.1 < 0.4.0-0 || ^0.4.0-rc.1`）、
 `llama-server.exe` 可执行文件，以及自备的 GGUF 模型文件。
 
 ### 1. 链接到 DSH 桌面 profile
