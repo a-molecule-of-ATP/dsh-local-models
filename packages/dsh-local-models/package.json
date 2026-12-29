@@ -11,6 +11,8 @@
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
+    "./profile/icon": "./lib/profile/icon.svg",
+    "./tune/icon": "./lib/tune/icon.svg",
     "./package.json": "./package.json"
   },
   "dependencies": {

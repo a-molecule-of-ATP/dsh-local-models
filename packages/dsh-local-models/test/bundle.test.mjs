@@ -23,6 +23,17 @@ test('单包三组件：package.json 暴露 ./profile 与 ./tune 子路径入口
   assert.ok(fs.existsSync(path.join(PKG_DIR, 'lib', 'tune', 'index.js')))
 })
 
+test('三个组件各自带自有图标：根 / profile / tune 的 icon 导出都指向包内 SVG', () => {
+  assert.equal(pkg.exports['./icon'], './icon.svg')
+  assert.equal(pkg.exports['./profile/icon'], './lib/profile/icon.svg')
+  assert.equal(pkg.exports['./tune/icon'], './lib/tune/icon.svg')
+  for (const rel of ['icon.svg', 'lib/profile/icon.svg', 'lib/tune/icon.svg']) {
+    const text = fs.readFileSync(path.join(PKG_DIR, rel), 'utf8')
+    assert.match(text, /^<svg[\s>]/, `${rel} 应为 SVG`)
+    assert.match(text, /viewBox="0 0 64 64"/, `${rel} 应使用 64×64 画布`)
+  }
+})
+
 test('package.json 顶层 dsh.tools 声明 7 个本地模型 Agent 工具（标题/用途/模型说明）', () => {
   const tools = pkg.dsh?.tools
   assert.ok(Array.isArray(tools), 'dsh.tools 应为数组')
