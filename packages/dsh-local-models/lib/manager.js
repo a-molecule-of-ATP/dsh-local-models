@@ -626,6 +626,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         preset: presetView(),
         idleMinutes: cfg.idleMinutes,
         autoStartOnRequest: cfg.autoStartOnRequest,
+        prewarmLastModel: cfg.prewarmLastModel === true,
         toolProfiles: cfg.toolProfiles ?? {},
         whitelist: {
           models: buildWhitelistModels(cfg.models),
@@ -792,7 +793,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         })
       }
       lastUsed.set(id, Date.now())
-      const origin = options?.origin === 'request' ? 'request' : 'manual'
+      const origin = options?.origin === 'request' ? 'request' : options?.origin === 'prewarm' ? 'prewarm' : 'manual'
       const started = await supervisor.start(model, { origin })
       // 模型启动占用了显存：清掉启动前的 GPU 缓存，避免面板短时间仍读到启动前的高空闲。
       invalidateGpuCache()
@@ -1263,6 +1264,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         cfg.idleMinutes = Math.min(1440, Math.max(0, Math.trunc(value)))
       }
       if (patch.autoStartOnRequest !== undefined) cfg.autoStartOnRequest = Boolean(patch.autoStartOnRequest)
+      if (patch.prewarmLastModel !== undefined) cfg.prewarmLastModel = Boolean(patch.prewarmLastModel)
       if (patch.toolProfiles !== undefined) {
         if (patch.toolProfiles === null) {
           cfg.toolProfiles = {}

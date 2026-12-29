@@ -707,6 +707,7 @@
         idleMinutes: finiteNumber(source.idleMinutes),
         autoStartOnRequest:
           typeof source.autoStartOnRequest === 'boolean' ? source.autoStartOnRequest : null,
+        prewarmLastModel: source.prewarmLastModel === true,
         toolProfiles: source.toolProfiles && typeof source.toolProfiles === 'object' && !Array.isArray(source.toolProfiles)
           ? source.toolProfiles
           : {},
@@ -718,6 +719,9 @@
               name: asString(source.gpu.name),
               totalMiB: finiteNumber(source.gpu.totalMiB),
               freeMiB: finiteNumber(source.gpu.freeMiB),
+              ...(typeof source.gpu.backend === 'string' ? { backend: source.gpu.backend } : {}),
+              ...(typeof source.gpu.vendor === 'string' ? { vendor: source.gpu.vendor } : {}),
+              ...(source.gpu.unifiedMemory === true ? { unifiedMemory: true } : {}),
             }
           : null,
         preset: source.preset && typeof source.preset === 'object' && !Array.isArray(source.preset)

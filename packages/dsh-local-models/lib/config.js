@@ -4,6 +4,7 @@ export const Config = z.object({
   enginePath: z.string().default('').volatile(),
   idleMinutes: z.number().default(10).volatile(),
   autoStartOnRequest: z.boolean().default(true).volatile(),
+  prewarmLastModel: z.boolean().default(false).volatile(),
   models: z.array(z.any()).default([]).volatile(),
 })
 

@@ -40,16 +40,39 @@ function tailFile(file, bytes) {
   }
 }
 
-function killTree(pid) {
-  try {
-    if (process.platform === 'win32') {
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
-    } else {
-      process.kill(pid, 'SIGTERM')
+/**
+ * 跨平台停止进程树：Windows 用 taskkill /T /F；POSIX 优先向独立进程组（-pid）发信号，
+ * 组不存在时回落单 PID。导出便于用假 sendSignal/spawnSync 做单测。
+ */
+export function signalProcessTree(pid, signal = 'SIGTERM', options = {}) {
+  const platform = options.platform ?? process.platform
+  const spawnSyncImpl = options.spawnSyncImpl ?? spawnSync
+  const sendSignal = options.sendSignal ?? ((target, sig) => process.kill(target, sig))
+  const num = Number(pid)
+  if (!Number.isInteger(num) || num <= 0) return false
+  if (platform === 'win32') {
+    try {
+      spawnSyncImpl('taskkill', ['/PID', String(num), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+      return true
+    } catch {
+      return false
     }
-  } catch {
-    /* ignore */
   }
+  try {
+    sendSignal(-num, signal)
+    return true
+  } catch {
+    try {
+      sendSignal(num, signal)
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+function killTree(pid, signal = 'SIGKILL') {
+  signalProcessTree(pid, signal)
 }
 
 export function buildLaunchArgs(model, port, options = {}) {
@@ -238,7 +261,11 @@ export function createSupervisor({ getEnginePath, onCalibration, onLifecycle, sp
 
     let child
     try {
-      child = (typeof spawnImpl === 'function' ? spawnImpl : spawn)(enginePath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+      child = (typeof spawnImpl === 'function' ? spawnImpl : spawn)(enginePath, args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        ...(process.platform === 'win32' ? {} : { detached: true }),
+      })
     } catch (error) {
       rt.state = 'error'
       rt.lastError = String(error?.message ?? error)
@@ -357,7 +384,7 @@ export function createSupervisor({ getEnginePath, onCalibration, onLifecycle, sp
       } catch (error) {
         rt.state = 'error'
         rt.lastError = String(error?.message ?? error)
-        if (rt.pid !== null) killTree(rt.pid)
+        if (rt.pid !== null) killTree(rt.pid, 'SIGKILL')
         throw error
       }
     })()
@@ -436,10 +463,10 @@ export function createSupervisor({ getEnginePath, onCalibration, onLifecycle, sp
       }
       rt.resolveStop = finish
       const timer = setTimeout(() => {
-        killTree(pid)
+        killTree(pid, 'SIGKILL')
         finish()
       }, 8000)
-      killTree(pid)
+      killTree(pid, 'SIGTERM')
       rt.child.once('exit', finish)
     })
     await rt.stopPromise

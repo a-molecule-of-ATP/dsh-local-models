@@ -29,6 +29,7 @@ node scripts/seed-dev-state.mjs --apply
   "enginePath": "D:/llama-poc/engine/llama-server.exe",
   "idleMinutes": 10,
   "autoStartOnRequest": true,
+  "prewarmLastModel": false,
   "models": [
     {
       "id": "qwen3.5-4b",
@@ -87,7 +88,7 @@ node scripts/seed-dev-state.mjs --apply
 
 - Qwen3.5 是混合注意力，只计算每 `full_attention_interval` 层出现的完整 KV 缓存；
 - 视觉模型额外留 512 MiB 投影/计算缓冲，其余模型留 128 MiB 安全余量；
-- GPU 总/空闲显存通过 `nvidia-smi` 获取（5 秒缓存）；模型启动、停止、保存/删除触发的停止、空闲自动卸载后都会使该缓存失效（`invalidateGpuCache`）：停止路径会先强制记录运行时的低空闲基线，停完从 60ms 起以 100ms 间隔强制重探，空闲相对基线回升 ≥32 MiB（显存已释放）立即返回（通常约百余毫秒，最长等 700ms）；没等到回升则清掉缓存而不缓存偏低值，让下一次刷新立刻重探，避免「已停止」状态沿用旧低空闲或把偏低值锁 5 秒。例外：一键实测每档起服前读空闲显存（`readFreeMiB`）也强制刷新并忽略 stale 值；
+- GPU 总/空闲显存按平台探测（5 秒缓存）：Windows/Linux NVIDIA 用 `nvidia-smi`；Linux AMD 依次尝试 `rocm-smi --json` 与 `/sys/class/drm/cardN/device/mem_info_vram_*`（DRM sysfs）；macOS Apple Silicon 走统一内存口径（`sysctl hw.memsize` + `vm_stat` 可用页，返回 `vendor='apple'` / `backend='metal'` / `unifiedMemory=true`，预算安全余量提高为总内存 12%、最小 2048 / 最大 8192 MiB）；Windows 非 NVIDIA 仅在装有 `rocm-smi` 时可探测，否则返回 null。模型启动、停止、保存/删除触发的停止、空闲自动卸载后都会使该缓存失效（`invalidateGpuCache`）：停止路径会先强制记录运行时的低空闲基线，停完从 60ms 起以 100ms 间隔强制重探，空闲相对基线回升 ≥32 MiB（显存已释放）立即返回（通常约百余毫秒，最长等 700ms）；没等到回升则清掉缓存而不缓存偏低值，让下一次刷新立刻重探，避免「已停止」状态沿用旧低空闲或把偏低值锁 5 秒。例外：一键实测每档起服前读空闲显存（`readFreeMiB`）也强制刷新并忽略 stale 值；
 - **预算按当前实时空闲显存估算**（`budgetBasis`：`basisFreeMiB = liveFreeMiB = 实时空闲`）：**显存预算允许时允许多个托管模型同时驻留**。启动新模型前不再停掉其它模型，而是强制刷新 GPU 空闲值，用当前剩余空闲（其它运行中模型的占用已在 `nvidia-smi` 实时空闲里扣除，不再加回）校验新模型是否放得下；放得下就并行启动，放不下才报 `VRAM_INSUFFICIENT` 并保留原运行中的模型。
   停着的模型直接与实时空闲比较 `fits` / 建议上下文；其他程序/其它运行中模型占用照常反映在实时空闲里。引擎卡显示实时空闲并列出所有运行中的模型（`engine.runningModelIds`，`runningModelId` 保留为首个以兼容旧调用）。`supervisor` 内部按模型 id 维护独立运行实例、端口与日志，空闲卸载仍逐个模型独立判断；一键实测（probe）仍会先停其它托管模型。
   运行中的每个模型各自走运行分支：显存使用情况按各自 PID 实测展示，`fitContextWindow` / 建议档按「实时空闲 + 本模型实测占用」这一可用基线重算（见下条）。
@@ -120,7 +121,8 @@ node scripts/seed-dev-state.mjs --apply
 --host 127.0.0.1 --port <随机空闲端口> --jinja --no-webui --metrics
 ```
 
-引擎路径、GGUF 或 mmproj 不存在时会明确报错；不会静默回退 CPU。启动后轮询 `/v1/models`，最多等待 120 秒。Windows 停止使用 `taskkill /PID <pid> /T /F`，DSH 退出或插件释放时会清理进程。
+引擎路径、GGUF 或 mmproj 不存在时会明确报错；不会静默回退 CPU。启动后轮询 `/v1/models`，最多等待 120 秒。Windows 停止使用 `taskkill /PID <pid> /T /F`；macOS/Linux 以 `detached:true` 建独立进程组，停止先向 `-pid` 组发 `SIGTERM`，8 秒未退出再发 `SIGKILL`，组不存在时回落单 PID。DSH 退出或插件释放时会清理进程。
+- **启动预热**：全局设置 `prewarmLastModel`（默认 false，面板「DSH 启动时预热上次运行的模型」）开启后，每次托管模型启动成功都会把模型 id 记到 `<stateDir>/last-model.json`；下次插件 `apply` 收到 `ready`（或 3 秒兜底定时器）时若引擎、模型文件存在且当前未运行，则以 `origin='prewarm'` 调用 `manager.start` 提前拉起上次模型（同样走实时显存预算校验，失败只记日志不拦截后续按需启动）。
 
 ## DSH 适配器
 
@@ -214,7 +216,7 @@ node scripts/seed-dev-state.mjs --apply
 | `/api/dsh-local-models/stop` | `{id?}` | 停一个或全部 |
 | `/api/dsh-local-models/save-model` | `{model}` | 新增/覆盖模型卡 |
 | `/api/dsh-local-models/delete-model` | `{id, removeFiles?}` | 停止并删除配置；仅当 `gguf` 位于库内 `models/<id>/` 且 `removeFiles: true` 时清理库目录，外部 GGUF 永不删除 |
-| `/api/dsh-local-models/save-settings` | `{enginePath?, idleMinutes?, autoStartOnRequest?, toolProfiles?, toolPresets?, sectionPresets?}` | 保存全局设置 / 白名单覆盖（按模型键合并，`null` 删除）/ 预设（整体替换） |
+| `/api/dsh-local-models/save-settings` | `{enginePath?, idleMinutes?, autoStartOnRequest?, prewarmLastModel?, toolProfiles?, toolPresets?, sectionPresets?}` | 保存全局设置 / 白名单覆盖（按模型键合并，`null` 删除）/ 预设（整体替换） |
 | `/api/dsh-local-models/engine-install` | `{confirm: true, version?, backend?}` | 后台下载/校验/解压托管引擎；`confirm` 非 `true` 拒绝；同一时刻仅一个任务；进度读 `state.engine.job` |
 | `/api/dsh-local-models/engine-cancel` | `{}` | 取消进行中的引擎任务（保留 `.part` 与已下载 zip，可续传） |
 | `/api/dsh-local-models/models-scan-ollama` | `{}` | 只读扫描 `~/.ollama/models/manifests`，返回 `{ollama:{root, models[], errors[]}}`；坏清单/缺失 blob 记入 `errors` 不中断 |

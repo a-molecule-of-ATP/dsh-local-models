@@ -149,6 +149,7 @@ test('loadConfig：目录/文件不存在时返回默认配置', () => {
     enginePath: '',
     idleMinutes: 10,
     autoStartOnRequest: true,
+    prewarmLastModel: false,
     models: [],
     toolProfiles: {},
     toolPresets: [],
@@ -162,6 +163,7 @@ test('saveConfig/loadConfig：临时目录往返一致，写入 <stateDir>/confi
     enginePath: 'D:/llama-poc/engine/llama-server.exe',
     idleMinutes: 15,
     autoStartOnRequest: false,
+    prewarmLastModel: false,
     models: [
       validModel,
       {

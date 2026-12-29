@@ -52,10 +52,12 @@ export function inferGpuBackend(gpu) {
   return 'unknown'
 }
 
-/** WDDM / 系统占用安全余量：约 8% 总显存，限制在 500–800 MiB（无显存信息时取 640）。 */
+/** WDDM / 系统占用安全余量：独立显存取 8% 限制 500–800 MiB；统一内存（Apple Silicon 等）与系统共享，余量更高（12%，2048–8192 MiB）。 */
 export function wddmSafetyMiB(gpu) {
   const total = finitePositive(gpu?.totalMiB)
-  if (total === null) return WDDM_FALLBACK_MIB
+  const unified = gpu?.unified === true || gpu?.unifiedMemory === true
+  if (total === null) return unified ? 2048 : WDDM_FALLBACK_MIB
+  if (unified) return Math.round(clamp(total * 0.12, 2048, 8192))
   return Math.round(clamp(total * WDDM_RATIO, WDDM_MIN_MIB, WDDM_MAX_MIB))
 }
 

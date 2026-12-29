@@ -27,6 +27,7 @@
       const [previewSection, setPreviewSection] = React.useState(null)
       const [engineDraft, setEngineDraft] = React.useState('')
       const [autoStartDraft, setAutoStartDraft] = React.useState(true)
+      const [prewarmDraft, setPrewarmDraft] = React.useState(false)
       const [engineSettingsOpen, setEngineSettingsOpen] = React.useState(true)
       const [openMenu, setOpenMenu] = React.useState(null)
       const [downloadOpen, setDownloadOpen] = React.useState(false)
@@ -55,6 +56,7 @@
       const idleDirtyRef = React.useRef(false)
       const engineDirtyRef = React.useRef(false)
       const autoStartDirtyRef = React.useRef(false)
+      const prewarmDirtyRef = React.useRef(false)
       const speedRef = React.useRef(null)
       const lastForceAtRef = React.useRef(0)
       useDropOutsideClick(openMenu, setOpenMenu)
@@ -212,6 +214,10 @@
         if (!autoStartDirtyRef.current) {
           const next = data.autoStartOnRequest !== false
           setAutoStartDraft((prev) => (prev === next ? prev : next))
+        }
+        if (!prewarmDirtyRef.current) {
+          const next = data.prewarmLastModel === true
+          setPrewarmDraft((prev) => (prev === next ? prev : next))
         }
       }, [data])
 
@@ -1002,11 +1008,13 @@
           await call('save-settings', {
             enginePath,
             autoStartOnRequest: autoStartDraft !== false,
+            prewarmLastModel: prewarmDraft === true,
             idleMinutes: value,
           })
           idleDirtyRef.current = false
           engineDirtyRef.current = false
           autoStartDirtyRef.current = false
+          prewarmDirtyRef.current = false
           if (mountedRef.current) setIdleDraft(String(value))
           return { message: '已保存引擎与运行设置：空闲卸载 ' + value + ' 分钟' }
         })
@@ -1201,9 +1209,9 @@
       )
 
       const engineCard = renderEngineCard({
-        data, engine, engineDraft, engineJobActive, engineSettingsOpen, autoStartDraft, idleDraft,
-        busy, busyAny, engineDirtyRef, autoStartDirtyRef, idleDirtyRef,
-        setEngineDraft, setAutoStartDraft, setIdleDraft, setEngineSettingsOpen,
+        data, engine, engineDraft, engineJobActive, engineSettingsOpen, autoStartDraft, prewarmDraft, idleDraft,
+        busy, busyAny, engineDirtyRef, autoStartDirtyRef, prewarmDirtyRef, idleDirtyRef,
+        setEngineDraft, setAutoStartDraft, setPrewarmDraft, setIdleDraft, setEngineSettingsOpen,
         onSaveSettings, openDownload,
       })
 

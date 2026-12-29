@@ -1,9 +1,9 @@
     // ── 65. 引擎卡与引擎下载弹窗（状态由 LocalModelsTab 持有） ──
     function renderEngineCard(props) {
       const {
-        data, engine, engineDraft, engineJobActive, engineSettingsOpen, autoStartDraft, idleDraft,
-        busy, busyAny, engineDirtyRef, autoStartDirtyRef, idleDirtyRef,
-        setEngineDraft, setAutoStartDraft, setIdleDraft, setEngineSettingsOpen,
+        data, engine, engineDraft, engineJobActive, engineSettingsOpen, autoStartDraft, prewarmDraft, idleDraft,
+        busy, busyAny, engineDirtyRef, autoStartDirtyRef, prewarmDirtyRef, idleDirtyRef,
+        setEngineDraft, setAutoStartDraft, setPrewarmDraft, setIdleDraft, setEngineSettingsOpen,
         onSaveSettings, openDownload,
       } = props
       return engine === null
@@ -127,6 +127,26 @@
                         }),
                         h('span', null, '首条消息自动启动模型'),
                       ),
+                    ),
+                    h(
+                      'div',
+                      { className: 'dsh-lm-row' },
+                      h(
+                        'label',
+                        { className: 'dsh-lm-check' },
+                        h('input', {
+                          id: 'local-models-prewarm',
+                          type: 'checkbox',
+                          checked: prewarmDraft,
+                          disabled: busyAny,
+                          onChange: (event) => {
+                            prewarmDirtyRef.current = true
+                            setPrewarmDraft(!!(event && event.target && event.target.checked))
+                          },
+                        }),
+                        h('span', null, 'DSH 启动时预热上次运行的模型'),
+                      ),
+                      h('span', { className: 'dsh-lm-muted' }, '提前拉起模型进程，首条消息省去冷启动；会提前占用显存'),
                     ),
                     h(
                       'div',
