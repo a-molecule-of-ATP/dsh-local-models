@@ -155,10 +155,33 @@
   /* 显存预算 */
   .lm-budget { display: flex; flex-direction: column; gap: 5px; }
   .lm-track {
+    display: flex;
     height: 8px; width: 100%; border-radius: 999px; overflow: hidden;
     background: color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent);
   }
-  .lm-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); }
+  .dsh-lm-seg { height: 100%; flex: none; }
+  .dsh-lm-seg.weights { background: var(--dsw-alias-link, #0a84ff); }
+  .dsh-lm-seg.kv { background: #bf5af2; }
+  .dsh-lm-seg.runtime { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 72%, transparent); }
+  .dsh-lm-seg.safety { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 55%, transparent); }
+  .dsh-lm-seg.other { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 45%, transparent); }
+  .lm-track.is-over .dsh-lm-seg.weights { background: var(--dsw-alias-state-error-primary); }
+  .dsh-lm-ctx { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+  .dsh-lm-ctx-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 32px; }
+  .dsh-lm-ctx-title { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .dsh-lm-ctx-info {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 15px; height: 15px; border-radius: 50%; font-size: 10px;
+    color: var(--dsw-alias-label-secondary);
+    border: 1px solid var(--dsw-alias-border-l2); cursor: help;
+  }
+  .dsh-lm-ctx-value { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+  .dsh-lm-ctx-tools { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .dsh-lm-probe-tps { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+  .dsh-lm-probe-tps .dsh-lm-input { width: 58px; height: 28px; padding: 0 6px; text-align: right; }
+  .lm-ctx-slider-row { display: flex; flex-direction: column; gap: 3px; }
+  .lm-ctx-slider-row input[type="range"] { width: 100%; accent-color: var(--dsw-alias-brand-primary); }
+  .lm-ctx-ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--dsw-alias-label-secondary); }
   .lm-details { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; }
   .lm-details > summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 12px; user-select: none; }
   .lm-details[open] > summary { margin-bottom: 8px; color: var(--dsw-alias-label-primary); }
@@ -810,7 +833,7 @@
       contextWindow: 32768,
       maxTokens: 4096, ngl: 99, fit: false, flashAttention: 'on', kvType: 'q8_0', parallel: 1,
       vision: true, thinking: 'toggle',
-      budget: { estimatedMiB: 5240, freeMiB: 7412, totalMiB: 8188, weightsMiB: 3724, kvMiB: 1012, safetyMiB: 504 },
+      budget: { estimatedMiB: 5660, freeMiB: 7412, totalMiB: 8188, weightsMiB: 3724, kvMiB: 1012, runtimeMiB: 420, safetyMiB: 504, suggestedContextWindow: 32768 },
       defaultAllow: ['read_image', 'read', 'grep', 'glob'],
     },
     {
@@ -821,7 +844,7 @@
       contextWindow: 32768,
       maxTokens: 4096, ngl: 99, fit: false, flashAttention: 'on', kvType: 'q8_0', parallel: 1,
       vision: false, thinking: 'toggle',
-      budget: { estimatedMiB: 6930, freeMiB: 7412, totalMiB: 8188, weightsMiB: 5406, kvMiB: 1024, safetyMiB: 500 },
+      budget: { estimatedMiB: 7390, freeMiB: 7412, totalMiB: 8188, weightsMiB: 5406, kvMiB: 1024, runtimeMiB: 460, safetyMiB: 500, suggestedContextWindow: 32768 },
       defaultAllow: ['read', 'grep', 'glob', 'web_fetch', 'skill'],
     },
     {
@@ -832,7 +855,7 @@
       contextWindow: 20481,
       maxTokens: 4096, ngl: 99, fit: false, flashAttention: 'on', kvType: 'q8_0', parallel: 1,
       vision: false, thinking: 'always',
-      budget: { estimatedMiB: 6050, freeMiB: 7412, totalMiB: 8188, weightsMiB: 4682, kvMiB: 868, safetyMiB: 500 },
+      budget: { estimatedMiB: 6450, freeMiB: 7412, totalMiB: 8188, weightsMiB: 4682, kvMiB: 868, runtimeMiB: 400, safetyMiB: 500, suggestedContextWindow: 20480 },
       defaultAllow: ['read', 'grep', 'glob', 'web_fetch'],
     },
   ]
@@ -846,6 +869,8 @@
     savedAt: {},
     collectedAt: '',
     onlyChecked: false,
+    runningDemo: false,
+    ctxDrafts: {},
   }
   for (const m of MODELS) {
     const tools = new Set(m.defaultAllow.filter((en) => TOOL_NAMES.has(en)))
@@ -893,10 +918,69 @@
     }
   }
 
+  const CONTEXT_TIERS = [4096, 8192, 16384, 32768, 65536]
+  function formatContext(v) {
+    return v >= 1024 ? Math.round(v / 1024) + 'K' : String(v)
+  }
+  function formatTokens(v) {
+    return Number(v).toLocaleString('en-US')
+  }
+  function renderBudgetHtml(m) {
+    const b = m.budget
+    const free = b.freeMiB
+    const total = b.totalMiB
+    // 运行中示例：按 llama-server 进程实测占用展示，不再把空闲当 0 或重复加回占用。
+    if (state.runningDemo) {
+      const used = 6750, runFree = 1148
+      const weights = b.weightsMiB, kv = b.kvMiB
+      const runtime = Math.max(0, Math.round((used - weights - kv) * 10) / 10)
+      const other = Math.max(0, total - used - runFree)
+      const pct = (part) => Math.min(100, Math.max(0, (part / total) * 100))
+      const usagePct = Math.round((used / total) * 100)
+      return `
+      <div class="lm-budget" data-role="budget-running">
+        <div class="dsh-lm-row">
+          <span class="dsh-lm-label">显存预算</span>
+          <span class="dsh-lm-hint" title="运行中按 llama-server 进程实测显存展示使用情况：权重 / KV 缓存 / 计算与运行 / 其他占用 / 空闲。">i</span>
+          <span class="dsh-lm-pill info">运行中 · 实测占用 ${used} MiB（${usagePct}%）</span>
+          <span class="dsh-lm-pill info" title="已按运行中 llama-server 进程实测显存校准">实测校准</span>
+          <span class="dsh-lm-muted">已用 ${used} MiB / 空闲 ${runFree} MiB / 总计 ${total} MiB</span>
+        </div>
+        <div class="lm-track" role="img" aria-label="显存使用情况：权重 / KV / 计算与运行 / 其他占用 / 空闲">
+          <div class="dsh-lm-seg weights" title="权重 ${weights} MiB" style="width:${pct(weights)}%"></div>
+          <div class="dsh-lm-seg kv" title="KV 缓存 ${kv} MiB" style="width:${pct(kv)}%"></div>
+          <div class="dsh-lm-seg runtime" title="计算与运行 ${runtime} MiB" style="width:${pct(runtime)}%"></div>
+          <div class="dsh-lm-seg other" title="其他占用 ${other} MiB" style="width:${pct(other)}%"></div>
+        </div>
+        <div class="dsh-lm-muted">权重 ${weights} MiB · KV ${kv} MiB · 计算与运行 ${runtime} MiB = 实测占用 ${used} MiB · 其他占用 ${other} MiB · 空闲 ${runFree} MiB · 总计 ${total} MiB</div>
+      </div>`
+    }
+    const weights = b.weightsMiB, kv = b.kvMiB, runtime = b.runtimeMiB, safety = b.safetyMiB
+    const pct = (part) => Math.min(100, Math.max(0, (part / free) * 100))
+    const over = b.estimatedMiB > free
+    return `
+      <div class="lm-budget">
+        <div class="dsh-lm-row">
+          <span class="dsh-lm-label">显存预算</span>
+          <span class="dsh-lm-hint" title="按当前实时空闲显存估算：权重 + KV + 计算与运行开销（驱动 / 计算缓冲 / 视觉）+ 安全余量（WDDM 约 8%）。切换模型会先停旧模型，再重新探测实时空闲并校验。">i</span>
+          <span class="dsh-lm-pill ${over ? 'danger' : 'info'}">${over ? '超出空闲显存' : '可容纳'}</span>
+          <span class="dsh-lm-muted">预计 ${b.estimatedMiB.toLocaleString('en-US')} MiB / 空闲 ${free.toLocaleString('en-US')} MiB / 总计 ${total.toLocaleString('en-US')} MiB</span>
+        </div>
+        <div class="lm-track${over ? ' is-over' : ''}" role="img" aria-label="显存构成：权重 / KV / 计算与运行 / 安全余量">
+          <div class="dsh-lm-seg weights" title="权重 ${weights} MiB" style="width:${pct(weights)}%"></div>
+          <div class="dsh-lm-seg kv" title="KV 缓存 ${kv} MiB" style="width:${pct(kv)}%"></div>
+          <div class="dsh-lm-seg runtime" title="计算与运行 ${runtime} MiB" style="width:${pct(runtime)}%"></div>
+          <div class="dsh-lm-seg safety" title="安全余量 ${safety} MiB" style="width:${pct(safety)}%"></div>
+        </div>
+        <div class="dsh-lm-muted">权重 ${weights} MiB · KV ${kv} MiB · 计算与运行 ${runtime} MiB（驱动 + 计算 + 视觉）· 安全余量 ${safety} MiB</div>
+      </div>`
+  }
   function renderDetail() {
     const m = modelById(state.current)
     const b = m.budget
-    const pct = Math.min(100, Math.max(0, Math.round((b.estimatedMiB / b.freeMiB) * 100)))
+    const ctxValue = state.ctxDrafts[m.id] || m.contextWindow
+    const ctxIsCustom = !CONTEXT_TIERS.includes(ctxValue)
+    const ctxIdx = CONTEXT_TIERS.reduce((best, t, i) => Math.abs(t - ctxValue) < Math.abs(CONTEXT_TIERS[best] - ctxValue) ? i : best, 0)
     const THINKING_LABELS = { toggle: '可切换（Qwen）', always: '始终思考（R1）', none: '不思考' }
     const KV_LABELS = { q8_0: 'q8_0（省显存）', f16: 'f16（更高质量）' }
     const visionExtra = m.vision ? `
@@ -909,24 +993,33 @@
         <span class="dsh-lm-name">${m.name}</span>
         <code class="dsh-lm-id">${m.id}</code>
         <span class="dsh-lm-grow"></span>
-        <span class="dsh-lm-pill">已停止</span>
+        <span class="dsh-lm-pill">${state.runningDemo ? '运行中' : '已停止'}</span>
+        <button class="dsh-lm-btn sm" id="demoRunToggle" type="button" title="切换示例状态，查看运行中显存使用条">${state.runningDemo ? '查看已停止' : '查看运行中示例'}</button>
       </div>
       <div class="dsh-lm-path">GGUF：${m.gguf}</div>
       <div class="dsh-lm-muted">${m.meta}</div>
-      <div class="lm-budget">
-        <div class="dsh-lm-row">
-          <span class="dsh-lm-label">显存预算</span>
-          <span class="dsh-lm-hint" title="按没有本地模型运行时的空闲显存估算：切换模型会先停止当前模型，释放显存后再启动新模型。">i</span>
-          <span class="dsh-lm-pill info">可容纳</span>
-          <span class="dsh-lm-muted">预计 ${b.estimatedMiB.toLocaleString('en-US')} MiB / 空闲 ${b.freeMiB.toLocaleString('en-US')} MiB / 总计 ${b.totalMiB.toLocaleString('en-US')} MiB</span>
+      ${renderBudgetHtml(m)}
+      <div class="dsh-lm-ctx">
+        <div class="dsh-lm-ctx-head">
+          <label class="dsh-lm-label dsh-lm-ctx-title" for="lm-ctx-input">上下文长度 <span class="dsh-lm-ctx-info" title="对应 llama-server 的 -c 参数。档位按可用显存与模型原生上下文动态生成；也可用右侧「自定义」按 256 步进输入任意值。">ⓘ</span></label>
+          <span class="dsh-lm-ctx-value"><strong>${formatContext(ctxValue)}</strong><span class="dsh-lm-muted">（${formatTokens(ctxValue)}）</span>${ctxIsCustom ? '<span class="dsh-lm-pill info">自定义</span>' : ''}</span>
+          <span class="dsh-lm-pill neutral">原生 ${formatContext(m.nativeContext || m.contextWindow)}</span>
+          <span class="dsh-lm-grow"></span>
+          <div class="dsh-lm-ctx-tools">
+            <label class="dsh-lm-probe-tps"><span class="dsh-lm-muted">可用线≥</span><input class="dsh-lm-input" type="number" value="30" aria-label="一键实测可用吞吐下限（token/s）"><span class="dsh-lm-muted">t/s</span></label>
+            <button class="dsh-lm-btn sm" type="button" title="按可用显存反推推荐最大（不会自动保存）">推荐最大 ${formatContext(m.budget.suggestedContextWindow || 32768)}</button>
+            <button class="dsh-lm-btn sm" type="button" title="真实启动 llama-server 逐档二分，探出「真用了绝不超预算」的最大上下文并自动回填保存（会先停止运行中的模型）">一键实测</button>
+          </div>
         </div>
-        <div class="lm-track"><div class="lm-fill" style="width:${pct}%"></div></div>
-        <div class="dsh-lm-muted">权重 ${b.weightsMiB.toLocaleString('en-US')} MiB · KV ${b.kvMiB.toLocaleString('en-US')} MiB · 安全余量 ${b.safetyMiB.toLocaleString('en-US')} MiB</div>
-      </div>
-      <div class="dsh-lm-row">
-        <label class="dsh-lm-label" for="lm-ctx-input">上下文 (-c)</label>
-        <input class="dsh-lm-input narrow" id="lm-ctx-input" type="number" value="${m.contextWindow}">
-        <button class="dsh-lm-btn primary is-disabled" type="button" disabled title="上下文未修改">保存</button>
+        <div class="lm-ctx-slider-row">
+          <input id="lm-ctx-slider" type="range" min="0" max="${CONTEXT_TIERS.length - 1}" step="1" value="${ctxIdx}">
+          <div class="lm-ctx-ticks">${CONTEXT_TIERS.map((t) => `<span>${formatContext(t)}</span>`).join('')}</div>
+        </div>
+        <div class="dsh-lm-row">
+          <label class="dsh-lm-label" for="lm-ctx-input">自定义 (-c)</label>
+          <input class="dsh-lm-input narrow" id="lm-ctx-input" type="number" step="256" value="${ctxValue}">
+          <button class="dsh-lm-btn primary is-disabled" type="button" disabled title="上下文未修改">保存</button>
+        </div>
       </div>
       <details class="lm-details" open>
         <summary>高级模型设置</summary>
@@ -962,6 +1055,24 @@
         <button class="dsh-lm-btn danger" type="button">删除</button>
       </div>
     `
+    const toggle = $('demoRunToggle')
+    if (toggle) toggle.addEventListener('click', () => {
+      state.runningDemo = !state.runningDemo
+      renderDetail()
+    })
+    const slider = $('lm-ctx-slider')
+    if (slider) slider.addEventListener('input', () => {
+      state.ctxDrafts[state.current] = CONTEXT_TIERS[Number(slider.value)] || m.contextWindow
+      renderDetail()
+    })
+    const ctxInput = $('lm-ctx-input')
+    if (ctxInput) ctxInput.addEventListener('change', () => {
+      const v = Math.round(Number(ctxInput.value) / 256) * 256
+      if (Number.isFinite(v) && v >= 4096) {
+        state.ctxDrafts[state.current] = v
+        renderDetail()
+      }
+    })
   }
 
   function updateSummary() {

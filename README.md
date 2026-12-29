@@ -7,7 +7,7 @@
 
 > **当前状态（2026-12-29）：单包双组件——`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。`npm run verify` 26/26 测试文件（309 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
-> 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)。
+> 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）。
 
 **目录**
 
@@ -44,8 +44,8 @@ dsh-local-models/
 │  │  │                            catalog.js（读取运行时清单并注解）/ logrotate.js（日志轮转）/
 │  │  │                            context-probe.js（一键实测选档与二分收敛）/ probe-manager.js（逐档真机起停 job 控制器）/
 │  │  │                            probe-results.js（实测显存曲线拟合与预测，落盘 probe-results.json）/
-│     │                            model-inspect.js（GGUF 检视：根目录/分片/mmproj 探测）/ model-import.js（Ollama 清单扫描、硬链接/复制与入库）/
-│     │                            model-library.js（模型库门面与目录管理）/ engine-*.js（引擎托管下载安装）
+│  │  │                            model-inspect.js（GGUF 检视：根目录/分片/mmproj 探测）/ model-import.js（Ollama 清单扫描、硬链接/复制与入库）/
+│  │  │                            model-library.js（模型库门面与目录管理）/ engine-*.js（引擎托管下载安装）
 │     ├─ lib/profile/              精简层组件（`exports["./profile"]`）：index.js（apply 装配、工具集/说明段白名单与消息过滤）/
 │     │                            collector.js（采集、映射、默认配置与白名单选择）/ owner-discovery.js（从已安装插件源码 name 声明发现工具归属，缓存 owner-cache.json）
 │     ├─ presets/                  精简层参考模板（profiles.default.yml + prompts/）
@@ -66,7 +66,7 @@ dsh-local-models/
 ├─ dist/                           发布产物（*.tgz + SHA256SUMS，已 gitignore）
 ├─ docs/
 │  ├─ archive/                     历史文档（Phase 1 契约与报告，只读）
-│  ├─ ui-preview-horizontal.html   2026-12-23 面板定稿视觉基准（静态 HTML）
+│  ├─ ui-preview-horizontal.html   2026-12-29 面板视觉基准（静态 HTML，含运行中示例切换/实测控件/上下文滑轨）
 │  └─ ui-preview-v2.html / ui-preview-v3.html  早期界面视觉稿
 ├─ shared/                         预留：Node/浏览器共用纯函数（Phase 1 未使用，暂为空）
 ├─ THIRD_PARTY_NOTICES.md          第三方声明（vendored schemastery / cosmokit / sharp 及其依赖）
