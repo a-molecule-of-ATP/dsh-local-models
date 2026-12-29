@@ -23,7 +23,8 @@ export {
   WHITELIST_MODELS,
 }
 
-export const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+// 同步排除 Windows 保留设备名（CON/NUL/COM1 等）与尾随点，避免日志/模型目录在 Windows 上落到设备或发生路径归一化碰撞。
+export const MODEL_ID_RE = /^(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$/i
 export const THINKING_MODES = new Set(['toggle', 'always', 'none'])
 export const SPEC_TYPES = Object.freeze([
   'draft-simple',
@@ -116,7 +117,7 @@ export function validateModel(input) {
   }
   const id = String(input.id ?? '').trim()
   if (!MODEL_ID_RE.test(id)) {
-    throw new Error('模型 id 只能包含字母、数字、点、下划线和短横线，且以字母或数字开头（最长 64）')
+    throw new Error('模型 id 只能包含字母、数字、点、下划线和短横线，以字母或数字开头，长度 1–64，且不能以点结尾或使用 Windows 保留设备名（CON/NUL/COM1 等）')
   }
   const baseUrl = normalizeBaseUrl(input.baseUrl)
   const external = baseUrl !== null

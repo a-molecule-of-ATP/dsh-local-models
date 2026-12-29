@@ -99,7 +99,7 @@ test('validateModel：合法 id 边界（1 字符、64 字符、点/下划线/�
 })
 
 test('validateModel：拒绝非法 id', () => {
-  const badIds = ['', '   ', 'bad id', '-leading', '.leading', '_leading', 'a/b', 'a\\b', 'a:b', 'a b', '模型', 'a'.repeat(65)]
+  const badIds = ['', '   ', 'bad id', '-leading', '.leading', '_leading', 'a/b', 'a\\b', 'a:b', 'a b', '模型', 'a'.repeat(65), 'CON', 'con', 'NUL', 'COM1', 'LPT9', 'CON.txt', 'foo.', 'a..']
   for (const id of badIds) {
     expectThrows({ id, gguf: 'C:/m/x.gguf' }, undefined, `id=${JSON.stringify(id)}`)
   }

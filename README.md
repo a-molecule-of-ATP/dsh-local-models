@@ -286,6 +286,9 @@ node scripts/seed-dev-state.mjs --state-dir "C:/tmp/lm-state" --apply
 ```bash
 npm run verify
 # 等价于：node packages/dsh-local-models/test/verify.mjs && node packages/dsh-local-tune/test/verify.mjs
+
+npm run verify:stress
+# 发布前暴力随机测试：固定种子；纯临时目录，不联网不启动真实模型
 ```
 
 测试用 `DSH_LOCAL_MODELS_STATE_DIR` 指向临时目录、用 `node:http` 在 `127.0.0.1:0` 起假 llama-server：

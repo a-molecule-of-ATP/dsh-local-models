@@ -9,7 +9,8 @@ const MAX_KEEP_META = 300
 const MAX_PRESETS = 30
 const MAX_PRESET_NAME = 32
 
-export const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+// 与 store.js 保持一致：排除 Windows 保留设备名（CON/NUL/COM1 等）与尾随点。
+export const MODEL_ID_RE = /^(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$/i
 
 export const PROFILE_IDS = ['vision-ocr', 'long-reason', 'text-code']
 
