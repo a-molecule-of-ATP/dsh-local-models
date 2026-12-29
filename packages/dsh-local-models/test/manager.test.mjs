@@ -257,3 +257,20 @@ test('probeBudgetOverlay：无曲线记录时返回空覆盖，预算完全走�
   const overlay = probeBudgetOverlay(model, {}, { nativeContextLength: 131072 }, { basisFreeMiB: 7899 }, { weightsMiB: 4315, runtimeMiB: 709, safetyMiB: 652 })
   assert.deepEqual(overlay, {})
 })
+
+test('probeBudgetOverlay：曲线口径下空闲连截距都不够时不沿用静态 2048 假建议，预测出的可行档才作建议', () => {
+  const model = { id: 'm1', gguf: 'C:/fake/m1.gguf', contextWindow: 24576, kvType: 'q8_0', parallel: 1, flashAttention: 'on', fit: false, ngl: 99, extraArgs: [] }
+  const curve = { kind: 'linear', pointCount: 4, maxFeasibleContext: 24576, anchorContext: 24576, anchorMiB: 6753, interceptMiB: 5073, slopeMiBPer1k: 70, r2: 0.99, points: [] }
+  const record = { curve, nativeContext: null, maxFeasibleContext: 24576, updatedAt: '2026-12-29T00:00:00.000Z' }
+  const probeResults = { [probeResultsKey(model)]: record }
+  const caps = { nativeContextLength: 131072 }
+  const base = { weightsMiB: 4315, runtimeMiB: 709, safetyMiB: 652, kvMiB: 1077, estimatedMiB: 6753, fits: false, suggestedContextWindow: 2048 }
+  // 空闲 1148 < 截距 5073：曲线预测不出任何可行档 → 建议必须为 null（不能把静态 2048 端出去，前端最小档是 4K）
+  const low = probeBudgetOverlay(model, probeResults, caps, { basisFreeMiB: 1148 }, base)
+  assert.equal(low.fits, false)
+  assert.equal(low.suggestedContextWindow, null)
+  // 空闲 6500：曲线预测 (6500-5073)/70*1024≈20884 → 吸附候选档 20480，建议应走曲线口径而非静态 2048
+  const mid = probeBudgetOverlay(model, probeResults, caps, { basisFreeMiB: 6500 }, base)
+  assert.equal(mid.fits, false)
+  assert.equal(mid.suggestedContextWindow, 20480)
+})

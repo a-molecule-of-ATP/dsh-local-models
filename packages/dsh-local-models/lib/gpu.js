@@ -135,6 +135,16 @@ export function mergeStaleGpu(lastGood, fresh) {
   return null
 }
 
+/**
+ * 清掉 GPU 探测的 5 秒缓存，让下一次 detectGpu() 重新执行 nvidia-smi。
+ * 用于模型启停后：缓存的可能是模型运行期间的低空闲值，停完若继续读缓存，
+ * 面板会把「模型已停止」的预算按运行时的旧低空闲算成全超限（反之启动后也会短暂高空闲）。
+ * 保留 lastGoodGpu 仅作探测失败时的 stale 回退。
+ */
+export function invalidateGpuCache() {
+  cache = { at: 0, value: undefined }
+}
+
 export function detectGpu({ force = false } = {}) {
   const now = Date.now()
   if (!force && cache.value !== undefined && now - cache.at < GPU_CACHE_MS) return Promise.resolve(cache.value)

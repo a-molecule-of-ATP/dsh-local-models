@@ -131,22 +131,87 @@
     function renderBudget(budget, contextWindow, onApplySuggestion) {
       if (budget && budget.running === true) {
         const measured = finiteNumber(budget.measuredTotalMiB)
+        const used = finiteNumber(budget.estimatedMiB) ?? measured
+        const free = finiteNumber(budget.freeMiB)
+        const total = finiteNumber(budget.totalMiB)
+        const usagePct = total !== null && total > 0 && used !== null ? Math.round((used / total) * 100) : null
+        const pillText = measured !== null
+          ? '运行中 · 实测占用 ' + measured + ' MiB' + (usagePct !== null ? '（' + usagePct + '%）' : '')
+          : used !== null
+            ? '运行中 · 实测校准占用 ' + used + ' MiB' + (usagePct !== null ? '（' + usagePct + '%）' : '')
+            : '运行中 · 暂未取到实测占用'
+        const head = h(
+          'div',
+          { className: 'dsh-lm-row' },
+          h('span', { className: 'dsh-lm-label' }, '显存预算'),
+          pill(pillText, used !== null ? 'info' : 'neutral'),
+          budget.calibrated === true
+            ? pill('实测校准', 'info', budget.calibrationSource === 'gpu-process'
+                ? '已按运行中 llama-server 进程实测显存校准'
+                : '已按 llama-server 启动日志实测 buffer 校准')
+            : null,
+          used !== null
+            ? h(
+                'span',
+                { className: 'dsh-lm-muted' },
+                '已用 ' + used + ' MiB' +
+                  (free !== null ? ' / 空闲 ' + free + ' MiB' : '') +
+                  (total !== null ? ' / 总计 ' + total + ' MiB' : ''),
+              )
+            : null,
+        )
+        if (used === null) {
+          return h(
+            'div',
+            { className: 'dsh-lm-budget', 'data-role': 'budget-running' },
+            head,
+            h('div', { className: 'dsh-lm-muted' }, budget.note || '模型运行中，暂未取到实测显存；停止后再按实时空闲估算启动预算。'),
+          )
+        }
+        const weights = finiteNumber(budget.weightsMiB)
+        const kv = finiteNumber(budget.kvMiB)
+        const runtime = finiteNumber(budget.runtimeMiB)
+        const knownParts = weights !== null && kv !== null && runtime !== null
+        const other = total !== null && free !== null ? Math.max(0, total - used - free) : 0
+        const scale = total !== null && total > 0 ? total : Math.max(1, used + (free ?? 0))
+        const segPct = (part) => Math.min(100, Math.max(0, (part / scale) * 100))
+        const round1 = (n) => Math.round(n * 10) / 10
         return h(
           'div',
           { className: 'dsh-lm-budget', 'data-role': 'budget-running' },
+          head,
           h(
             'div',
-            { className: 'dsh-lm-row' },
-            h('span', { className: 'dsh-lm-label' }, '显存预算'),
-            pill(measured !== null ? '运行中 · 实测占用 ' + measured + ' MiB' : '运行中 · 不做预计', measured !== null ? 'info' : 'neutral'),
+            { className: 'dsh-lm-track', role: 'img', 'aria-label': '显存使用情况：权重 / KV / 计算与运行 / 其他占用 / 空闲' },
+            knownParts
+              ? h('div', { className: 'dsh-lm-seg weights', title: '权重 ' + weights + ' MiB', style: { width: Math.round(segPct(weights)) + '%' } })
+              : null,
+            knownParts
+              ? h('div', { className: 'dsh-lm-seg kv', title: 'KV 缓存 ' + kv + ' MiB', style: { width: Math.round(segPct(kv)) + '%' } })
+              : null,
+            knownParts
+              ? h('div', { className: 'dsh-lm-seg runtime', title: '计算与运行 ' + runtime + ' MiB', style: { width: Math.round(segPct(runtime)) + '%' } })
+              : null,
+            other > 0
+              ? h('div', { className: 'dsh-lm-seg other', title: '其他占用 ' + round1(other) + ' MiB', style: { width: Math.round(segPct(other)) + '%' } })
+              : null,
           ),
           h(
             'div',
             { className: 'dsh-lm-muted' },
-            measured !== null
-              ? '按 llama-server 进程实测显存（含部分层 offload 到 CPU 的实际结果）；停止后再按实时空闲估算启动预算。'
-              : (budget.note || '模型已在运行，显存由 llama-server 实际占用；停止后再估算启动预算。'),
+            knownParts
+              ? '权重 ' + weights + ' MiB · KV ' + kv + ' MiB · 计算与运行 ' + runtime + ' MiB = 实测占用 ' + used + ' MiB'
+                + (total !== null ? ' · 其他占用 ' + round1(other) + ' MiB' : '')
+                + (free !== null ? ' · 空闲 ' + free + ' MiB' : '')
+                + (total !== null ? ' · 总计 ' + total + ' MiB' : '')
+                + (budget.architectureNote ? ' · ' + budget.architectureNote : '')
+              : '实测占用 ' + used + ' MiB' +
+                (free !== null ? ' · 空闲 ' + free + ' MiB' : '') +
+                (total !== null ? ' · 总计 ' + total + ' MiB' : ''),
           ),
+          budget.note
+            ? h('div', { className: 'dsh-lm-muted' }, budget.note)
+            : null,
         )
       }
       if (!budget || budget.estimatedMiB === null || budget.estimatedMiB === undefined) {
@@ -169,6 +234,7 @@
       const scale = free !== null && free > 0 ? Math.max(free, sum) : (sum > 0 ? sum : 1)
       const segPct = (part) => Math.min(100, Math.max(0, (part / scale) * 100))
       const canSuggest = budget.fits === false && budget.suggestedContextWindow &&
+        budget.suggestedContextWindow >= CONTEXT_MIN &&
         budget.suggestedContextWindow !== contextWindow
       const runtimeParts = []
       const driver = finiteNumber(budget.driverMiB)

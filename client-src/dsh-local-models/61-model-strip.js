@@ -46,7 +46,7 @@
                 ? finiteNumber(model.budget.measuredTotalMiB)
                 : null
               const budgetLabel = model.budget && model.budget.running === true
-                ? (measured !== null ? '实测占用 ' + measured + ' MiB' : '运行中 · 不做预计')
+                ? (measured !== null ? '实测占用 ' + measured + ' MiB' : (estimated !== null ? '实测占用 ' + estimated + ' MiB（校准）' : '运行中 · 不做预计'))
                 : (estimated !== null ? '预计 ' + estimated + ' MiB' : '显存未知')
               const fits = model.budget ? model.budget.fits : null
               return h(

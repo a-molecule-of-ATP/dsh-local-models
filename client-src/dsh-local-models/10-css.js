@@ -63,6 +63,7 @@
 .dsh-lm-seg.kv { background: var(--dsw-static-violet-400); }
 .dsh-lm-seg.runtime { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 72%, transparent); }
 .dsh-lm-seg.safety { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 55%, transparent); }
+.dsh-lm-seg.other { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 45%, transparent); }
 .dsh-lm-track.is-over .dsh-lm-seg.weights { background: var(--dsw-alias-state-error-primary); }
 .dsh-lm-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-link); }
 .dsh-lm-fill.danger { background: var(--dsw-alias-state-error-primary); }
@@ -73,7 +74,7 @@
 .dsh-lm-adv-tokens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .dsh-lm-input:disabled { opacity: .5; cursor: not-allowed; }
 .dsh-lm-ctx { display: flex; flex-direction: column; gap: 7px; }
-.dsh-lm-ctx-head { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; height: 32px; min-height: 32px; }
+.dsh-lm-ctx-head { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; min-height: 32px; }
 .dsh-lm-ctx-preview { min-height: 17px; line-height: 17px; font-size: 12px; }
 .dsh-lm-ctx-title { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .dsh-lm-ctx-info { cursor: help; color: var(--dsw-alias-label-secondary); font-size: 12px; }

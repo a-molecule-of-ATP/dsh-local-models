@@ -136,8 +136,13 @@ export function createProbeManager(options = {}) {
     const probeModel = { ...model, contextWindow: ctx }
     await stopOtherModels(supervisor, probeModel.id)
     // 起服前读一次空闲显存：失败档据此判断"塌速是环境被抢还是档位真不行"。
+    // 注意 Number(null) === 0，必须先排除 null/undefined/空串，否则取不到空闲会被当成 0 MiB 导致误报。
     let freeBefore = null
-    try { const f = await readFreeMiB(); freeBefore = Number.isFinite(Number(f)) ? Number(f) : null } catch { freeBefore = null }
+    try {
+      const f = await readFreeMiB()
+      const n = f === null || f === undefined || f === '' ? NaN : Number(f)
+      freeBefore = Number.isFinite(n) ? n : null
+    } catch { freeBefore = null }
     try {
       await supervisor.start(probeModel)
       let spilled = false

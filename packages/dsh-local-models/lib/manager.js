@@ -5,7 +5,7 @@ import path from 'node:path'
 import { listEngineBackends } from './engine-plans.js'
 import { runtimeRoot } from './engine-install.js'
 import { budgetBasis, estimateModelVram, readGgufMetadata } from './gguf.js'
-import { detectGpu, processMemoryMiBForPid } from './gpu.js'
+import { detectGpu, invalidateGpuCache, processMemoryMiBForPid } from './gpu.js'
 import { predictContextMiB, predictForModel, probeResultsKey } from './probe-results.js'
 import { readCatalog } from './catalog.js'
 import { ERROR_CODES, ERROR_TEMPLATES, localModelsError } from './error-codes.js'
@@ -29,6 +29,59 @@ export async function stopOtherModels(supervisor, exceptId) {
       await supervisor.stop(id)
     }
   }
+}
+
+// 停模型后显存释放有短暂延迟（进程 exit 后驱动/NVML 才看到空闲回升），且 detectGpu 有 5 秒缓存。
+// 不处理的话，面板在「已停止」状态下仍会读到模型运行时的旧低空闲，把预算算成全超限；
+// 固定等 400ms 又太慢且可能等过头仍没回升、反而把偏低值锁进 5 秒缓存。
+// 改为：停止前记下运行时的空闲基线 → 停完从 60ms 起短间隔强制重探，一旦空闲相对基线回升 ≥32 MiB（显存已释放）立即返回；
+// 最长等 700ms，若一直没回升/stale 则清掉缓存，避免把偏低值锁 5 秒，让后续状态刷新立刻重探。
+const GPU_RELEASE_POLL_FIRST_MS = 60
+const GPU_RELEASE_POLL_MS = 100
+const GPU_RELEASE_MAX_WAIT_MS = 700
+const GPU_RELEASE_RISE_MIB = 32
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function readFreshFreeMiB() {
+  try {
+    const gpu = await detectGpu({ force: true })
+    if (!gpu || gpu.stale === true) return null
+    const free = Number(gpu.freeMiB)
+    return Number.isFinite(free) ? free : null
+  } catch {
+    return null
+  }
+}
+
+async function settleGpuAfterStop(baselineFreeMiB) {
+  invalidateGpuCache()
+  const baseline = baselineFreeMiB !== null && baselineFreeMiB !== undefined && Number.isFinite(Number(baselineFreeMiB))
+    ? Number(baselineFreeMiB)
+    : null
+  const started = Date.now()
+  let wait = GPU_RELEASE_POLL_FIRST_MS
+  let sawFresh = false
+  let freshFree = null
+  while (Date.now() - started < GPU_RELEASE_MAX_WAIT_MS) {
+    await delay(wait)
+    wait = GPU_RELEASE_POLL_MS
+    const free = await readFreshFreeMiB()
+    if (free === null) continue
+    sawFresh = true
+    freshFree = free
+    if (baseline === null || free >= baseline + GPU_RELEASE_RISE_MIB) break
+  }
+  if (!sawFresh || (baseline !== null && freshFree !== null && freshFree < baseline + GPU_RELEASE_RISE_MIB)) {
+    // 没等到空闲回升：别让缓存把偏低值锁 5 秒，交给下一次轮询/加载重新探测。
+    invalidateGpuCache()
+  }
+}
+
+// 停止运行中模型并等显存释放可见：先强制读一次运行时空闲作基线，再 stop → settle。
+async function stopWithGpuSettle(sup, id) {
+  const baseline = await readFreshFreeMiB()
+  await sup.stop(id)
+  await settleGpuAfterStop(baseline)
 }
 
 // 实测曲线覆盖：若该模型有一键实测固化成果，用「曲线 + 当前实时空闲」预测推荐最大档，
@@ -79,7 +132,17 @@ export function probeBudgetOverlay(model, probeResults, caps, basis, base) {
       overlay.headroomMiB = headroom
       overlay.toleranceMiB = 0
       overlay.note = fits ? undefined : '预计超出空闲显存 ' + Math.abs(headroom) + ' MiB（按实测曲线）'
-      if (fits) overlay.suggestedContextWindow = null
+      if (fits) {
+        overlay.suggestedContextWindow = null
+      } else {
+        // 超限时建议值也必须走曲线口径：曲线预测出可行档就用它（且不低于面板最小档 4K），
+        // 预测不出（空闲连曲线截距都不够）就留 null，不能沿用静态估算留下的 2048 之类的假建议。
+        const suggested = Number.isFinite(predicted) && predicted >= 4096 ? predicted : null
+        const current = Number(model.contextWindow)
+        overlay.suggestedContextWindow = suggested !== null && Number.isFinite(current) && current > 0
+          ? Math.min(current, suggested)
+          : suggested
+      }
     }
   }
   // 仅在能预测出档位时才覆盖 fitContextWindow（前端「推荐最大」取数处），不动 suggestedContextWindow。
@@ -106,7 +169,14 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
     readCalibration: readCalibration || (() => ({})),
     saveProbeResult: saveProbeResult || (async () => {}),
     readFreeMiB: async () => {
-      try { const g = await detectGpu(); return g?.freeMiB ?? null } catch { return null }
+      try {
+        // 必须强制刷新：面板 2 秒轮询 getState 会不断把"探测模型占着显存时"的低空闲值写进 detectGpu 的 5 秒缓存，
+        // 读缓存会把旧值当成起服瞬间空闲，导致 envWarning 误报；stale 回退值同样不可信。
+        const g = await detectGpu({ force: true })
+        if (!g || g.stale === true) return null
+        const free = Number(g.freeMiB)
+        return Number.isFinite(free) ? free : null
+      } catch { return null }
     },
     log,
     saveContext: async ({ id, contextWindow }) => {
@@ -203,26 +273,79 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
           const caps = ggufCapabilitiesOf(model)
           const isActive = runningModelId === model.id ||
             runtime.state === 'running' || runtime.state === 'starting' || runtime.state === 'stopping'
-          // 运行中模型已由 llama-server 实际占用显存（已在 nvidia-smi 实时空闲里扣除），
-          // 不再套用「全量 offload 静态估算 vs 实时空闲」的启动预算判定，避免假超限；
-          // 只展示按 PID 查询的进程实测占用。
+          // 运行中模型已由 llama-server 实际占用显存：不再套用「全量 offload 静态估算 vs 实时空闲」的启动预算判定，
+          // 以 PID 实测显存为准展示「显存使用情况」（权重 + KV + 计算与运行 = 实测占用，其余为其他占用与空闲）。
           const measuredTotalMiB = runtime.pid !== null && runtime.pid !== undefined
             ? measuredByPid.get(runtime.pid) ?? null
             : null
           const budget = isActive
-            ? {
-                running: true,
-                measuredTotalMiB,
-                estimatedMiB: null,
-                fits: null,
-                strictFits: null,
-                headroomMiB: null,
-                fitContextWindow: null,
-                suggestedContextWindow: null,
-                freeMiB: gpu?.freeMiB ?? null,
-                totalMiB: gpu?.totalMiB ?? null,
-                note: '模型运行中，显存由 llama-server 实际占用；停止后再按实时空闲估算启动预算。',
-              }
+            ? (() => {
+                const est = estimateModelVram(model, basis.gpu, { calibration })
+                const free = gpu?.freeMiB ?? null
+                const total = gpu?.totalMiB ?? null
+                let usedMiB = measuredTotalMiB
+                let runtimeMiB = est.runtimeMiB ?? null
+                let safetyMiB = est.safetyMiB ?? null
+                if (usedMiB !== null && usedMiB !== undefined) {
+                  // 用实测总占用反推「计算与运行」段：实测占用 - 权重 - KV；
+                  // 实测值已包含真实运行开销，不再额外叠安全余量。
+                  const w = Number(est.weightsMiB)
+                  const k = Number(est.kvMiB)
+                  if (Number.isFinite(w) && Number.isFinite(k)) {
+                    runtimeMiB = Math.max(0, Math.round((usedMiB - w - k) * 10) / 10)
+                  }
+                  safetyMiB = 0
+                } else if (est.calibrated === true && Number.isFinite(Number(est.estimatedMiB))) {
+                  // 取不到 PID 实测（如进程刚起 / PDH 暂不可用）：退回经实测校准的估算占用。
+                  usedMiB = Number(est.estimatedMiB)
+                }
+                const hasUsed = usedMiB !== null && usedMiB !== undefined && Number.isFinite(Number(usedMiB))
+                const fits = hasUsed && total !== null && total !== undefined && total > 0 ? Number(usedMiB) <= Number(total) : null
+                // 运行中模型的「可用显存」= 实时空闲 + 本模型实测占用（停掉自己后可回收的部分）。
+                // 直接拿被自己占掉后的空闲（如 1148 MiB）去算 fit 会把正在跑的 24K 判成「超出可用显存 / 不足以容纳 4K」，
+                // 所以按「空闲 + 实测占用」重算一次可重启容纳的最大档与建议档，供滑轨超限区/推荐最大使用。
+                const restartFreeMiB = hasUsed && free !== null && free !== undefined
+                  ? Math.round((Number(free) + Number(usedMiB)) * 10) / 10
+                  : null
+                let fitContextWindow = null
+                let suggestedContextWindow = null
+                if (restartFreeMiB !== null && gpu) {
+                  const restart = estimateModelVram(model, { ...gpu, freeMiB: restartFreeMiB }, { calibration })
+                  fitContextWindow = restart.fitContextWindow ?? null
+                  suggestedContextWindow = restart.suggestedContextWindow ?? null
+                }
+                return {
+                  running: true,
+                  measuredTotalMiB,
+                  measuredBy: measuredTotalMiB !== null && measuredTotalMiB !== undefined ? 'pid' : (hasUsed ? 'calibration' : null),
+                  estimatedMiB: hasUsed ? Number(usedMiB) : null,
+                  weightsMiB: est.weightsMiB ?? null,
+                  kvMiB: est.kvMiB ?? null,
+                  runtimeMiB,
+                  computeMiB: est.computeMiB ?? null,
+                  driverMiB: est.driverMiB ?? null,
+                  visionMiB: est.visionMiB ?? null,
+                  safetyMiB,
+                  fits,
+                  strictFits: fits,
+                  headroomMiB: hasUsed && total !== null && total !== undefined ? Math.round((Number(total) - Number(usedMiB)) * 10) / 10 : null,
+                  fitContextWindow,
+                  suggestedContextWindow,
+                  freeMiB: free,
+                  liveFreeMiB: free,
+                  basisFreeMiB: restartFreeMiB !== null ? restartFreeMiB : free,
+                  totalMiB: total,
+                  calibrated: est.calibrated === true,
+                  calibrationSource: est.calibrationSource ?? null,
+                  kvBytesPerToken: est.kvBytesPerToken ?? null,
+                  architectureNote: est.architectureNote ?? null,
+                  note: measuredTotalMiB !== null && measuredTotalMiB !== undefined
+                    ? '按 llama-server 进程实测显存（含部分层 offload 到 CPU 的实际结果）；停止后再按实时空闲估算启动预算。'
+                    : hasUsed
+                      ? '未取到进程实测占用，按 llama-server 实测校准值展示；停止后再按实时空闲估算启动预算。'
+                      : '模型运行中，暂未取到实测显存；停止后再按实时空闲估算启动预算。',
+                }
+              })()
             : (() => {
                 const base = estimateModelVram(model, basis.gpu, { calibration })
                 return {
@@ -257,7 +380,13 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       }
       // 切换模型时先停掉其它运行中的模型，再按停完后的实时空闲显存校验；
       // 若顺序颠倒，运行中模型占用的显存会被算进「空闲不足」，导致连重启当前模型都被误拒。
+      // 真停掉了模型时按基线轮询等显存释放可见（64ms 起，回升即走），比固定等 400ms 更快也更准。
+      const stoppingOthers = Object.entries(supervisor.listRuntime())
+        .some(([rid, rt]) => rid !== id && (rt.state === 'running' || rt.state === 'starting'))
+      const baseline = stoppingOthers ? await readFreshFreeMiB() : null
       await stopOtherModels(supervisor, id)
+      if (stoppingOthers) await settleGpuAfterStop(baseline)
+      else invalidateGpuCache()
       const calibration = readCalibration()
       let estimate = estimateModelVram(model, await detectGpu({ force: true }), { calibration })
       if (estimate.fits === false) {
@@ -272,16 +401,28 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         })
       }
       lastUsed.set(id, Date.now())
-      return supervisor.start(model)
+      const started = await supervisor.start(model)
+      // 模型启动占用了显存：清掉启动前的 GPU 缓存，避免面板短时间仍读到启动前的高空闲。
+      invalidateGpuCache()
+      // 模型运行中预算走运行分支，等下一次轮询用真实占用即可。
+      return started
     },
 
     async stop(id) {
       if (id === undefined) {
+        const baseline = await readFreshFreeMiB()
         await supervisor.stopAll()
+        await settleGpuAfterStop(baseline)
         return
       }
       if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
-      await supervisor.stop(id)
+      const rt = supervisor.snapshot(id)
+      if (rt && (rt.state === 'running' || rt.state === 'starting' || rt.state === 'stopping')) {
+        await stopWithGpuSettle(supervisor, id)
+      } else {
+        await supervisor.stop(id)
+        invalidateGpuCache()
+      }
     },
 
     async saveModel(input) {
@@ -298,7 +439,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       }
       const cfg = getConfig()
       const rt = supervisor.snapshot(model.id)
-      if (rt.state !== 'stopped' && rt.state !== 'error') await supervisor.stop(model.id)
+      if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, model.id)
       const index = cfg.models.findIndex((item) => item.id === model.id)
       if (index >= 0) cfg.models[index] = model
       else cfg.models.push(model)
@@ -314,7 +455,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       const target = cfg.models.find((model) => model.id === id)
       if (!target) throw new Error(`没有这个模型：${id}`)
       const rt = supervisor.snapshot(id)
-      if (rt.state !== 'stopped' && rt.state !== 'error') await supervisor.stop(id)
+      if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, id)
       // 仅当 gguf 位于本插件模型库 models/<id>/ 且显式要求时清理文件；外部路径只删配置项。
       if (options?.removeFiles === true && isLibraryModelDir(target.gguf, id)) {
         const removed = removeLibraryModel(id)

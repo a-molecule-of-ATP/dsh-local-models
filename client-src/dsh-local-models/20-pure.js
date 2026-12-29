@@ -183,12 +183,21 @@
       } else {
         sliderMax = nativeCap !== null ? nativeCap : CONTEXT_MAX
       }
+      const currentNum = opts.current === null || opts.current === undefined ? NaN : Number(opts.current)
+      // 当前配置值高于（按可用显存收缩后的）滑轨上限时，把滑轨上限扩到当前值并强制并入档位表；
+      // 否则当前 24K 会被钉在 8K 末端、标成「自定义」并落到错误的 8K 刻度下，滑块也无法再选回当前值。
+      // 只在"当前值超出原上限"时才并入；原本就在滑轨内的自定义值（如 36096）仍保持「自定义」语义。
+      let extendedForCurrent = false
+      if (Number.isFinite(currentNum) && currentNum >= CONTEXT_MIN && currentNum <= CONTEXT_MAX && currentNum > sliderMax) {
+        sliderMax = currentNum
+        extendedForCurrent = true
+      }
       sliderMax = Math.min(CONTEXT_MAX, Math.max(CONTEXT_MIN, sliderMax))
       const forced = new Set([CONTEXT_MIN, sliderMax])
       for (const anchor of CONTEXT_ANCHORS) if (anchor <= sliderMax) forced.add(anchor)
       if (fitAligned !== null && fitAligned <= sliderMax) forced.add(fitAligned)
       if (nativeMax !== null && nativeMax >= CONTEXT_MIN && nativeMax <= sliderMax) forced.add(nativeMax)
-      const currentNum = opts.current === null || opts.current === undefined ? NaN : Number(opts.current)
+      if (extendedForCurrent) forced.add(currentNum)
       if (Number.isFinite(currentNum)) {
         let nearestBase = CONTEXT_MIN
         let bestDist = Infinity

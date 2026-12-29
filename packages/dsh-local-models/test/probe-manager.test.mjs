@@ -325,3 +325,30 @@ test('probe 真 defaultProbe：空闲充足时纯慢档不误报 envWarning', as
   assert.equal(end.bestContext, 20480)
   assert.equal(end.envWarning, null, '空闲充足时纯慢档不误报环境提示')
 })
+
+test('probe 真 defaultProbe：readFreeMiB 取不到（null/undefined）不得被当成 0 MiB 而误报 envWarning', async () => {
+  for (const unavailable of [null, undefined, '']) {
+    const clock = fakeClock()
+    const model = envModel()
+    const probeManager = createProbeManager({
+      now: clock.now,
+      findModel: () => model,
+      saveContext: async () => {},
+      readCalibration: () => envCalTable(model),
+      saveProbeResult: async () => {},
+      stopOtherModels: async () => {},
+      stopModel: async () => {},
+      minTokensPerSec: 10,
+      supervisor: { start: async () => {}, stop: async () => {}, snapshot: () => ({ port: 9999 }) },
+      measureTokensPerSec: async (_port, ctx) => (ctx <= 20480 ? 28 : 5),
+      // 取不到空闲显存（nvidia-smi 不可用等）：Number(null) === 0 不能据此判环境被抢
+      readFreeMiB: async () => unavailable,
+    })
+    probeManager.start({ id: 'r1' })
+    for (let i = 0; i < 160 && probeManager.isActive(); i++) await new Promise((r) => setImmediate(r))
+    const end = probeManager.snapshot()
+    assert.equal(end.state, 'done')
+    assert.equal(end.bestContext, 20480)
+    assert.equal(end.envWarning, null, `空闲值 ${String(unavailable)} 取不到时不应误报环境提示`)
+  }
+})

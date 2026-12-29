@@ -150,7 +150,7 @@ test('estimateModelVram：非混合注意力模型使用全部层，超预算时
   assert.equal(budget.fits, false)
   assert.equal(budget.headroomMiB, 1500 - budget.estimatedMiB)
   assert.equal(budget.fitContextWindow, 0, '固定开销已超过空闲显存时 fit 为 0')
-  assert.equal(budget.suggestedContextWindow, 2048)
+  assert.equal(budget.suggestedContextWindow, null, '连 4K 最小档都放不下时不给出会被前端钳成 4K 的 2048 假建议')
   assert.match(budget.note, /超出空闲显存/)
 })
 

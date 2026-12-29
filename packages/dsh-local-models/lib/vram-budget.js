@@ -5,6 +5,8 @@ import { readGgufMetadata } from './gguf-parse.js'
 
 const MIB = 1024 * 1024
 const CONTEXT_MAX = 1048576
+// 面板上下文滑轨/自定义输入的下限（client-src 00-prelude.js CONTEXT_MIN）；建议值低于它时前端会被钳到 4K，不建议给出。
+const CONTEXT_MIN = 4096
 const FIT_ALIGN_TOKENS = 1024
 const WDDM_MIN_MIB = 500
 const WDDM_MAX_MIB = 800
@@ -284,8 +286,15 @@ export function estimateModelVram(model, gpu = null, options = {}) {
 
   let suggestedContextWindow = contextWindow
   if (fits === false) {
-    const candidate = fitContextWindow !== null ? fitContextWindow : 2048
-    suggestedContextWindow = Math.max(2048, Math.min(contextWindow, candidate))
+    // 只有能容下至少最小档（4K）时才给建议；低于 4K 说明连最低档都放不下，建议值留 null，
+    // 由面板提示换更小模型/释放显存，而不是给一个前端会被钳成 4K、点了也没用的 2048。
+    const candidate = fitContextWindow !== null ? fitContextWindow : null
+    const alignedSuggestion = candidate !== null
+      ? Math.floor(candidate / 1024) * 1024
+      : null
+    suggestedContextWindow = alignedSuggestion !== null && alignedSuggestion >= CONTEXT_MIN
+      ? Math.min(contextWindow, alignedSuggestion)
+      : null
   }
 
   const architectureNote = metadata.architecture === 'qwen35' && Number.isFinite(interval) && interval > 0

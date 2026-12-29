@@ -3,7 +3,7 @@ import path from 'node:path'
 import { Config, resolveConfig } from './config.js'
 import { createAdapter, PROVIDER_ID } from './adapter.js'
 import { createBridgeRoutes } from './bridge.js'
-import { detectGpu } from './gpu.js'
+import { detectGpu, invalidateGpuCache } from './gpu.js'
 import { calibrationKey } from './gguf.js'
 import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
@@ -269,7 +269,7 @@ export function apply(ctx, config) {
       if (rt.state !== 'running') continue
       const since = manager.lastUsed.get(model.id) ?? rt.startedAt ?? now
       if (now - since >= cfg.idleMinutes * 60 * 1000) {
-        void supervisor.stop(model.id).catch(() => {})
+        void supervisor.stop(model.id).then(() => invalidateGpuCache(), () => {})
       }
     }
   }, 30000)

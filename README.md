@@ -5,7 +5,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-28）：单包双组件——`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。`npm run verify` 24/24 测试文件通过。**
+> **当前状态（2026-12-29）：单包双组件——`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。`npm run verify` 26/26 测试文件（308 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)。
 
@@ -42,6 +42,8 @@ dsh-local-models/
 │  │  │                            gguf.js（门面：GGUF 解析 gguf-parse.js / 显存预算 vram-budget.js / 日志解析 server-log.js）/
 │  │  │                            gpu.js（nvidia-smi）/ whitelist.js（白名单默认值与校验）/ tool-dictionary.js（静态来源与中文词典）/
 │  │  │                            catalog.js（读取运行时清单并注解）/ logrotate.js（日志轮转）/
+│  │  │                            context-probe.js（一键实测选档与二分收敛）/ probe-manager.js（逐档真机起停 job 控制器）/
+│  │  │                            probe-results.js（实测显存曲线拟合与预测，落盘 probe-results.json）/
 │     │                            model-inspect.js（GGUF 检视：根目录/分片/mmproj 探测）/ model-import.js（Ollama 清单扫描、硬链接/复制与入库）/
 │     │                            model-library.js（模型库门面与目录管理）/ engine-*.js（引擎托管下载安装）
 │     ├─ lib/profile/              精简层组件（`exports["./profile"]`）：index.js（apply 装配、工具集/说明段白名单与消息过滤）/
@@ -82,8 +84,15 @@ dsh-local-models/
   下半部分是**勾选式白名单**：「允许的工具」「保留的说明段」两张卡，清单来自运行时采集的 `catalog.json`，
   按来源分组（原生 / 各第三方插件）、组头三态复选框、折叠、搜索、只看已勾选、按用途预设与用户自定义预设（保存 / 改名 / 删除，存 `config.json`）。
   面板已提供**导入向导**（本机 GGUF 与 mmproj、扫描本机 Ollama；步骤为选择 → 检查能力与上下文 → 导入）和**引擎下载弹窗**（选择后端、确认下载、进度 / 取消 / 重试、sha256 校验与错误码提示）；暂不提供从在线模型仓库直接下载模型的入口。
-- **显存预算**：按“没有本地模型运行时的空闲显存”估算（切换模型会先停旧再起新）——把本插件运行中模型的估算占用加回实时空闲值；
+- **显存预算**：停着的模型按“没有本地模型运行时的空闲显存”估算（`basisFreeMiB = liveFreeMiB = 实时空闲`；同一时间只允许一个模型驻留，切换模型会先停旧再起新，运行中模型的占用已在实时空闲里扣除、不再加回估算占用）；
+  运行中的当前模型按 PID 实测显存展示显存使用情况（权重 / KV / 计算与运行 / 其他占用 / 空闲），可重启容纳的推荐档按「实时空闲 + 本模型实测占用」估算。
   引擎卡仍显示实时空闲。`budget` 同时返回 `basisFreeMiB` / `liveFreeMiB`。
+- **一键实测上下文**：详情卡上下文行可填「可用线 ≥ N token/s」（默认 30），点「一键实测」后真实逐档起停
+  `llama-server`（先保守锚点、再指数上探、窄区间二分收敛）求「用了绝不超预算」的最大上下文，自动回填并保存；
+  每档真发一次短生成请求测吞吐，低于可用线或 GPU 层未全量 offload 判不可行。逐档实测点会拟合为显存曲线落盘
+  `<stateDir>/probe-results.json`，换显存时直接按实时空闲反推推荐档，不必重测；曲线摘要见 `models[].budget.probeCurve`，最近一次实测曲线见 `state.probeJob.curve`。
+  实测中 `state.probeJob` 为 `probing` 快照（`tested/total/bestContext/currentContext`），`done` 时可带 `envWarning`
+  （失败档测速没过线且起服瞬间空闲显存低于外推需求时，提示疑似其他程序占显存，关掉后重测）。
 - **引擎 / 模型库**：状态目录为 `DSH_LOCAL_MODELS_STATE_DIR`，否则 `${DSH_HOME:-~/.dsh}/local-models`；导入的模型存 `<stateDir>/models/<id>/`（`model.gguf` 或分片原名、可选 `mmproj.gguf`、`model.json`），同盘默认硬链接、跨盘回退复制并检查剩余空间；支持本机 GGUF（含 `-00001-of-0000N` 分片）与扫描本机 Ollama（不启动 Ollama、不调用其 API）。
   配置文件 `<stateDir>/config.json` 保存 `enginePath`、`idleMinutes`、`autoStartOnRequest`、`models[]`（含可选 `profileId`）、`toolProfiles`、`toolPresets`、`sectionPresets`。
   修改经插件写入（整文件原子替换），也可手改或用 `scripts/seed-dev-state.mjs` 生成。
@@ -93,7 +102,7 @@ dsh-local-models/
 - **适配器 `local-native`**（显示名「本地模型（llama.cpp）」）：把模型登记进 DSH 模型列表，支持流式文本、
   思考模式（`toggle` / `always` / `none`）、工具调用、图片输入（`vision` 且带 mmproj 的模型）、
   `contextWindow` 与 `maxTokens`。开启「首条消息自动启动」时，对未启动的模型发消息会自动拉起引擎。
-- **HTTP bridge**：`/api/dsh-local-models/{state,start,stop,save-model,delete-model,save-settings,engine-install,engine-cancel,models-scan-ollama,models-inspect,models-import,log-tail}`，
+- **HTTP bridge**：`/api/dsh-local-models/{state,start,stop,save-model,delete-model,save-settings,engine-install,engine-cancel,models-scan-ollama,models-inspect,models-import,models-import-cancel,models-probe,models-probe-cancel,log-tail}`，
   供「本地模型」标签页读写；只接受本机回环请求，全部 `POST` + JSON。路由表见
   [`packages/dsh-local-models/README.md`](packages/dsh-local-models/README.md)。
 - **精简层组件 `local-profile`**（`dsh-local-models/profile`，原 `dsh-local-profile` 包）：按模型写 `tools.restrict({ allow })` 白名单；`system-prompt/assemble` 用

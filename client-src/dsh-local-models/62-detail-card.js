@@ -268,7 +268,11 @@
           }
         }),
         fitsFalse
-          ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'budget-over' }, overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB) + ' 可点击上方建议上下文降低占用后保存，或换更小模型。')
+          ? h('div', { className: 'dsh-lm-warn-text', 'data-role': 'budget-over' }, overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB) + (
+              previewBudget && previewBudget.suggestedContextWindow && previewBudget.suggestedContextWindow >= CONTEXT_MIN && previewBudget.suggestedContextWindow !== (draftValue === null ? model.contextWindow : draftValue)
+                ? ' 可点击上方建议上下文降低占用后保存，或换更小模型。'
+                : ' 请换用更小的模型或关闭占用显存的程序后重试。'
+            ))
           : null,
         mmprojMissing
           ? h('div', { className: 'dsh-lm-error-text', 'data-role': 'mmproj-missing' }, mmprojMissingMessage())

@@ -83,11 +83,21 @@ node scripts/seed-dev-state.mjs --apply
 
 - Qwen3.5 是混合注意力，只计算每 `full_attention_interval` 层出现的完整 KV 缓存；
 - 视觉模型额外留 512 MiB 投影/计算缓冲，其余模型留 128 MiB 安全余量；
-- GPU 总/空闲显存通过 `nvidia-smi` 获取（5 秒缓存）；
-- **预算按“没有本地模型运行时的空闲显存”估算**：同一时间只允许一个模型驻留，切换模型会先停旧再起新。
-  因此有本地模型运行时，会把该运行模型的估算占用加回实时空闲值（`basisFreeMiB`）再算 `fits` / 建议上下文；
-  其他程序占用照常扣除（`totalMiB - 实时空闲`）。引擎卡仍显示实时空闲（`liveFreeMiB`）。
-- 预计超过空闲基线时，设置页会标红并建议一个更小的上下文；若运行中模型占用被加回，面板会显示一行差异说明。
+- GPU 总/空闲显存通过 `nvidia-smi` 获取（5 秒缓存）；模型启动、停止、保存/删除触发的停止、空闲自动卸载后都会使该缓存失效（`invalidateGpuCache`）：停止路径会先强制记录运行时的低空闲基线，停完从 60ms 起以 100ms 间隔强制重探，空闲相对基线回升 ≥32 MiB（显存已释放）立即返回（通常约百余毫秒，最长等 700ms）；没等到回升则清掉缓存而不缓存偏低值，让下一次刷新立刻重探，避免「已停止」状态沿用旧低空闲或把偏低值锁 5 秒。例外：一键实测每档起服前读空闲显存（`readFreeMiB`）也强制刷新并忽略 stale 值；
+- **预算按“没有本地模型运行时的空闲显存”估算**（`budgetBasis`：`basisFreeMiB = liveFreeMiB = 实时空闲`）：同一时间只允许一个模型驻留，切换模型会先停旧再起新。
+  停着的模型直接与实时空闲比较 `fits` / 建议上下文——运行中模型的占用已在 `nvidia-smi` 实时空闲里扣除，不再加回估算占用；其他程序占用照常反映在实时空闲里。引擎卡仍显示实时空闲（`liveFreeMiB`）。
+  运行中的当前模型走运行分支：显存使用情况按 PID 实测展示，`fitContextWindow` / 建议档按「实时空闲 + 本模型实测占用」这一可用基线重算（见下条）。
+- 预计超过空闲基线时，设置页会标红并建议一个更小的上下文。
+- 建议上下文 `suggestedContextWindow` 只在能容下面板最小档 4K 时给出（按 1K 向下对齐；有实测曲线时按曲线预测档给出），连 4K 都放不下时为 `null`，面板不显示「应用建议上下文」按钮，提示改用更小模型或关闭占用程序；上下文滑轨的档位上限若因空闲不足收缩到当前配置值以下，会把上限扩展到当前值并把当前值并入档位（不再把 24K 钉在 8K 末端标成自定义）。
+- **运行中按实测值运算并展示显存使用情况**：模型处于运行/启动/停止中（`budget.running === true`）时不做静态启动预算判定，而是以 PID 实测显存 `measuredTotalMiB`（nvidia-smi / Windows PDH）作为 `estimatedMiB` 参与计算：权重、KV 取实测校准后的值（无校准用静态估算），计算与运行 = 实测占用 − 权重 − KV（实测值已含真实开销，不再叠安全余量），其他占用 = 总计 − 实测占用 − 空闲；前端据此画显存条（权重 / KV / 计算与运行 / 其他占用，剩余底色为空闲）并显示「运行中 · 实测占用 X MiB（占总计 %）· 已用 X / 空闲 Y / 总计 Z」及分段明细。取不到 PID 实测时退回实测校准估算（`measuredBy: 'calibration'`）；两者都没有时 `estimatedMiB` 为 `null`，只显示提示文字。运行中的 `fitContextWindow` / `suggestedContextWindow` 按「可用显存 = 实时空闲 + 本模型实测占用」（`basisFreeMiB`，即停掉自己后可回收的量）重算，避免拿被自己占掉的空闲（如 1148 MiB）把正在跑的 24K 判成「超出可用显存 / 不足以容纳 4K」。
+
+## 一键实测上下文（probe）
+
+- **入口**：详情卡上下文行「可用线 ≥ N t/s」输入框（`min 5 / step 5`，默认 30，按次随请求传入）+「一键实测 / 取消实测 / 实测中 x/y」按钮；实测中其余操作禁用，完成后提示「实测完成：可用最大上下文 …，已回填本模型并保存。」。
+- **选档** `lib/context-probe.js`：候选档为 `4096…147456` 且不超过模型原生上下文（由 `startProbe` 从 GGUF 元数据读取）；先探保守锚点（严格低于当前 `contextWindow` 的最高档），成功则指数步长上探到首个失败档，再在 `(最后成功档, 首个失败档)` 内二分收敛；锚点失败则向下收敛。取消/异常时返回已确认的最大可行档。
+- **逐档判定** `lib/probe-manager.js` `defaultProbe`：起前先停其他模型 → 读一次起服前空闲显存 `readFreeMiB` → `supervisor.start({...model, contextWindow: ctx})` → 读 `calibration.json` 该档记录：`offloadedLayers < totalLayers` 判层溢出；未溢出则真发一次短生成请求测吞吐（`/completion`，32 token，60s 超时），`< 可用线` 判不可行；超时/请求失败取不到吞吐时保守跳过测速。每次探测结束 `finally` 都停掉该档进程。
+- **环境提示 `envWarning`**：某档测速没过线但层未溢出时，用已采可行档（未溢出且够快，`totalMiB` 可信）中低于该档的最近两点线性外推该档显存需求；若起服前空闲显存 `< 外推需求`，判为环境被抢（WDDM 挤 KV 塌速）而非档位真不行，记入 `envLowFreeContexts`；`done` 收尾时若有命中则 `state.probeJob.envWarning` 挂出中文提示，前端在完成提示后换行展示。`readFreeMiB` 取不到值（`null`/`undefined`/空串，或 nvidia-smi 失败返回 stale）时不据此判环境，避免把「读不到」当成 0 MiB 误报。空闲充足时纯慢档不挂提示。
+- **曲线固化** `lib/probe-results.js`：可行档的实测显存点（`context → totalMiB`，带 `tokensPerSec`）按最小二乘拟合为 `MiB = intercept + slope × ctx`，按「模型 id + 去 ctx 参数签名」存到 `<stateDir>/probe-results.json`（改变 kvType/parallel/后端等签名才换键）；取消/异常时已采到的点也会落盘。`probeBudgetOverlay` 用曲线 + 实时空闲反推推荐档，预算条在有曲线时改走曲线口径；曲线预测字段合并进 `models[].budget`（如 `fitContextWindow`），最近一次实测曲线见 `state.probeJob.curve`。
 
 ## 默认启动参数
 
@@ -124,6 +134,7 @@ node scripts/seed-dev-state.mjs --apply
 ## 面板与白名单
 
 - **布局**：页头 → 引擎状态卡（实时 GPU）→ 引擎与自动启动设置 → 本地模型 preset 卡（注册状态 / 自动切换说明）→ 横向模型条（点击切换）→ 选中模型详情（预算 / 上下文 / 高级设置 / 启停删）→ 全局设置 → 「允许的工具」「保留的说明段」→ 底部操作条。
+  上下文行（`.dsh-lm-ctx-head`）右侧控件分两组：`.dsh-lm-ctx-tools`（可用线输入框 + 推荐最大 + 一键实测 / 取消实测）与 `.dsh-lm-ctx-save`（未保存标记 + 撤销 + 保存 + 确认取消，左侧有分隔线）；行本身允许换行（`flex-wrap: wrap`），窄面板下两组换到下一行。实测完成提示 `.dsh-lm-ctx-preview` 使用 `white-space: pre-line`，`envWarning` 以换行展示。
 - **清单来源**：`state.whitelist.catalog` 读取自 `catalog.json` 并注解来源（`DSH 核心 · 原生内置` / 各插件）、中文释义；来源优先取 `lib/tool-dictionary.js` 的显式词典（`lib/whitelist.js` 转出同名分类函数，含人工中文简述）；词典未收录时，使用精简层组件 `lib/profile/owner-discovery.js` 从已安装插件源码发现的 `ownerPackage`（插件包里唯一 `name: '<tool>'` 声明，`owner-cache.json` 缓存）归为「插件 · <包名>」；两者都没有才归「其他 / 未归类」。不按工具名前缀猜测，也不使用宿主 `guidance.section` 推断归属；简述回退宿主 `description` 首句（完整描述在 title 悬浮）。`node scripts/audit-catalog.mjs` 按同一标注逻辑审计未归类项；
   `locked: true` 表示宿主自注册、`restrict` 拿不掉（如 `cua_run_code`），面板禁用勾选并标注「宿主自注册 · 不可移除」；
   说明：`whitelist.models` 按当前配置模型动态生成——三个内置 id 保持原默认值；自定义模型按 `profileId` 取 `vision-ocr` / `long-reason` / `text-code` 默认集（`validateModel` 缺省：`vision=true` → `vision-ocr`，否则 `text-code`，内置 R1 仍为 `long-reason`）；`toolProfiles` 按模型 id 保存。
@@ -194,6 +205,9 @@ node scripts/seed-dev-state.mjs --apply
 | `/api/dsh-local-models/models-scan-ollama` | `{}` | 只读扫描 `~/.ollama/models/manifests`，返回 `{ollama:{root, models[], errors[]}}`；坏清单/缺失 blob 记入 `errors` 不中断 |
 | `/api/dsh-local-models/models-inspect` | `{kind?:'gguf', path, mmprojPath?}` 或 `{kind:'ollama', id?}` | 校验 GGUF/Ollama 并推导能力，返回 `{inspection}`（architecture / contextLength / thinking / vision / 建议上下文） |
 | `/api/dsh-local-models/models-import` | `{kind:'gguf', path, mmprojPath?, id?, name?, profileId?, copy?}` 或 `{kind:'ollama', entry?\|manifestPath?, id?, name?, profileId?, copy?}` | 导入模型库并 `saveModel`；返回 `{state, model, imported:{id,dir,copied,kind,name}}`；同盘硬链接，跨盘或 `copy:true` 复制；分片/命名冲突/空间不足明确报错 |
+| `/api/dsh-local-models/models-import-cancel` | `{}` | 取消进行中的模型导入任务并返回 `{state}` |
+| `/api/dsh-local-models/models-probe` | `{id, minTokensPerSec?}` | 后台启动一键实测上下文（同一时刻仅一个任务，已有任务进行中会报错）；立即返回 `{probeJob}`，进度读 `state.probeJob`；完成后回填并保存 `contextWindow`、落盘 `probe-results.json` |
+| `/api/dsh-local-models/models-probe-cancel` | `{}` | 取消进行中的一键实测并停止当前探测进程，返回 `{state}` |
 | `/api/dsh-local-models/log-tail` | `{id, bytes?}` | 读取日志尾部 |
 
 成功：`{ "ok": true, ... }`；业务错误：`{ "ok": false, "error": "..." }`。
@@ -207,6 +221,7 @@ node scripts/seed-dev-state.mjs --apply
 - **模型启动了但请求失败**：查看标签页错误提示与 `logs/<id>.log`；确认端口为回环、模型文件存在、显存足够。
 - **图片被省略或提示 `[图片未附带]`**：查看 `[vision]` 日志中的失败原因（损坏字节、超像素上限或非 win32-x64 平台缺少对应 sharp 二进制）；当前会退化为文本占位，不会让整次对话失败。
 - **改了上下文但运行状态没变**：保存模型会先停止该模型，再写入新配置；下次启动按新 `-c` 生效，不会静默重启。
+- **一键实测提示「疑似被其他程序占用显存」**：实测每档起服前的空闲显存低于按可行档外推的该档需求（例如 WDDM 把部分 KV 挤进内存导致测速塌到可用线以下），已保守判该档不可用；关闭占用显存的程序后重测，推荐值可能更高。若 nvidia-smi 取不到显存，不会挂此提示。
 
 ## 测试
 
@@ -216,4 +231,4 @@ npm run verify
 node packages/dsh-local-models/test/verify.mjs
 ```
 
-覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期，以及引擎静态表/下载回退与续传/哈希校验/zip 安全校验/安装标记与清理/单任务 job 控制器（`engine.test.mjs` 13 项、`engine-manager.test.mjs` 5 项），以及模型库/GGUF/Ollama 导入、分片、硬链接/EXDEV 回退、空间检查、能力推导、库内删除与自定义模型白名单（`model-library.test.mjs` 9 项、`model-import.test.mjs` 2 项）。测试只使用临时目录与随机回环端口，不启动真实模型。
+覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期，以及引擎静态表/下载回退与续传/哈希校验/zip 安全校验/安装标记与清理/单任务 job 控制器（`engine.test.mjs` 13 项、`engine-manager.test.mjs` 5 项），以及模型库/GGUF/Ollama 导入、分片、硬链接/EXDEV 回退、空间检查、能力推导、库内删除与自定义模型白名单（`model-library.test.mjs` 10 项、`model-import.test.mjs` 2 项），以及一键实测选档/二分收敛（`context-probe.test.mjs` 9 项）、job 编排与 `defaultProbe` 判据/`envWarning` 环境低空闲提示（`probe-manager.test.mjs` 12 项）、实测曲线拟合与预测（`probe-results.test.mjs` 12 项）。测试只使用临时目录与随机回环端口，不启动真实模型。

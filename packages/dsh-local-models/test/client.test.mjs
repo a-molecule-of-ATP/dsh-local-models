@@ -2229,15 +2229,22 @@ test('运行中模型不做显存预算判定：显示按 PID 实测占用，无
       controls.db.models[0].budget = {
         running: true,
         measuredTotalMiB: 2210,
-        estimatedMiB: null,
-        fits: null,
-        strictFits: null,
-        headroomMiB: null,
-        fitContextWindow: null,
+        measuredBy: 'pid',
+        estimatedMiB: 2210,
+        weightsMiB: 1310,
+        kvMiB: 420,
+        runtimeMiB: 480,
+        safetyMiB: 0,
+        fits: true,
+        strictFits: true,
+        headroomMiB: 5941,
+        fitContextWindow: 32768,
         suggestedContextWindow: null,
         freeMiB: 1474,
         totalMiB: 8151,
-        note: '模型运行中，显存由 llama-server 实际占用；停止后再按实时空闲估算启动预算。',
+        calibrated: true,
+        calibrationSource: 'log',
+        note: '按 llama-server 进程实测显存（含部分层 offload 到 CPU 的实际结果）；停止后再按实时空闲估算启动预算。',
       }
     },
   })
@@ -2249,16 +2256,26 @@ test('运行中模型不做显存预算判定：显示按 PID 实测占用，无
   assert.equal(textOf(tile).includes('超限'), false)
   assert.equal(tile.props.className.includes('is-over'), false)
   assert.equal(findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-running').length, 1)
-  assert.match(detailText, /运行中 · 实测占用 2210 MiB/)
+  assert.match(detailText, /运行中 · 实测占用 2210 MiB（27%）/)
+  assert.match(detailText, /已用 2210 MiB \/ 空闲 1474 MiB \/ 总计 8151 MiB/)
+  assert.match(detailText, /权重 1310 MiB · KV 420 MiB · 计算与运行 480 MiB = 实测占用 2210 MiB · 其他占用 4467 MiB · 空闲 1474 MiB · 总计 8151 MiB/)
   assert.match(detailText, /按 llama-server 进程实测显存/)
+  const runningBlock = findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-running')[0]
+  const runningBar = findAll(runningBlock, (n) => n.props && n.props.className === 'dsh-lm-track')[0]
+  assert.match(runningBar.props['aria-label'], /显存使用情况：权重 \/ KV \/ 计算与运行 \/ 其他占用 \/ 空闲/)
+  assert.equal(findAll(runningBlock, (n) => n.props && String(n.props.className).includes('dsh-lm-seg other')).length, 1)
+  assert.equal(findAll(runningBlock, (n) => n.props && String(n.props.className).includes('dsh-lm-seg safety')).length, 0, '运行中实测值已含真实开销，不再叠安全余量段')
   assert.equal(detailText.includes('预计 '), false, '运行中不再显示静态预计显存')
+  assert.equal(detailText.includes('超出可用显存'), false, '运行中可用显存=空闲+实测占用，不得把正在跑的 32K 判成超限')
+  assert.equal(detailText.includes('可用显存不足以容纳 4K'), false)
   assert.equal(detailText.includes('应用建议上下文'), false)
   assert.equal(findAll(detail, (n) => n.props && n.props['data-role'] === 'budget-over').length, 0)
   assert.equal(findAll(detail, (n) => n.props && n.props['data-role'] === 'ctx-preview-note').length, 0)
-  // 后端 /state 对运行中模型同样跳过静态估算
+  // 后端 /state 对运行中模型按实测占用计算：estimatedMiB = PID 实测（或实测校准回退）
   const serverSource = await (await import('node:fs/promises')).readFile(new URL('../lib/manager.js', import.meta.url), 'utf8')
   assert.match(serverSource, /const isActive = runningModelId === model\.id/)
-  assert.match(serverSource, /isActive\s*\?\s*\{\s*running: true/)
+  assert.match(serverSource, /isActive\s*\?\s*\(\(\) => \{/)
+  assert.match(serverSource, /measuredBy: measuredTotalMiB !== null \&\& measuredTotalMiB !== undefined \? 'pid'/)
 })
 
 test('导入向导：浏览文件与拖拽自动填路径（GGUF / mmproj 分流）', async () => {
@@ -2576,6 +2593,9 @@ test('显存实时性：聚焦/可见/手动刷新强制重探测并防抖；前
     'start() 先停旧模型再实时探测校验',
   )
   assert.equal(serverSource.includes('idleFreeMiB'), false, '不再把运行中模型估算占用加回空闲')
+  // 模型启停后必须清 GPU 探测缓存并等显存释放再重探，否则「已停止」状态仍读到运行时的旧低空闲
+  assert.ok(serverSource.includes('invalidateGpuCache()'), '启停后清 GPU 5 秒缓存')
+  assert.ok(serverSource.includes('stopWithGpuSettle('), '停止后按基线轮询等显存释放并强制重探测')
 })
 
 test('部分保存失败：save-model 成功、save-settings 失败时提示部分失败并保留白名单草稿', async () => {
@@ -3140,7 +3160,7 @@ test('上下文悬停/拖动时显存预算条实时更新（固定槽位、静�
   assert.match(textOf(detail()), /预计 7571 MiB/)
   assert.match(roleText(tree(), 'ctx-preview-note'), /KV 约 2024 MiB/)
   assert.match(textOf(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-preview-note')[0]), /按 64K（65,536）/)
-  assert.match(clientSource, /\.dsh-lm-ctx-head \{[^}]*flex-wrap: nowrap[^}]*height: 32px; min-height: 32px/)
+  assert.match(clientSource, /\.dsh-lm-ctx-head \{[^}]*flex-wrap: wrap[^}]*min-height: 32px/)
   assert.match(clientSource, /\.dsh-lm-budget-slot \{[^}]*min-height: 32px/)
   assert.match(clientSource, /\.dsh-lm-ctx-preview \{[^}]*min-height: 17px/)
   assert.equal(clientSource.includes('budget-preview-note'), false, '不再在预算与滑块之间插入额外行')
@@ -3275,4 +3295,47 @@ test('本地模型 preset 卡片：未注册时显示未注册与原因', async 
   assert.ok(card)
   assert.match(textOf(card), /未注册/)
   assert.match(textOf(card), /未找到 agentPresets 服务/)
+})
+
+test('空闲极低时：当前 24K 仍留在滑轨档位内不被标自定义，且不出现低于 4K 的 2048 建议按钮', async () => {
+  const client = await bootClient({
+    beforeLoad({ controls }) {
+      const r1 = controls.db.models[1]
+      r1.nativeContextLength = 131072
+      r1.contextWindow = 24576
+      r1.budget = {
+        ...r1.budget,
+        weightsMiB: 4315,
+        kvMiB: 1077,
+        runtimeMiB: 709,
+        safetyMiB: 652,
+        estimatedMiB: 6753,
+        freeMiB: 1148,
+        basisFreeMiB: 1148,
+        liveFreeMiB: 1148,
+        totalMiB: 8151,
+        fits: false,
+        strictFits: false,
+        fitContextWindow: 0,
+        suggestedContextWindow: null,
+        measuredByCurve: true,
+        curveInterceptMiB: 5073,
+        curveSlopeMiBPer1k: 70,
+      }
+    },
+  })
+  const tree = () => client.tree()
+  findAll(tree(), (n) => n.props && n.props['data-model-id'] === 'deepseek-r1-8b')[0].props.onClick()
+  await flush()
+  const detail = () => cardById(tree(), 'local-models-detail')
+  const input = () => inputById(tree(), 'local-models-ctx-deepseek-r1-8b')
+  const tiers = String(input().props['data-tiers']).split(',').map(Number)
+  assert.equal(tiers[tiers.length - 1], 24576, '滑轨上限扩到当前配置值，不再塌缩到 8K')
+  assert.ok(tiers.includes(24576))
+  assert.equal(tiers[0], 4096)
+  assert.equal(Number(input().props.value), tiers.indexOf(24576), '滑块停在当前 24K 档而不是 8K 末端')
+  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-custom-badge').length, 0, '当前配置值在档位表内，不再标自定义')
+  assert.equal(textOf(detail()).includes('应用建议上下文'), false, '连 4K 都放不下时不给建议按钮')
+  assert.match(roleText(tree(), 'budget-over'), /换用更小的模型或关闭占用显存的程序/)
+  assert.equal(roleText(tree(), 'budget-over').includes('可点击上方建议上下文'), false)
 })
