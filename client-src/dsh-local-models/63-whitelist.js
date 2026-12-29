@@ -45,7 +45,26 @@
         visibleGroups.push({ group, matched })
       }
       const groupKeyOf = (group) => kind + ':' + group.sourceId
-      const groupTitleOf = (group) => (/[\u4e00-\u9fff]/.test(group.sourceId || '') ? group.sourceId : (group.sourceLabel || group.sourceId))
+      const isChineseLocale = () => {
+        try {
+          const lang = (typeof navigator !== 'undefined' && navigator.language) || (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) || 'zh'
+          return /^zh/i.test(String(lang))
+        } catch { return true }
+      }
+      const EN_GROUP_TITLES = { 'DSH 核心': 'DSH Core', '其他': 'Other', '其他已装插件': 'Other Plugins', '已选': 'Selected', '已失效（当前环境没有）': 'Unavailable' }
+      const groupTitleOf = (group) => {
+        const id = group.sourceId || ''
+        const hasCjk = /[\u4e00-\u9fff]/.test(id)
+        const label = group.sourceLabel || ''
+        if (!isChineseLocale()) {
+          if (!hasCjk) return id
+          return EN_GROUP_TITLES[id] || (group.kind === 'native' ? 'DSH Built-in' : 'Plugins')
+        }
+        if (hasCjk) return id
+        const title = label || id
+        if (!title || title === id || title.includes(id)) return title || id
+        return `${title} (${id})`
+      }
       const defaultCollapsedFor = (group, index) => {
         if (group.sourceId === MISSING_GROUP_ID) return false
         return index !== 0
