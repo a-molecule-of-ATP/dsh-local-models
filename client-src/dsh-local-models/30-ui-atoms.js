@@ -129,6 +129,24 @@
 
     /** 显存预算块（纯渲染函数，直接调用而非组件）。四段：权重 / KV / 计算与运行 / 安全余量。 */
     function renderBudget(budget, contextWindow, onApplySuggestion) {
+      if (budget && budget.external === true) {
+        const free = finiteNumber(budget.freeMiB)
+        const total = finiteNumber(budget.totalMiB)
+        return h(
+          'div',
+          { className: 'dsh-lm-budget', 'data-role': 'budget-external' },
+          h(
+            'div',
+            { className: 'dsh-lm-row' },
+            h('span', { className: 'dsh-lm-label' }, '显存预算'),
+            pill('外部服务 · 不校验预算', 'info'),
+            free !== null || total !== null
+              ? h('span', { className: 'dsh-lm-muted' }, (free !== null ? '空闲 ' + free + ' MiB' : '') + (free !== null && total !== null ? ' / ' : '') + (total !== null ? '总计 ' + total + ' MiB' : ''))
+              : null,
+          ),
+          h('div', { className: 'dsh-lm-muted' }, budget.note || '外部进程由外部程序管理：本插件不启动/不结束它，也不对其做显存预算校验。'),
+        )
+      }
       if (budget && budget.running === true) {
         const measured = finiteNumber(budget.measuredTotalMiB)
         const used = finiteNumber(budget.estimatedMiB) ?? measured
@@ -254,7 +272,7 @@
           h('button', {
             type: 'button',
             className: 'dsh-lm-hint',
-            title: '按当前实时空闲显存估算：权重 + KV + 计算与运行开销（驱动 / 计算缓冲 / 视觉）+ 安全余量（WDDM 约 8%）。运行中 llama-server 的占用已从实时空闲扣除，不再加回；切换模型时会先停旧模型，再重新探测实时空闲并校验。未实测校准时启动判定含约 2.5% 显存容差，首次启动后按 llama-server 日志实测校准。',
+            title: '按当前实时空闲显存估算：权重 + KV + 计算与运行开销（驱动 / 计算缓冲 / 视觉）+ 安全余量（WDDM 约 8%）。运行中 llama-server 的占用已从实时空闲扣除，不再加回；启动新模型时直接按此刻剩余空闲显存校验，显存允许时可同时驻留多个模型。未实测校准时启动判定含约 2.5% 显存容差，首次启动后按 llama-server 日志实测校准。',
             'aria-label': '显存预算按空闲显存基线估算',
           }, 'i'),
           pill(statusLabel, tone),

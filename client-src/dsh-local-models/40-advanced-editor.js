@@ -67,7 +67,7 @@
         setConfirmStop(false)
         onSave(advancedPatchFromForm(form))
       }
-      const running = !!(model.runtime && model.runtime.state === 'running')
+      const running = !!(model.runtime && model.runtime.state === 'running') && model.external !== true && !String(form.baseUrl || '').trim()
       const mmprojPath = String(form.mmproj || '').trim()
       const mmprojInvalid = mmprojPath.length > 0 && model.mmprojExists === false
       const visionActiveInvalid = mmprojInvalid && form.vision === true
@@ -98,6 +98,8 @@
         h(
           'div',
           { className: 'dsh-lm-adv-grid' },
+          field('外部服务地址（baseUrl，留空=由插件托管）', prefix + 'baseUrl', textInput('baseUrl'), '填写已有 OpenAI 兼容服务地址（如 http://127.0.0.1:8080）；填写后本插件不启动/不结束进程，直接把请求路由过去'),
+          field('外部模型名（可选，默认用模型 id）', prefix + 'remoteModel', textInput('remoteModel'), '外部 OpenAI 兼容端点请求体里的 model 字段；留空则使用本模型 id'),
           field('显示名', prefix + 'name', textInput('name'), '模型显示名称'),
           field('最大输出 tokens', prefix + 'maxTokens', numberInput('maxTokens', 256, 32768, 256, false, '范围 256–32768，步进 256，默认 4096'), '范围 256–32768，步进 256，默认 4096'),
           field(form.fit ? 'GPU 层数 -ngl（已由 --fit 接管）' : 'GPU 层数 -ngl', prefix + 'ngl', numberInput('ngl', 0, 99, 1, form.fit, form.fit ? '已开启自动显存适配 --fit，此项已禁用' : '范围 0–99，99=全部，默认 99'), form.fit ? '已开启自动显存适配 --fit，此项已禁用' : '范围 0–99，99=全部，默认 99'),

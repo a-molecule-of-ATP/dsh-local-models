@@ -11,7 +11,7 @@ import { createSupervisor } from './supervisor.js'
 import { createEngineManager } from './engine-manager.js'
 import { createImportManager } from './import-manager.js'
 import { configPath, loadConfig, normalizeConfig, saveConfig, stateDir } from './store.js'
-import { createManager, stopOtherModels } from './manager.js'
+import { createManager } from './manager.js'
 import { createPresetSync } from './preset-sync.js'
 
 export const name = 'dsh-local-models'
@@ -223,21 +223,7 @@ export function apply(ctx, config) {
   }
 
   const ensureRunning = async (id) => {
-    const cfg = getConfig()
-    const model = cfg.models.find((item) => item.id === id)
-    if (!model) throw new Error(`没有这个模型：${id}`)
-    const rt = supervisor.snapshot(id)
-    if (rt.state === 'running') return { port: rt.port, contextWindow: rt.contextWindow }
-    if (rt.state === 'starting') {
-      const started = await supervisor.start(model, { origin: 'request' })
-      return { port: started.port, contextWindow: started.contextWindow }
-    }
-    if (cfg.autoStartOnRequest === false) {
-      throw new Error('模型未启动：请在插件页「本地模型」里点击启动，或开启「首条消息自动启动」')
-    }
-    await stopOtherModels(supervisor, id, 'switch')
-    const started = await supervisor.start(model, { origin: 'request' })
-    return { port: started.port, contextWindow: started.contextWindow }
+    return manager.ensureRunning(id)
   }
 
   let attachments

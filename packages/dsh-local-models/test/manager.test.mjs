@@ -3,14 +3,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { loadLib, makeTempDir, removeDir } from './helpers.mjs'
+import { loadLib, makeTempDir, removeDir, startFakeServer } from './helpers.mjs'
 
 const { createManager, probeBudgetOverlay } = await loadLib('manager.js')
 const { probeResultsKey } = await loadLib('probe-results.js')
 const { ERROR_CODES } = await loadLib('error-codes.js')
 const { logPath, loadConfig } = await loadLib('store.js')
 
-function setup(fixture = {}) {
+function setup(fixture = {}, deps = {}) {
   const dir = makeTempDir('dsh-local-models-manager-')
   process.env.DSH_LOCAL_MODELS_STATE_DIR = dir
   const cfg = {
@@ -68,6 +68,7 @@ function setup(fixture = {}) {
     refreshPreset: () => { events.push(['refresh-preset']) },
     notifyModelsUpdated: () => { events.push(['notify-models-updated']) },
     readCalibration: () => ({}),
+    ...deps,
   })
   return {
     dir,
@@ -177,7 +178,7 @@ test('createManager：start 前置校验缺失 mmproj 与未知 id；logTail 读
   }
 })
 
-test('createManager：start 切换模型时先停其它运行中的模型，再启动目标模型', async () => {
+test('createManager：start 在显存允许时保留其它运行中的模型（多模型并行驻留）', async () => {
   const m1 = { id: 'm1', name: 'Model 1', gguf: 'C:/fake/m1.gguf', contextWindow: 8192, maxTokens: 2048, vision: false, thinking: 'toggle', extraArgs: [] }
   const m2 = { ...m1, id: 'm2', name: 'Model 2', gguf: 'C:/fake/m2.gguf' }
   const env = setup({ models: [m1, m2] })
@@ -185,11 +186,31 @@ test('createManager：start 切换模型时先停其它运行中的模型，再�
     env.runtimes.m1 = { state: 'running', pid: 4242, port: 18080, contextWindow: 8192 }
     const rt = await env.manager.start('m2')
     assert.equal(rt.state, 'running')
-    assert.equal(env.runtimes.m1.state, 'stopped')
+    assert.equal(env.runtimes.m1.state, 'running', '显存足够时不应停掉旧模型')
     assert.deepEqual(env.events.filter((e) => e[0] === 'stop' || e[0] === 'start'), [
-      ['stop', 'm1'],
       ['start', 'm2'],
     ])
+    const state = await env.manager.getState()
+    assert.deepEqual(state.engine.runningModelIds, ['m1', 'm2'])
+    assert.equal(state.engine.runningModelId, 'm1')
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('createManager：多模型并行时 getState 逐个给出运行状态与实测预算', async () => {
+  const m1 = { id: 'm1', name: 'Model 1', gguf: 'C:/fake/m1.gguf', contextWindow: 8192, maxTokens: 2048, vision: false, thinking: 'toggle', extraArgs: [] }
+  const m2 = { ...m1, id: 'm2', name: 'Model 2', gguf: 'C:/fake/m2.gguf' }
+  const env = setup({ models: [m1, m2] })
+  try {
+    env.runtimes.m1 = { state: 'running', pid: 4242, port: 18080, contextWindow: 8192, startedAt: 1 }
+    env.runtimes.m2 = { state: 'running', pid: 4343, port: 18081, contextWindow: 8192, startedAt: 2 }
+    const state = await env.manager.getState()
+    assert.deepEqual(state.engine.runningModelIds, ['m1', 'm2'])
+    for (const model of state.models) {
+      assert.equal(model.runtime.state, 'running')
+      assert.equal(model.budget.running, true, `${model.id} 应按运行中分支展示`)
+    }
   } finally {
     env.cleanup()
   }
@@ -271,6 +292,102 @@ test('probeBudgetOverlay：空闲未知（null/空串）不预测上下文，也
     assert.equal(overlay.estimatedMiB, undefined, '空闲未知时不覆盖静态预算结论')
     assert.equal(overlay.fits, undefined, '空闲未知时不能判成超预算')
     assert.equal(overlay.suggestedContextWindow, undefined)
+  }
+})
+
+test('createManager：baseUrl 外部模型直连外部进程（不启动/不停止外部进程，不校验显存预算）', async (t) => {
+  const server = await startFakeServer((req, res) => {
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'remote-qwen' }] }))
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  t.after(() => server.close())
+  const external = {
+    id: 'ext',
+    name: 'External',
+    gguf: '',
+    baseUrl: `http://127.0.0.1:${server.port}/v1`,
+    contextWindow: 16384,
+    maxTokens: 2048,
+    vision: false,
+    thinking: 'toggle',
+    extraArgs: [],
+  }
+  const env = setup({ models: [external] })
+  try {
+    // 默认已视为接入，不用手动启动，可直接被 ensureRunning 路由到外部端点
+    const target = await env.manager.ensureRunning('ext')
+    assert.deepEqual(target, { baseUrl: `http://127.0.0.1:${server.port}/v1`, contextWindow: 16384 })
+    let state = await env.manager.getState()
+    assert.equal(state.models[0].external, true)
+    assert.equal(state.models[0].runtime.external, true)
+    assert.equal(state.models[0].runtime.state, 'running')
+    assert.equal(state.models[0].budget.external, true)
+    assert.equal(state.models[0].budget.fits, null)
+    assert.equal(state.models[0].inLibrary, false)
+    assert.deepEqual(state.engine.runningModelIds, ['ext'])
+
+    // 停止只解除本插件接入，不调用 supervisor.stop，不再让 ensureRunning 路由
+    await env.manager.stop('ext')
+    assert.equal(env.events.some((e) => e[0] === 'stop'), false, '不得停止外部进程')
+    await assert.rejects(() => env.manager.ensureRunning('ext'), /外部模型已在插件中停用/)
+    state = await env.manager.getState()
+    assert.equal(state.models[0].runtime.state, 'stopped')
+
+    // 启动 = 探测 /v1/models 可达后重新接入，不拉起任何子进程
+    const started = await env.manager.start('ext')
+    assert.equal(started.state, 'running')
+    assert.equal(started.external, true)
+    assert.equal(env.events.some((e) => e[0] === 'start'), false, '不得启动 llama-server')
+    assert.equal(server.requests.some((r) => r.method === 'GET' && r.url === '/v1/models'), true)
+
+    // 保存外部配置不停止/不重启外部进程
+    const saved = await env.manager.saveModel({ ...external, name: 'External Renamed' })
+    assert.equal(saved.models[0].name, 'External Renamed')
+    assert.equal(env.events.some((e) => e[0] === 'start' || e[0] === 'stop'), false)
+    assert.equal(loadConfig().models[0].baseUrl, `http://127.0.0.1:${server.port}`)
+
+    // 一键实测/移入模型库对外部模型明确拒绝
+    await assert.rejects(() => env.manager.startProbe({ id: 'ext' }), /不支持一键实测/)
+    await assert.rejects(() => env.manager.adoptModelToLibrary({ id: 'ext' }), /无需移入模型库/)
+
+    // 删除外部模型只删配置
+    await env.manager.deleteModel('ext', { removeFiles: true })
+    assert.equal(loadConfig().models.length, 0)
+    assert.equal(env.events.some((e) => e[0] === 'stop'), false)
+  } finally {
+    env.cleanup()
+  }
+})
+
+test('createManager：外部端点不可达时 start 报错并标记错误，不影响其它外部模型', async () => {
+  const external = {
+    id: 'ext-dead',
+    name: 'Dead External',
+    gguf: '',
+    baseUrl: 'http://127.0.0.1:1',
+    contextWindow: 8192,
+    maxTokens: 2048,
+    vision: false,
+    thinking: 'toggle',
+    extraArgs: [],
+  }
+  const env = setup({ models: [external] })
+  try {
+    await assert.rejects(() => env.manager.start('ext-dead'), /无法连接外部服务/)
+    const state = await env.manager.getState()
+    assert.equal(state.models[0].runtime.state, 'error')
+    assert.match(state.models[0].runtime.lastError, /无法连接外部服务/)
+    await assert.rejects(() => env.manager.ensureRunning('ext-dead'), /外部模型已在插件中停用/)
+    await assert.rejects(() => env.manager.tuneApply({ modelId: 'ext-dead', params: { contextWindow: 8192 } }), /外部模型/)
+    const diagnosed = await env.manager.tuneDiagnose({ modelId: 'ext-dead' })
+    assert.ok(diagnosed.signals.some((line) => line.includes('外部模型')))
+  } finally {
+    env.cleanup()
   }
 })
 

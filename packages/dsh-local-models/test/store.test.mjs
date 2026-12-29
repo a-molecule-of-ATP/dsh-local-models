@@ -335,3 +335,25 @@ test('validateModel：profileId 已知映射、自定义默认推导与非法值
     assert.throws(() => validateModel({ id: 'custom-x', gguf: 'C:/m/x.gguf', profileId }), /profileId 只能是/, String(profileId))
   }
 })
+
+test('validateModel：baseUrl 外部模型允许空 gguf，规范地址并保留 remoteModel', () => {
+  const ext = validateModel({ id: 'ext-1', baseUrl: '  http://127.0.0.1:8080/v1/  ', remoteModel: '  qwen3  ', contextWindow: 16384 })
+  assert.equal(ext.gguf, '')
+  assert.equal(ext.baseUrl, 'http://127.0.0.1:8080')
+  assert.equal(ext.remoteModel, 'qwen3')
+  assert.equal(ext.contextWindow, 16384)
+  assert.equal(validateModel({ id: 'ext-2', baseUrl: 'https://example.com/api/v1' }).baseUrl, 'https://example.com/api')
+  assert.equal(validateModel({ id: 'ext-3', baseUrl: 'http://127.0.0.1:8080', remoteModel: '   ' }).remoteModel, undefined)
+  // 外部模型可不带 mmproj 启用视觉
+  assert.equal(validateModel({ id: 'ext-v', baseUrl: 'http://127.0.0.1:8080', vision: true }).vision, true)
+  // 托管模型仍要求 gguf 且不带 baseUrl/remoteModel 字段
+  for (const gguf of [undefined, null, '', '   ']) {
+    expectThrows({ id: 'm1', gguf })
+  }
+  const managed = validateModel({ id: 'm1', gguf: 'C:/m/1.gguf', baseUrl: '   ', remoteModel: 'ignored' })
+  assert.equal('baseUrl' in managed, false)
+  assert.equal('remoteModel' in managed, false)
+  for (const baseUrl of ['ftp://127.0.0.1:8080', 'not-a-url', 'http://u:p@127.0.0.1:8080', 'http://127.0.0.1:8080?x=1']) {
+    assert.throws(() => validateModel({ id: 'ext', baseUrl }), /baseUrl/, baseUrl)
+  }
+})

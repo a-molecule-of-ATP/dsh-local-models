@@ -1,4 +1,5 @@
 import { prepareImagesForVision, summarizePrepared } from './image-transcode.js'
+import { isExternalModel } from './store.js'
 
 export const PROVIDER_ID = 'local-native'
 export const PROVIDER_NAME = '本地模型（llama.cpp）'
@@ -107,7 +108,7 @@ export function buildRequestBody(model, options, extra = {}) {
   ]
 
   const body = {
-    model: model.id,
+    model: isExternalModel(model) ? (model.remoteModel || model.id) : model.id,
     messages,
     stream: true,
     stream_options: { include_usage: true },
@@ -409,7 +410,9 @@ export function createAdapter(deps) {
         provider,
         id: model.id,
         name: model.name,
-        description: model.vision ? `本地模型 · 视觉 · 上下文 ${model.contextWindow}` : `本地模型 · 上下文 ${model.contextWindow}`,
+        description: isExternalModel(model)
+          ? `外部模型 · ${model.baseUrl} · 上下文 ${model.contextWindow}`
+          : (model.vision ? `本地模型 · 视觉 · 上下文 ${model.contextWindow}` : `本地模型 · 上下文 ${model.contextWindow}`),
         inputModalities: modalities(model),
       }))
     },
@@ -490,7 +493,9 @@ export function createAdapter(deps) {
       }
 
       const body = buildRequestBody(model, options, { imageUrls })
-      const url = `http://127.0.0.1:${target.port}/v1/chat/completions`
+      const url = target.baseUrl
+        ? `${String(target.baseUrl).replace(/\/+$/, '')}/chat/completions`
+        : `http://127.0.0.1:${target.port}/v1/chat/completions`
       const reqStartedAt = Date.now()
       const recordRequest = (metrics) => {
         if (typeof deps.recordRequest !== 'function') return

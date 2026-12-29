@@ -2324,7 +2324,7 @@ test('运行中模型不做显存预算判定：显示按 PID 实测占用，无
   assert.equal(findAll(detail, (n) => n.props && n.props['data-role'] === 'ctx-preview-note').length, 0)
   // 后端 /state 对运行中模型按实测占用计算：estimatedMiB = PID 实测（或实测校准回退）
   const serverSource = await (await import('node:fs/promises')).readFile(new URL('../lib/manager.js', import.meta.url), 'utf8')
-  assert.match(serverSource, /const isActive = runningModelId === model\.id/)
+  assert.match(serverSource, /const isActive = runtime\.state === 'running' \|\| runtime\.state === 'starting' \|\| runtime\.state === 'stopping'/)
   assert.match(serverSource, /isActive\s*\?\s*\(\(\) => \{/)
   assert.match(serverSource, /measuredBy: measuredTotalMiB !== null \&\& measuredTotalMiB !== undefined \? 'pid'/)
 })
@@ -2638,10 +2638,11 @@ test('显存实时性：聚焦/可见/手动刷新强制重探测并防抖；前
   assert.ok(clientSource.includes('ERROR_CODES.MMPROJ_MISSING'))
   assert.ok(serverSource.includes('ERROR_CODES.VRAM_INSUFFICIENT'))
   assert.ok(serverSource.includes('ERROR_CODES.MMPROJ_MISSING'))
-  // 启动前必须先停旧模型，再按停完后的实时空闲显存校验，避免运行中模型占用被算两份
+  // 允许多模型并行：启动前不得再停旧模型，只按此刻实时空闲显存校验新模型
+  assert.equal(serverSource.includes('await stopOtherModels(id)'), false, 'start() 不再先停旧模型')
   assert.ok(
-    serverSource.indexOf('await stopOtherModels(id)') < serverSource.indexOf('const evaluateStartBudget = async () =>'),
-    'start() 先停旧模型再实时探测校验',
+    serverSource.indexOf('invalidateGpuCache()') < serverSource.indexOf('const evaluateStartBudget = async () =>'),
+    'start() 实时探测前清 GPU 缓存',
   )
   assert.ok(
     serverSource.indexOf('const evaluateStartBudget = async () =>') < serverSource.indexOf('await evaluateStartBudget()'),

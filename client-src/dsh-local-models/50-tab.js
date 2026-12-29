@@ -1015,7 +1015,8 @@
       const onSaveAdvanced = (model, patch) => {
         runTask('advanced:' + model.key, async () => {
           if (!model.id) throw new Error('模型缺少 id，无法保存')
-          if (patch.vision && !patch.mmproj) throw new Error('视觉模型需要 mmproj 文件')
+          const external = String(patch.baseUrl ?? model.baseUrl ?? '').trim().length > 0
+          if (patch.vision && !patch.mmproj && !external) throw new Error('视觉模型需要 mmproj 文件')
           assertMmprojValid(model, patch)
           const base = modelForSave(model.raw, model.id, model.contextWindow)
           await call('save-model', { model: { ...base, ...patch } })

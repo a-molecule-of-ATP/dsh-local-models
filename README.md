@@ -5,7 +5,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 5 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，覆盖诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 33/33 测试文件（349 例）通过。**
+> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 5 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，覆盖诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 33/33 测试文件（354 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）。
 
@@ -98,7 +98,7 @@ dsh-local-models/
   下半部分是**勾选式白名单**：「允许的工具」「保留的说明段」两张卡，清单来自运行时采集的 `catalog.json`，
   按来源分组（原生 / 各第三方插件）、组头三态复选框、折叠、搜索、只看已勾选、按用途预设与用户自定义预设（保存 / 改名 / 删除，存 `config.json`）。
   面板已提供**导入向导**（本机 GGUF 与 mmproj、扫描本机 Ollama；步骤为选择 → 检查能力与上下文 → 导入）和**引擎下载弹窗**（选择后端、确认下载、进度 / 取消 / 重试、sha256 校验与错误码提示）；暂不提供从在线模型仓库直接下载模型的入口。
-- **显存预算**：停着的模型按“没有本地模型运行时的空闲显存”估算（`basisFreeMiB = liveFreeMiB = 实时空闲`；同一时间只允许一个模型驻留，切换模型会先停旧再起新，运行中模型的占用已在实时空闲里扣除、不再加回估算占用）；
+- **显存预算**：停着的模型按当前实时空闲显存估算（`basisFreeMiB = liveFreeMiB = 实时空闲`；显存预算允许时可同时驻留多个托管模型，启动新模型前按此刻剩余空闲校验，放不下才拒绝并保留旧模型；运行中模型占用已在实时空闲里扣除、不再加回估算占用）；配置 `baseUrl` 的外部进程模型不做显存预算校验；
   运行中的当前模型按 PID 实测显存展示显存使用情况（权重 / KV / 计算与运行 / 其他占用 / 空闲），可重启容纳的推荐档按「实时空闲 + 本模型实测占用」估算。
   引擎卡仍显示实时空闲。`budget` 同时返回 `basisFreeMiB` / `liveFreeMiB`。
 - **一键实测上下文**：详情卡上下文行可填「可用线 ≥ N token/s」（默认 30），点「一键实测」后真实逐档起停
@@ -317,7 +317,7 @@ WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp
 - **元数据以导入探测与保存配置为准**：导入向导会先调用 `models-inspect` 读取 GGUF / Ollama 元数据并给出上下文、`thinking`、`vision` 等建议；保存后运行时按模型卡字段工作，不会在每次启动时重新读取 GGUF 头覆盖配置。
 - **仅本机可用**：bridge 只接受回环地址请求；无鉴权、无远程访问、无多用户隔离。
 - **进程生命周期简单**：运行时状态在内存里，重启 DSH 不会自动恢复上次运行的模型（需要在面板或对话里重新触发）；
-  同一模型只保留一个运行实例；删除模型默认只删配置、不动磁盘上的 GGUF，仅当模型位于模型库内并勾选「同时删除模型库内文件」时才清理 `models/<id>/`，外部 GGUF 永不删除；模型库里的孤儿目录需在磁盘管理卡片中单独确认清理。
+  同一模型只保留一个运行实例，但显存允许时可同时运行多个模型（不同模型各自独立进程/端口）；配置 `baseUrl` 的外部模型直接路由到已有 OpenAI 兼容服务（如 llama-server / Ollama / LM Studio），插件不启动/不结束外部进程、不校验其显存预算；删除模型默认只删配置、不动磁盘上的 GGUF，仅当模型位于模型库内并勾选「同时删除模型库内文件」时才清理 `models/<id>/`，外部 GGUF 永不删除；模型库里的孤儿目录需在磁盘管理卡片中单独确认清理。
 - **运行历史边界**：最多保留 200 条（面板展示最近 50 条），每次运行仅保留最近 30 条请求明细、其余按累计值聚合；显存峰值依赖启动校准与请求结束时的按 PID 实测采样，
   取不到 GPU 进程显存时只显示已拿到校准值的峰值；上下文探测（`origin=probe`）不写入历史。
 - **调优工具边界**：`local_model_tune` 的推荐上下文是预算口径（静态 GGUF 估算 / 实测校准 / 实测曲线），真机启动仍以 llama-server 实测为准；对比全部预设时会按当前空闲显存计算，显存被其它程序占用时推荐档会相应变低；正式应用会停止正在运行的目标模型，`start: true` 时会按新参数试启动，`start` 失败会保留已保存配置并返回启动日志尾部；诊断信号基于日志关键词与历史统计，不会自动改参数，也不提供后台自动调优，参数选择与迭代由 Agent 在对话中决定。

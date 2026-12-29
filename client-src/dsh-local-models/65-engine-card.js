@@ -11,6 +11,9 @@
         : (() => {
             const normPath = (value) => String(value || '').replace(/\\/g, '/').toLowerCase()
             const activeManaged = (engine.managed || []).find((item) => normPath(item.exePath) === normPath(engine.path))
+            const activeModelsText = engine.runningModelIds && engine.runningModelIds.length > 0
+              ? engine.runningModelIds.join('、')
+              : (engine.runningModelId || '')
             return h(
             'div',
             { className: 'dsh-lm-card' },
@@ -58,8 +61,8 @@
                 ? '设备：' + (data.gpu.name || '未知设备') +
                   (data.gpu.totalMiB !== null ? ' · 总计 ' + data.gpu.totalMiB + ' MiB' : '') +
                   (data.gpu.freeMiB !== null ? ' · 空闲 ' + data.gpu.freeMiB + ' MiB' : '') +
-                  (engine.runningModelId ? ' · 当前接管：' + engine.runningModelId : '')
-                : '设备：未探测到显存信息' + (engine.runningModelId ? ' · 当前接管：' + engine.runningModelId : ''),
+                  (activeModelsText ? ' · 运行中：' + activeModelsText : '')
+                : '设备：未探测到显存信息' + (activeModelsText ? ' · 运行中：' + activeModelsText : ''),
             ),
             h(
               'div',

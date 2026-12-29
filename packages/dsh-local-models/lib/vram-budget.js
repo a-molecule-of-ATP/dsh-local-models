@@ -151,7 +151,7 @@ export function calibrationKey(model) {
 /**
  * 预算基准一律取实时空闲显存：运行中 llama-server 的占用已经反映在 nvidia-smi 的 free 里，
  * 绝不再把运行中模型的估算占用加回（否则会出现「计算两份」并虚增空闲）。
- * 切换模型时先停旧模型，停完后再强制重探测实时空闲并校验，保证面板与启动同口径。
+ * 显存允许时多个托管模型可同时驻留；启动新模型时按此刻实时空闲显存校验，放不下才拒绝并保留旧模型。
  */
 export function budgetBasis(gpu) {
   const liveFreeMiB = gpu?.freeMiB ?? null

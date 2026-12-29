@@ -7,6 +7,7 @@
         probeMinTps, setProbeMinTps,
         setAdvForms, setCtxConfirmKey, setCtxHotKey, setDrafts, setOpenMenu,
       } = props
+      const external = model.external === true || (typeof model.baseUrl === 'string' && model.baseUrl.length > 0)
       const runtime = model.runtime
       const stateLabel = RUNTIME_LABELS[runtime.state] || (runtime.state ? runtime.state : '未知')
       const stateTone = RUNTIME_TONES[runtime.state] || 'neutral'
@@ -180,18 +181,21 @@
       })()
       const canStart = runtime.state !== 'running' && runtime.state !== 'starting' && runtime.state !== 'stopping'
       const fitsFalse = !!(model.budget && model.budget.fits === false)
-      const mmprojMissing = !!(model.vision === true && model.mmprojExists === false && model.raw && model.raw.mmproj)
-      const legacyMmprojMissing = !!(model.vision !== true && model.mmprojExists === false && model.raw && model.raw.mmproj)
+      const mmprojMissing = !external && !!(model.vision === true && model.mmprojExists === false && model.raw && model.raw.mmproj)
+      const legacyMmprojMissing = !external && !!(model.vision !== true && model.mmprojExists === false && model.raw && model.raw.mmproj)
       const canStop = runtime.state !== 'stopped' && runtime.state !== 'stopping'
       const startTitle = fitsFalse
         ? overBudgetMessage(model.budget.estimatedMiB, model.budget.freeMiB)
         : mmprojMissing
           ? mmprojMissingMessage()
-          : (dirtyKindsFor(model).length > 0 ? '有未保存改动，启动前会询问是否保存' : undefined)
+          : external
+            ? '检查外部 OpenAI 兼容服务是否可达并重新接入（不会启动子进程）'
+            : (dirtyKindsFor(model).length > 0 ? '有未保存改动，启动前会询问是否保存' : undefined)
       const runtimeBits = []
       if (runtime.port !== null) runtimeBits.push('端口 ' + runtime.port)
       if (runtime.pid !== null) runtimeBits.push('PID ' + runtime.pid)
       const metaBits = []
+      if (external) metaBits.push('外部服务：' + model.baseUrl)
       if (model.vision) metaBits.push('支持图片')
       if (model.thinking) metaBits.push('思考：' + (THINKING_LABELS[model.thinking] || model.thinking))
       if (model.maxTokens !== null) metaBits.push('最大输出：' + model.maxTokens)
@@ -208,6 +212,7 @@
           h('span', { className: 'dsh-lm-name' }, model.name),
           model.id ? h('code', { className: 'dsh-lm-id' }, model.id) : h('span', { className: 'dsh-lm-muted' }, '（缺少 id）'),
           pill(stateLabel, stateTone),
+          external ? pill('外部服务', 'info') : null,
           runtimeBits.length > 0 ? h('span', { className: 'dsh-lm-muted' }, runtimeBits.join(' · ')) : null,
           h('span', { className: 'dsh-lm-grow' }),
           uiButton(labelFor('start:' + model.key, '启动', '启动中…'), () => onStart(model), {
@@ -217,6 +222,7 @@
           }),
           uiButton(labelFor('stop:' + model.key, '停止', '停止中…'), () => onStop(model), {
             disabled: busyAny || !canStop,
+            title: external ? '外部模型：停止只解除本插件接入，不会结束外部进程' : undefined,
           }),
           h(
             'div',

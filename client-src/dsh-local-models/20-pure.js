@@ -408,6 +408,9 @@
         name: name !== '' ? name : id !== '' ? id : '未命名模型',
         profileId: asString(source.profileId),
         gguf: asString(source.gguf),
+        baseUrl: asString(source.baseUrl),
+        remoteModel: asString(source.remoteModel),
+        external: source.external === true || asString(source.baseUrl).length > 0,
         vision: source.vision === true,
         thinking: asString(source.thinking),
         contextWindow: finiteNumber(source.contextWindow),
@@ -425,6 +428,8 @@
         budget: source.budget && typeof source.budget === 'object' ? source.budget : null,
         runtime: {
           state: typeof runtimeRaw.state === 'string' && runtimeRaw.state ? runtimeRaw.state : 'stopped',
+          external: runtimeRaw.external === true,
+          baseUrl: asString(runtimeRaw.baseUrl),
           pid: finiteNumber(runtimeRaw.pid),
           port: finiteNumber(runtimeRaw.port),
           contextWindow: finiteNumber(runtimeRaw.contextWindow),
@@ -685,6 +690,9 @@
           path: asString(engineRaw.path),
           exists: engineRaw.exists === true,
           runningModelId: typeof engineRaw.runningModelId === 'string' && engineRaw.runningModelId ? engineRaw.runningModelId : null,
+          runningModelIds: Array.isArray(engineRaw.runningModelIds)
+            ? engineRaw.runningModelIds.map((item) => asString(item)).filter(Boolean)
+            : (typeof engineRaw.runningModelId === 'string' && engineRaw.runningModelId ? [engineRaw.runningModelId] : []),
           runtimeRoot: asString(engineRaw.runtimeRoot),
           managed,
           job: normalizeJob(engineRaw.job),
@@ -739,6 +747,8 @@
       const raw = model && model.raw ? model.raw : {}
       return {
         name: raw.name === undefined ? (model && model.name) || '' : String(raw.name),
+        baseUrl: raw.baseUrl === undefined || raw.baseUrl === null ? '' : String(raw.baseUrl),
+        remoteModel: raw.remoteModel === undefined || raw.remoteModel === null ? '' : String(raw.remoteModel),
         mmproj: raw.mmproj === undefined || raw.mmproj === null ? '' : String(raw.mmproj),
         maxTokens: raw.maxTokens === undefined || raw.maxTokens === null ? '' : String(raw.maxTokens),
         vision: raw.vision === true,
@@ -789,6 +799,8 @@
     function advancedPatchFromForm(form) {
       return {
         name: form.name,
+        baseUrl: String(form.baseUrl || '').trim() === '' ? null : String(form.baseUrl).trim(),
+        remoteModel: String(form.remoteModel || '').trim() === '' ? null : String(form.remoteModel).trim(),
         mmproj: String(form.mmproj || '').trim().length > 0 ? form.mmproj.trim() : null,
         maxTokens: Number(form.maxTokens),
         vision: form.vision,

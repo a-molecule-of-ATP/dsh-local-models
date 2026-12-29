@@ -298,6 +298,67 @@ test('HTTP 400 非上下文错误 → SERVER；HTTP 500 → SERVER', async (t) =
   assert.equal(only(second, 'block-start').length, 0)
 })
 
+test('外部模型：请求发往 baseUrl/v1/chat/completions，model 用 remoteModel/id，不经过本地端口', async (t) => {
+  const server = await startFakeServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.end(sseText([
+      sseChunk({ role: 'assistant', content: '外部' }),
+      sseChunk({}, 'stop'),
+      '[DONE]',
+    ]))
+  })
+  t.after(() => server.close())
+  const externalModel = {
+    id: 'ext',
+    name: 'External',
+    gguf: '',
+    baseUrl: `http://127.0.0.1:${server.port}/v1`,
+    remoteModel: 'remote-qwen',
+    contextWindow: 16384,
+    maxTokens: 2048,
+    vision: false,
+    thinking: 'none',
+    extraArgs: [],
+  }
+  const seen = []
+  const adapter = createAdapter({
+    listModels: () => [externalModel],
+    getModel: (id) => (id === externalModel.id ? externalModel : undefined),
+    ensureRunning: async (id) => {
+      seen.push(id)
+      return { baseUrl: `http://127.0.0.1:${server.port}/v1`, contextWindow: 16384 }
+    },
+  })
+  const listed = await adapter.listModels('local-native')
+  assert.match(listed[0].description, /外部模型/)
+  const chunks = await collect(adapter.stream({
+    provider: 'local-native',
+    model: externalModel.id,
+    messages: [message('user', [{ type: 'text', text: 'hi' }])],
+    signal: new AbortController().signal,
+  }))
+  assert.deepEqual(seen, ['ext'])
+  assert.equal(only(chunks, 'text-delta').map((c) => c.text).join(''), '外部')
+  assert.equal(server.requests.length, 1)
+  assert.equal(server.requests[0].method, 'POST')
+  assert.equal(server.requests[0].url, '/v1/chat/completions')
+  assert.equal(server.requests[0].body.model, 'remote-qwen')
+
+  // 未配置 remoteModel 时回退模型 id
+  const externalNoRemote = { ...externalModel, remoteModel: undefined }
+  const adapter2 = createAdapter({
+    listModels: () => [externalNoRemote],
+    getModel: () => externalNoRemote,
+    ensureRunning: async () => ({ baseUrl: `http://127.0.0.1:${server.port}/v1`, contextWindow: 16384 }),
+  })
+  await collect(adapter2.stream({
+    provider: 'local-native',
+    model: externalNoRemote.id,
+    messages: [message('user', [{ type: 'text', text: 'hi' }])],
+  }))
+  assert.equal(server.requests[1].body.model, 'ext')
+})
+
 test('端口无监听（引擎未启动/连接失败）→ TRANSPORT，不向外抛异常', async () => {
   const port = await closedPort()
   const { adapter } = makeAdapter([textModel], { port })

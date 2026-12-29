@@ -22,10 +22,10 @@ import { createRunHistory, runParamsOf } from './run-history.js'
 import { resolveTunePlan, tunePresetCatalog, pickTuneParams, TUNE_PRESET_IDS } from './tuner.js'
 import { createImportManager } from './import-manager.js'
 import { createProbeManager } from './probe-manager.js'
-import { logPath, MODEL_ID_RE, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, validateModel } from './store.js'
+import { externalApiBase, isExternalModel, logPath, MODEL_ID_RE, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, validateModel } from './store.js'
 import { buildWhitelistModels, TOOL_PROFILE_MODELS } from './whitelist.js'
 
-// 切换模型前停掉其它运行/启动中的模型；仅依赖 supervisor，供 manager.start 与 adapter.ensureRunning 共用。
+// 停掉其它运行/启动中的托管模型；多模型并行后 manager.start 不再调用，仅一键实测（probe）前用于腾出完整显存。
 export async function stopOtherModels(supervisor, exceptId, reason = 'switch') {
   const runtimes = supervisor.listRuntime()
   for (const [id, rt] of Object.entries(runtimes)) {
@@ -176,6 +176,73 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
   const tuneProcessMemory = typeof providedProcessMemory === 'function' ? providedProcessMemory : processMemoryMiBForPid
   const runHistory = providedRunHistory || createRunHistory()
   const lastUsed = new Map()
+  // 外部进程模型（配置了 baseUrl）：插件只负责把请求路由到该 OpenAI 兼容端点，不启动、不结束、不探测其显存。
+  // 默认视为「可直接接入」；用户点「停止」只在本插件内停用路由，不会结束外部进程；点「启动」会探测端点可达性。
+  const externalDisabled = new Set()
+  const externalState = new Map()
+  const externalRuntimeSnapshot = (model) => {
+    const info = externalState.get(model.id) ?? {}
+    const disabled = externalDisabled.has(model.id)
+    return {
+      state: disabled ? (info.lastError ? 'error' : 'stopped') : 'running',
+      external: true,
+      baseUrl: model.baseUrl,
+      pid: null,
+      port: null,
+      contextWindow: model.contextWindow,
+      startedAt: info.startedAt ?? null,
+      lastError: info.lastError ?? null,
+    }
+  }
+  const probeExternalEndpoint = async (model) => {
+    const apiBase = externalApiBase(model.baseUrl)
+    const url = `${apiBase}/models`
+    let response
+    try {
+      response = await fetch(url, { method: 'GET', signal: AbortSignal.timeout(4000) })
+    } catch (error) {
+      throw new Error(`无法连接外部服务（${model.baseUrl}）：${error?.message ?? String(error)}`)
+    }
+    if (!response.ok) {
+      throw new Error(`外部服务返回 HTTP ${response.status}（${url}），请确认它是 OpenAI 兼容端点`)
+    }
+    try {
+      await response.arrayBuffer()
+    } catch { /* 能拿到 2xx 即可，响应体解析不是必需 */ }
+    return apiBase
+  }
+  const externalBudgetFor = (model, gpu, runtime) => {
+    const free = gpu?.freeMiB ?? null
+    const total = gpu?.totalMiB ?? null
+    return {
+      external: true,
+      running: runtime?.state === 'running',
+      measuredTotalMiB: null,
+      measuredBy: null,
+      estimatedMiB: null,
+      weightsMiB: null,
+      kvMiB: null,
+      runtimeMiB: null,
+      computeMiB: null,
+      driverMiB: null,
+      visionMiB: null,
+      safetyMiB: null,
+      fits: null,
+      strictFits: null,
+      headroomMiB: null,
+      fitContextWindow: null,
+      suggestedContextWindow: null,
+      freeMiB: free,
+      liveFreeMiB: free,
+      basisFreeMiB: null,
+      totalMiB: total,
+      calibrated: false,
+      calibrationSource: null,
+      kvBytesPerToken: null,
+      architectureNote: null,
+      note: '外部进程由外部程序管理：本插件不启动/不结束它，也不对其做显存预算校验；上方显存为系统实时值。',
+    }
+  }
   let importManager = providedImportManager || null
   const ensureImportManager = () => {
     if (!importManager) {
@@ -216,6 +283,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
 
   // ---- 参数预设 / 一键调优（agent 工具 local_model_tune 的后端能力） ----
   const tuneBudgetFor = (env, candidate, caps) => {
+    if (isExternalModel(candidate)) return externalBudgetFor(candidate, env.gpu, env.runtime)
     const base = estimateModelVram(candidate, env.gpu, { calibration: env.calibration })
     const basis = budgetBasis(env.gpu)
     return {
@@ -228,8 +296,10 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
   // 运行中的模型：apply/saveModel 会先停掉它；推荐预算按「停掉后能回收自身占用」的口径计算。
   const tuneEnvironment = async (model, baseGpu) => {
     let gpu = baseGpu
-    const runtime = model ? supervisor.snapshot(model.id) : null
-    if (model && runtime && (runtime.state === 'running' || runtime.state === 'starting')) {
+    const runtime = model
+      ? (isExternalModel(model) ? externalRuntimeSnapshot(model) : supervisor.snapshot(model.id))
+      : null
+    if (model && !isExternalModel(model) && runtime && (runtime.state === 'running' || runtime.state === 'starting')) {
       const free = Number(gpu?.freeMiB)
       const pid = runtime.pid
       if (gpu && Number.isFinite(free) && pid !== null && pid !== undefined) {
@@ -264,6 +334,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       id: model.id,
       name: model.name,
       gguf: model.gguf,
+      ...(isExternalModel(model) ? { external: true, baseUrl: model.baseUrl } : {}),
       running: active,
       runtimeState: runtime?.state ?? 'stopped',
       nativeContextLength: native,
@@ -480,7 +551,14 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       const cfg = getConfig()
       const runtimes = supervisor.listRuntime()
       const gpu = await detectGpu({ force: options?.forceGpu === true })
-      const runningModelId = Object.entries(runtimes).find(([, rt]) => rt.state === 'running' || rt.state === 'starting')?.[0] ?? null
+      const runtimeFor = (model) => (isExternalModel(model) ? externalRuntimeSnapshot(model) : (runtimes[model.id] ?? supervisor.snapshot(model.id)))
+      const runningModelIds = cfg.models
+        .filter((model) => {
+          const rt = runtimeFor(model)
+          return rt.state === 'running' || rt.state === 'starting'
+        })
+        .map((model) => model.id)
+      const runningModelId = runningModelIds[0] ?? null
       const enginePath = String(cfg.enginePath ?? '')
       let engineExists = false
       if (enginePath.length > 0) {
@@ -513,7 +591,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         }
       }
       // 预算一律按当前实时空闲显存估算：运行中 llama-server 的占用已在 nvidia-smi 中扣过，
-      // 不再加回估算占用；切换模型时先停旧，再重新探测实时空闲校验。
+      // 不再加回估算占用；显存预算允许时多个托管模型可同时驻留，新模型启动前按此刻剩余空闲校验。
       const calibration = readCalibration()
       const probeResults = readProbeResults ? readProbeResults() : {}
       const libraryDisk = scanLibraryDisk({ models: cfg.models })
@@ -521,7 +599,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       // 面板实测按 PID 取数：先 nvidia-smi，取不到（消费级 WDDM 恒 N/A）再惰性回落 Windows PDH。
       const measuredByPid = new Map()
       for (const model of cfg.models) {
-        const runtime = runtimes[model.id] ?? supervisor.snapshot(model.id)
+        const runtime = runtimeFor(model)
         const pid = runtime?.pid
         if (pid === null || pid === undefined || measuredByPid.has(pid)) continue
         measuredByPid.set(pid, await processMemoryMiBForPid(pid, gpu?.processes, { force: options?.forceGpu === true }))
@@ -534,6 +612,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
           path: enginePath,
           exists: engineExists,
           runningModelId,
+          runningModelIds,
           runtimeRoot: runtimeRoot(),
           managed: engineManager.managed(),
           job: engineManager.snapshot(),
@@ -555,16 +634,18 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
           sectionPresets: cfg.sectionPresets ?? [],
         },
         models: cfg.models.map((model) => {
-          const runtime = runtimes[model.id] ?? supervisor.snapshot(model.id)
+          const external = isExternalModel(model)
+          const runtime = runtimeFor(model)
           const caps = ggufCapabilitiesOf(model)
-          const isActive = runningModelId === model.id ||
-            runtime.state === 'running' || runtime.state === 'starting' || runtime.state === 'stopping'
+          const isActive = runtime.state === 'running' || runtime.state === 'starting' || runtime.state === 'stopping'
           // 运行中模型已由 llama-server 实际占用显存：不再套用「全量 offload 静态估算 vs 实时空闲」的启动预算判定，
           // 以 PID 实测显存为准展示「显存使用情况」（权重 + KV + 计算与运行 = 实测占用，其余为其他占用与空闲）。
           const measuredTotalMiB = runtime.pid !== null && runtime.pid !== undefined
             ? measuredByPid.get(runtime.pid) ?? null
             : null
-          const budget = isActive
+          const budget = external
+            ? externalBudgetFor(model, gpu, runtime)
+            : isActive
             ? (() => {
                 const est = estimateModelVram(model, basis.gpu, { calibration })
                 const free = gpu?.freeMiB ?? null
@@ -643,8 +724,9 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
               })()
           return {
             ...model,
+            external,
             mmprojExists: fileExists(model.mmproj),
-            inLibrary: isLibraryModelDir(model.gguf, model.id),
+            inLibrary: external ? false : isLibraryModelDir(model.gguf, model.id),
             nativeContextLength: caps ? caps.nativeContextLength : null,
             budget,
             runtime,
@@ -653,9 +735,24 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       }
     },
 
-    async start(id) {
+    async start(id, options = {}) {
       const model = findModel(id)
       if (!model) throw new Error(`没有这个模型：${id}`)
+      if (isExternalModel(model)) {
+        // 外部进程：只做端点可达性校验并标记接入；不启动子进程、不做显存预算校验。
+        try {
+          await probeExternalEndpoint(model)
+        } catch (error) {
+          externalDisabled.add(id)
+          externalState.set(id, { ...(externalState.get(id) ?? {}), lastError: error?.message ?? String(error) })
+          throw error
+        }
+        externalDisabled.delete(id)
+        externalState.set(id, { startedAt: Date.now(), lastError: null })
+        lastUsed.set(id, Date.now())
+        log(`external model connected: ${id} baseUrl=${model.baseUrl}`)
+        return externalRuntimeSnapshot(model)
+      }
       if (model.vision === true && typeof model.mmproj === 'string' && model.mmproj.trim().length > 0) {
         let exists = false
         try {
@@ -665,15 +762,9 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         }
         if (!exists) throw localModelsError(ERROR_CODES.MMPROJ_MISSING)
       }
-      // 切换模型时先停掉其它运行中的模型，再按停完后的实时空闲显存校验；
-      // 若顺序颠倒，运行中模型占用的显存会被算进「空闲不足」，导致连重启当前模型都被误拒。
-      // 真停掉了模型时按基线轮询等显存释放可见（64ms 起，回升即走），比固定等 400ms 更快也更准。
-      const stoppingOthers = Object.entries(supervisor.listRuntime())
-        .some(([rid, rt]) => rid !== id && (rt.state === 'running' || rt.state === 'starting'))
-      const baseline = stoppingOthers ? await readFreshFreeMiB() : null
-      await stopOtherModels(supervisor, id, 'switch')
-      if (stoppingOthers) await settleGpuAfterStop(baseline)
-      else invalidateGpuCache()
+      // 允许多个托管模型同时驻留：不再先停其它模型；启动前按此刻实时空闲显存校验，新模型放得下就并行启动。
+      // 清掉启动前的 GPU 缓存，保证预算校验读到的是当前真实空闲（其他运行中模型的占用已扣除）。
+      invalidateGpuCache()
       // 启动前预算校验必须与面板同口径：静态估算 + 实测曲线覆盖（probeBudgetOverlay）。
       // 只做静态估算会出现「面板显示可容纳 7241 / 空闲 7899，点启动却报预计需要 8580 无法启动」的自相矛盾。
       const evaluateStartBudget = async () => {
@@ -690,7 +781,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       const caps = readNativeContextCaps(model)
       let estimate = await evaluateStartBudget()
       if (estimate.fits === false) {
-        // 进程退出后显存释放可能有短暂延迟，等 400ms 再强制重探测一次。
+        // 进程退出/其他模型加载后显存释放可能有短暂延迟，等 400ms 再强制重探测一次。
         await new Promise((resolve) => setTimeout(resolve, 400))
         estimate = await evaluateStartBudget()
       }
@@ -701,21 +792,59 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         })
       }
       lastUsed.set(id, Date.now())
-      const started = await supervisor.start(model, { origin: 'manual' })
+      const origin = options?.origin === 'request' ? 'request' : 'manual'
+      const started = await supervisor.start(model, { origin })
       // 模型启动占用了显存：清掉启动前的 GPU 缓存，避免面板短时间仍读到启动前的高空闲。
       invalidateGpuCache()
       // 模型运行中预算走运行分支，等下一次轮询用真实占用即可。
       return started
     },
 
+    async ensureRunning(id) {
+      const cfg = getConfig()
+      const model = cfg.models.find((item) => item.id === id)
+      if (!model) throw new Error(`没有这个模型：${id}`)
+      if (isExternalModel(model)) {
+        if (externalDisabled.has(id)) {
+          throw new Error(`外部模型已在插件中停用（不影响外部进程）：${id}；请在「本地模型」面板点击启动重新接入`)
+        }
+        return { baseUrl: externalApiBase(model.baseUrl), contextWindow: model.contextWindow }
+      }
+      const rt = supervisor.snapshot(id)
+      if (rt.state === 'running') return { port: rt.port, contextWindow: rt.contextWindow }
+      if (rt.state === 'starting') {
+        const started = await supervisor.start(model, { origin: 'request' })
+        return { port: started.port, contextWindow: started.contextWindow }
+      }
+      if (cfg.autoStartOnRequest === false) {
+        throw new Error('模型未启动：请在插件页「本地模型」里点击启动，或开启「首条消息自动启动」')
+      }
+      const started = await this.start(id, { origin: 'request' })
+      return { port: started.port, contextWindow: started.contextWindow }
+    },
+
     async stop(id) {
       if (id === undefined) {
+        const cfg = getConfig()
+        for (const model of cfg.models) {
+          if (!isExternalModel(model)) continue
+          externalDisabled.add(model.id)
+          externalState.set(model.id, { ...(externalState.get(model.id) ?? {}), lastError: null })
+        }
         const baseline = await readFreshFreeMiB()
         await supervisor.stopAll('user')
         await settleGpuAfterStop(baseline)
         return
       }
       if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
+      const model = findModel(id)
+      if (model && isExternalModel(model)) {
+        // 外部模型只解除本插件路由，不结束外部进程。
+        externalDisabled.add(id)
+        externalState.set(id, { ...(externalState.get(id) ?? {}), lastError: null })
+        log(`external model detached (external process left untouched): ${id}`)
+        return
+      }
       const rt = supervisor.snapshot(id)
       if (rt && (rt.state === 'running' || rt.state === 'starting' || rt.state === 'stopping')) {
         await stopWithGpuSettle(supervisor, id, 'user')
@@ -727,6 +856,10 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
 
     async saveModel(input) {
       const model = validateModel(input)
+      const cfg = getConfig()
+      const previous = cfg.models.find((item) => item.id === model.id) ?? null
+      const externalNow = isExternalModel(model)
+      const externalBefore = previous ? isExternalModel(previous) : false
       // mmproj 已绑定但文件被删/移动：保存与启动都拦截，要求重选或解除绑定。
       if (model.vision === true && typeof model.mmproj === 'string' && model.mmproj.trim().length > 0) {
         let exists = false
@@ -737,9 +870,22 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         }
         if (!exists) throw localModelsError(ERROR_CODES.MMPROJ_MISSING)
       }
-      const cfg = getConfig()
-      const rt = supervisor.snapshot(model.id)
-      if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, model.id, 'config')
+      if (externalNow) {
+        // 外部模型：若之前是托管模型则停掉旧进程；外部进程本身不归本插件管，不结束。
+        if (previous && !externalBefore) {
+          const rt = supervisor.snapshot(model.id)
+          if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, model.id, 'config')
+        }
+        externalDisabled.delete(model.id)
+        externalState.set(model.id, { startedAt: null, lastError: null })
+      } else {
+        if (externalBefore) {
+          externalDisabled.delete(model.id)
+          externalState.delete(model.id)
+        }
+        const rt = supervisor.snapshot(model.id)
+        if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, model.id, 'config')
+      }
       const index = cfg.models.findIndex((item) => item.id === model.id)
       if (index >= 0) cfg.models[index] = model
       else cfg.models.push(model)
@@ -754,10 +900,15 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       const cfg = getConfig()
       const target = cfg.models.find((model) => model.id === id)
       if (!target) throw new Error(`没有这个模型：${id}`)
-      const rt = supervisor.snapshot(id)
-      if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, id, 'delete')
-      // 仅当 gguf 位于本插件模型库 models/<id>/ 且显式要求时清理文件；外部路径只删配置项。
-      if (options?.removeFiles === true && isLibraryModelDir(target.gguf, id)) {
+      if (isExternalModel(target)) {
+        externalDisabled.delete(id)
+        externalState.delete(id)
+      } else {
+        const rt = supervisor.snapshot(id)
+        if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, id, 'delete')
+      }
+      // 仅当 gguf 位于本插件模型库 models/<id>/ 且显式要求时清理文件；外部路径/外部模型只删配置项。
+      if (options?.removeFiles === true && typeof target.gguf === 'string' && target.gguf.trim().length > 0 && isLibraryModelDir(target.gguf, id)) {
         const removed = removeLibraryModel(id)
         if (removed) log(`removed library model: ${id}`)
       }
@@ -819,6 +970,9 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
 
     async tuneApply(payload = {}) {
       const { input, model, id } = tuneTarget(payload)
+      if (isExternalModel(model)) {
+        throw new Error(`外部模型 ${id} 由外部进程提供服务，本插件无法修改其启动参数或显存预算；请直接调整外部服务`)
+      }
       const hasPreset = input.preset !== undefined && input.preset !== null && String(input.preset).trim() !== ''
       const hasCustom = input.params !== undefined || input.contextWindow !== undefined || input.maxTokens !== undefined
       if (!hasPreset && !hasCustom) {
@@ -899,6 +1053,9 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         empty: logSummary.lineCount === 0,
       }
       const signals = buildTuneSignals({ model, summary, budgetRaw, runs, logInfo, gpu: env.gpu })
+      if (isExternalModel(model)) {
+        signals.unshift(`外部模型：${model.baseUrl} 由外部进程管理，本插件不估算/校验其显存，也不修改它的启动参数；请直接调整外部服务。`)
+      }
       return {
         model: summary,
         gpu: tuneGpuSummary(env.gpu),
@@ -946,6 +1103,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       const index = cfg.models.findIndex((item) => item.id === id)
       if (index < 0) throw new Error(`没有这个模型：${id}`)
       const model = cfg.models[index]
+      if (isExternalModel(model)) throw new Error('外部模型由外部进程提供服务，没有本地 GGUF 文件，无需移入模型库')
       if (isLibraryModelDir(model.gguf, id)) throw new Error('模型已在模型库内，无需移入')
       if (typeof model.gguf !== 'string' || model.gguf.trim().length === 0 || !fs.existsSync(model.gguf)) {
         throw new Error(`找不到模型文件：${model.gguf ?? '(未设置)'}`)
@@ -1046,6 +1204,10 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
 
     async startProbe(payload = {}) {
       const id = String(payload?.id ?? '').trim()
+      const probeModel = findModel(id)
+      if (probeModel && isExternalModel(probeModel)) {
+        throw new Error('外部模型由外部进程提供服务，不支持一键实测（请直接调整外部服务参数）')
+      }
       const caps = (() => {
         try {
           const file = findModel(id)?.gguf
