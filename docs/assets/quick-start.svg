@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-labelledby="title desc">
+  <title id="title">dsh-local-models 三步上手</title>
+  <desc id="desc">第一步链接插件包并重启 DSH；第二步在插件页配置引擎并导入模型；第三步选择模型启动并在对话中使用本地模型。</desc>
+  <defs>
+    <style>
+      .bg { fill: #0d1424; }
+      .step { fill: #172640; stroke: #31486b; stroke-width: 1.4; }
+      .num { fill: #7cb0ff; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; font-weight: 700; }
+      .t { fill: #e8eef8; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; }
+      .muted { fill: #9db0c9; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; }
+      .code { fill: #b9e4ff; font-family: Consolas, "SFMono-Regular", Menlo, monospace; }
+      .arrow { stroke: #6f96c8; stroke-width: 2; fill: none; marker-end: url(#a); }
+    </style>
+    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#7fa7d8"/>
+    </marker>
+  </defs>
+  <rect class="bg" x="0" y="0" width="1200" height="300" rx="18"/>
+  <text class="t" x="34" y="44" font-size="22" font-weight="700">三步上手 dsh-local-models</text>
+  <text class="muted" x="350" y="43" font-size="12.5">本机开发使用；发布快照（tgz）见根 README「发布与快照安装」</text>
+
+  <rect class="step" x="34" y="72" width="336" height="190" rx="14"/>
+  <text class="num" x="56" y="108" font-size="20">1</text>
+  <text class="t" x="84" y="108" font-size="15" font-weight="650">链接插件包并重启 DSH</text>
+  <text class="code" x="56" y="142" font-size="12.5">node scripts/link-dev.mjs --apply</text>
+  <text class="code" x="56" y="166" font-size="12.5">cd ~/.dsh/profiles/desktop &amp;&amp; pnpm install</text>
+  <text class="code" x="56" y="190" font-size="12.5">node scripts/seed-dev-state.mjs --apply</text>
+  <text class="muted" x="56" y="220" font-size="12">按提示重启 DSH；插件详情卡「包含的组件」应显示 3 项：</text>
+  <text class="muted" x="56" y="240" font-size="12">local-models · local-profile · local-tune</text>
+
+  <path class="arrow" d="M378 167 L 414 167"/>
+
+  <rect class="step" x="420" y="72" width="350" height="190" rx="14"/>
+  <text class="num" x="442" y="108" font-size="20">2</text>
+  <text class="t" x="470" y="108" font-size="15" font-weight="650">在插件页配置引擎并导入模型</text>
+  <text class="t" x="442" y="142" font-size="12.5">「引擎」页：填写 llama-server 路径，或托管下载</text>
+  <text class="t" x="442" y="168" font-size="12.5">「模型」页：编辑现有模型，或用导入向导入库</text>
+  <text class="muted" x="442" y="190" font-size="12">导入支持本机 GGUF（分片 / mmproj）与 Ollama 扫描</text>
+  <text class="muted" x="442" y="214" font-size="12">导入前先检查 GGUF 能力与上下文建议，确认后入库</text>
+  <text class="muted" x="442" y="238" font-size="12">引擎 / 模型 / 模型库 / 历史分页展示，减少滚动</text>
+
+  <path class="arrow" d="M778 167 L 814 167"/>
+
+  <rect class="step" x="820" y="72" width="346" height="190" rx="14"/>
+  <text class="num" x="842" y="108" font-size="20">3</text>
+  <text class="t" x="870" y="108" font-size="15" font-weight="650">启动模型并开始对话</text>
+  <text class="t" x="842" y="142" font-size="12.5">「模型」页：选模型，在运行与上下文中核对预算</text>
+  <text class="t" x="842" y="168" font-size="12.5">点「启动」；省显存可先「一键实测」或调整设置</text>
+  <text class="t" x="842" y="194" font-size="12.5">切到「工具权限」按需保存工具 / 说明段白名单</text>
+  <text class="muted" x="842" y="220" font-size="12">在对话中选择「本地模型（llama.cpp）」下的模型发消息；</text>
+  <text class="muted" x="842" y="240" font-size="12">Agent 可通过 local-tune 的 7 个工具诊断与调参</text>
+</svg>

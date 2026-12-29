@@ -349,7 +349,7 @@ export const TOOL_DESCRIPTIONS = {
   history: '查看本地模型的运行性能历史（可按 modelId 过滤）：每次运行的状态、停止/退出原因与错误、启动参数快照、用时、TTFT、生成速度 tokens/s、显存峰值、输入/输出 tokens 与最近请求错误，用于对比不同参数的效果。只读。',
   tune: '按显存预算预览或应用本地模型参数：不传 preset/params 时对比三个预设；传 preset 和/或 params 且 dryRun:true 时只预览预算、改动与可行性；不设 dryRun（或 false）时保存配置并按需试启动（start:true）。params 可自定义 contextWindow（2048–1048576）、maxTokens（256–32768）、kvType（q8_0/f16）、flashAttention（on/off/auto）、parallel（1–8）、ngl（0–999）、fit（布尔）、extraArgs（字符串数组，首项 -- 开头，最多 32 项），以及语义化高级参数：MoE 专家放置/缓存（cpuMoe / nCpuMoe / moeCacheMiB / moeCacheCpuShare）、投机解码 MTP/DFlash/DSpark/ngram（specType / specDraftModel / specDraftMax / specDraftMin / specDraftNgl / specDraftUbatch / specDraftCpuMoe）、主机提示缓存（cacheRamMiB / ctxCheckpoints）；preset 只是起点，可被 params 覆盖。apply 会写入 ~/.dsh/local-models/config.json 并在需要时先停止运行中的模型；仅在用户要求调参或你正在按诊断结果自主调优时调用；feasible=false 会拒绝写入。',
   search: '搜索在线 GGUF 模型仓库（ModelScope 优先、HuggingFace 兼容），返回候选仓库与可选量化档位、文件路径、大小和默认下载目录。只读搜索，不会自动下载。重要：返回结果会附带 preDownloadCheck 与 ask 选项；你必须先检查当前可用工具/插件里是否已有下载器类能力：有则按该下载器规范调用并把文件放入 destination.directory；没有则必须先调用 ask 工具让用户确认要下载的仓库、量化档位、是否含 mmproj 以及存放目录，用户未确认前不得下载。',
-  evaluate: '自动调参评测循环：对候选参数组合（不传则三个预设）逐个按显存预算校验、应用、启动 llama-server、发送固定基准请求若干次，收集平均速度 tokens/s、TTFT、显存峰值与成功率，生成排序报告和最佳推荐，报告落盘 <stateDir>/tune-eval.json；结束后自动恢复原参数与原运行状态。注意评测会真实起停模型并清空该模型的运行历史追加记录；耗时较长，仅在用户明确要求评测时调用。',
+  evaluate: '自动调参评测循环：对候选参数组合（不传则三个预设）逐个按显存预算校验、应用、启动 llama-server、发送固定基准请求若干次，收集平均速度 tokens/s、TTFT、显存峰值与成功率，生成排序报告和最佳推荐，报告落盘 <stateDir>/tune-eval.json；结束后自动恢复原参数与原运行状态。注意评测会真实起停模型并把每次基准运行写入该模型的运行历史；耗时较长，仅在用户明确要求评测时调用。',
 }
 
 export const TOOL_PARAMETERS = {

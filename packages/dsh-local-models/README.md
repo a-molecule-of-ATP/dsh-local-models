@@ -2,6 +2,10 @@
 
 DSH 本地模型插件（单包三组件）：`local-models` 组件管理 llama.cpp 引擎与本地 GGUF 模型并以 `local-native` provider 接入 DSH 对话；`local-profile` 组件（`dsh-local-models/profile`，原 `dsh-local-profile` 包）按模型裁剪工具集与系统提示词、采集 `catalog.json`；`local-tune` 组件（`dsh-local-models/tune`，原 `dsh-local-tune` 包）向 Agent 注册 7 个本地模型工具。
 
+三个组件通过 `cordis.patch.yml` 的 `cordis:group` 挂在同一插件卡下，可分别启停。子路径组件各自导出图标与 locale（`./profile/icon`、`./tune/icon`，以及 `./profile/locale/*.json`、`./tune/locale/*.json`）——DSH 对子路径组件不会回退读取包根 `package.json`，缺少这些导出时组件行会退回显示模块名。三个图标均为本仓库自绘 SVG（`icon.svg`、`lib/profile/icon.svg`、`lib/tune/icon.svg`）。
+
+总体结构与请求链路见仓库根 [`docs/assets/architecture.svg`](../../docs/assets/architecture.svg) 与 [`docs/assets/request-flow.svg`](../../docs/assets/request-flow.svg)。
+
 ## 安装
 
 在仓库根执行：
@@ -127,6 +131,8 @@ node scripts/seed-dev-state.mjs --apply
 
 ## DSH 适配器
 
+![请求与调优链路](../../docs/assets/request-flow.svg)
+
 - provider：`local-native`；选择器分组：`本地模型（llama.cpp）`。
 - `listModels`：列出配置中的所有模型，视觉模型为 `['text','image']`，其余为 `['text']`。
 - `resolveModel`：返回真实 `contextWindow`、`defaultMaxTokens`、Qwen 的 off/low 思考档；R1 不声明思考档。
@@ -148,9 +154,13 @@ node scripts/seed-dev-state.mjs --apply
 
 ## 面板与白名单
 
-- **布局**：页头 → 引擎状态卡（实时 GPU）→ 引擎与自动启动设置 → 本地模型 preset 卡（注册状态 / 自动切换说明）→ 横向模型条（点击切换）→ 选中模型详情（预算 / 上下文 / 高级设置 / 启停删）→ 全局设置 → 「允许的工具」「保留的说明段」→ 底部操作条。
+- **布局**：页头 → 一级页签 **引擎 / 模型 / 模型库 / 历史**（下划线样式，默认「模型」；切换仅用 `hidden` 显隐，所有卡片保持挂载，草稿与轮询不丢）→ 状态消息条（加载 / 空态 / 错误）→ 各页签内容：
+  - **引擎**：引擎状态卡（实时 GPU、托管引擎列表、下载引擎）与引擎路径、自动启动、预热引擎、全局空闲卸载设置。
+  - **模型**：横向模型条（每个已配置模型一张小卡，点击切换）→ 当前模型内的二级页签 **运行与上下文 / 工具权限**；「运行与上下文」包含选中模型详情（预算 / 上下文 / 高级设置 / 启停删）与本地模型 preset 卡（注册状态 / 自动切换说明）。
+  - **工具权限**：「允许的工具」「保留的说明段」两张卡与底部操作条；工具网格按 `@container` 容器宽度显示 1 / 2 / 3 列（430px / 660px 断点），长工具名用 `minmax(0, 1fr)` 防止溢出。
+  - **模型库**：模型库磁盘管理卡片；**历史**：运行性能历史卡片。
   上下文行（`.dsh-lm-ctx-head`）右侧控件分两组：`.dsh-lm-ctx-tools`（可用线输入框 + 推荐最大 + 一键实测 / 取消实测）与 `.dsh-lm-ctx-save`（未保存标记 + 撤销 + 保存 + 确认取消，左侧有分隔线）；行本身允许换行（`flex-wrap: wrap`），窄面板下两组换到下一行。实测完成提示 `.dsh-lm-ctx-preview` 使用 `white-space: pre-line`，`envWarning` 以换行展示。
-- **来源图标**：不在本包内置或复制任何品牌/插件图标。DSH 核心分组运行时 `require('@deepseek-ai/dsh-client-ui-primitives/client').FishLogo` 渲染宿主官方鲸鱼标；托管引擎列表不显示来源图标；插件分组通过本机桥 `/plugin-icon` 运行时读取该插件自己包里的 `icon` / `exports["./icon"]` 文件并返回 data URL，读不到或加载失败时回退圆点。
+- **来源图标**：除本仓库自绘的组件图标（包根 `icon.svg`、`lib/profile/icon.svg`、`lib/tune/icon.svg`）外，不在本包内置或复制任何第三方品牌/插件图标。DSH 核心分组运行时 `require('@deepseek-ai/dsh-client-ui-primitives/client').FishLogo` 渲染宿主官方鲸鱼标；托管引擎列表不显示来源图标；插件分组通过本机桥 `/api/dsh-local-models/plugin-icon` 运行时读取该插件自己包里的 `icon` / `exports["./icon"]` 文件并返回 data URL，读不到或加载失败时回退圆点。
 - **清单来源**：`state.whitelist.catalog` 读取自 `catalog.json` 并注解来源（`DSH 核心 · 原生内置` / 各插件）、中文释义。归属优先级：① 插件 `package.json` 的 `dsh.tools` / `cordis.tools` 显式声明（来源徽标「声明」）；② MCP 命名 `mcp__<server>__<tool>` 归入 `MCP · <server>`（「MCP」）；③ 源码 `name: '<tool>'` 字面量扫描（`owner-cache.json` 缓存，来源徽标「推断」）；④ 静态词典命中（「词典」）。显示名优先采用宿主 Loader `pluginInventory.list()` 解析后的 `meta.title`，其次 `locale/zh.json` 的 `meta.title`、`dsh.title` 或含中文的 `package.description` 首句；Loader 可用时以其已加载模块过滤 `node_modules` 扫描，不可用时自动回退全量扫描。MCP 与插件都可写 `dsh.tools`，归属冲突时标为未记录，不按 `guidance.section` 猜测。简述回退宿主 `description` 首句（完整描述在 title 悬浮）。`node scripts/audit-catalog.mjs` 按同一标注逻辑审计未归类项；
   `locked: true` 表示宿主自注册、`restrict` 拿不掉（如 `cua_run_code`），面板禁用勾选并标注「宿主自注册 · 不可移除」；
   说明：`whitelist.models` 按当前配置模型动态生成——三个内置 id 保持原默认值；自定义模型按 `profileId` 取 `vision-ocr` / `long-reason` / `text-code` 默认集（`validateModel` 缺省：`vision=true` → `vision-ocr`，否则 `text-code`，内置 R1 仍为 `long-reason`）；`toolProfiles` 按模型 id 保存。
@@ -164,11 +174,12 @@ node scripts/seed-dev-state.mjs --apply
 - **工作区指令注入开关**：`保留的说明段` 卡底部新增「保留工作区指令注入」复选框（`data-role="agent-instructions-toggle"`），按模型保存 `agentInstructions: 'keep' | 'hide'`；默认不把宿主注入的 `~/.dsh/AGENTS.md` / 项目 `AGENTS.md`（`<system-reminder>` 消息）发给本地模型，勾选后保留，未保存改动同样计入白名单草稿拦截；
 - **草稿与保存**：各模型草稿互不影响；`保存白名单` 只提交当前模型的 `{ allow, keepMeta, agentInstructions }`（未改动、零工具时禁用，零工具时显示「至少保留一个工具」）；
   `恢复默认` 发送 `{ toolProfiles: { [模型]: null } }` 删除覆盖；`刷新清单` 重新拉 `/state`。保存后 `local-profile` 组件在下个轮询周期热生效，无需重启 DSH。
-- **样式约束**：`client.js` 只注入 `.dsh-lm-*` 作用域 CSS，仅使用 12 个已核实的 `--dsw-alias-*` 令牌；禁用原生 `<select>/<option>`；内联 style 只用于预算条宽度百分比。
+- **样式约束**：`client.js` 只注入 `.dsh-lm-*` 作用域 CSS，仅使用 16 个已核实的 `--dsw-alias-*` 令牌；禁用原生 `<select>/<option>`；内联 style 只用于预算条宽度百分比。一级页签显式 `flex: 0 0 auto` + 内容宽度，避免被宿主的 `tablist/tab` 全局样式均分拉伸。
 
 ## 精简层组件（local-profile）
 
-- **入口**：`package.json` 的 `exports["./profile"] → ./lib/profile/index.js`（apply 装配；`collector.js` 放纯映射/采集/默认配置/白名单选择函数，并全部经 index 重新导出）；`cordis.patch.yml` 用 `cordis:group` 聚合 `local-models`（`dsh-local-models`）与 `local-profile`（`dsh-local-models/profile`，`inject: [tools, systemPrompt, agents]`）。两组件可分别启停。
+- **入口**：`package.json` 的 `exports["./profile"] → ./lib/profile/index.js`（apply 装配；`collector.js` 放纯映射/采集/默认配置/白名单选择函数，并全部经 index 重新导出）；`cordis.patch.yml` 用 `cordis:group` 聚合 `local-models`（`dsh-local-models`）、`local-profile`（`dsh-local-models/profile`，`inject: [tools, systemPrompt, agents]`）与 `local-tune`（`dsh-local-models/tune`，`inject: [tools, localModelsTuner]`）。三个组件可分别启停。
+- **展示元信息**：`lib/profile/icon.svg`（漏斗 = 精简）、`locale/profile/zh.json` / `en.json`，分别通过 `exports["./profile/icon"]` 与 `exports["./profile/locale/*.json"]` 暴露。
 - **默认工具集**（`DEFAULT_PROFILES`，`tools.restrict({ allow })`；未命中原样放行）：
   | profile | 模型 | 允许工具 | 用途 |
   |---|---|---|---|
@@ -181,7 +192,15 @@ node scripts/seed-dev-state.mjs --apply
 - **清单采集**：把已安装/可见工具与说明段写入 `<stateDir>/catalog.json`（去抖 120ms、原子写）；写前由 `lib/profile/owner-discovery.js` 扫描 profile 已安装插件源码的 `name: '<tool>'` 声明，唯一命中写入 `ownerPackage`（缓存 `<stateDir>/owner-cache.json`）。
 - **面板覆盖**：`config.json` 的 `toolProfiles[模型 id]` 覆盖 `allow` / `keepMeta` / `agentInstructions`；优先级 `DEFAULT_PROFILES ← cordis.patch.yml config.profiles ← 面板 toolProfiles`；轮询 2s，签名变化才重装 `tools.restrict`。
 - **配置**（`cordis.patch.yml` 的 `local-profile.config`，可选）：`enabled` / `logPath` / `onUnmatched` / `profiles`；默认日志 `~/.dsh/local-llm/profile.log`（2 MiB 轮转）。参考模板：`presets/profiles.default.yml` 与 `presets/prompts/`。
-- **测试**：`test/profile.test.mjs`（27）、`test/profile-catalog.test.mjs`（6）、`test/profile-owner-discovery.test.mjs`（4）、`test/bundle.test.mjs`（5，单包三组件、`cordis:group`、`dsh.tools` 与引擎版本契约）。
+- **测试**：`test/profile.test.mjs`（27）、`test/profile-catalog.test.mjs`（6）、`test/profile-owner-discovery.test.mjs`（7）、`test/bundle.test.mjs`（7，单包三组件、`cordis:group`、`dsh.tools`、子路径 locale / icon 与引擎版本契约）；调优工具组件见下节与 `test/tune-*.test.mjs`。
+
+## 调优工具组件（local-tune）
+
+- **入口**：`exports["./tune"] → ./lib/tune/index.js`；在 `cordis.patch.yml` 的 `cordis:group` 中作为第三个子组件 `local-tune`（`inject: [tools, localModelsTuner]`），与运行时、精简层各自启停。`local-models` 运行时组件未启用时，`local-tune` 因注入缺失不会注册悬空工具。
+- **7 个 Agent 工具**：`local_model_status`、`local_model_diagnose`、`local_model_logs`、`local_model_history`、`local_model_tune`、`local_model_search`、`local_model_eval`。工具标题、用途与模型说明同时写在 `package.json` 的 `dsh.tools`（供白名单工具归属与中文名称展示）。
+- **调用链**：运行时通过 `ctx.provide('localModelsTuner', { list, diagnose, logs, history, preview, apply, search, evaluate, defaultModelsDir })` 暴露服务；`local-tune` 只做 schema、参数转发与中文渲染，不直接读写配置、不重复实现显存预算。`local_model_search` 只搜索不下载，结果附带 `preDownloadCheck` 与 `ask` 选项；`local_model_eval` 的候选批量试跑会真实起停模型，报告落盘 `<stateDir>/tune-eval.json`，结束后恢复原参数与原运行状态。
+- **展示元信息**：`lib/tune/icon.svg`（滑杆 = 调优）、`locale/tune/zh.json` / `en.json`，分别通过 `exports["./tune/icon"]` 与 `exports["./tune/locale/*.json"]` 暴露。
+- **详细文档**：工具参数范围、预设、可行性判定、调用示例与测试见 [`docs/local-tune.md`](../../docs/local-tune.md)。
 
 ## 引擎托管下载（P0-1 后端）
 
@@ -204,8 +223,8 @@ node scripts/seed-dev-state.mjs --apply
 - **自定义模型**：`validateModel` 新增可选 `profileId`（`vision-ocr` / `long-reason` / `text-code`）；`local-profile` 组件对静态 `DEFAULT_PROFILES` 未命中的 `local-native` 模型按 `config.json` 的 `profileId`（无则 `vision` / `thinking` 启发式，最后 `text-code`）解析，并应用该自定义模型自己的 `toolProfiles`。`client.js` 选中未知模型不再回退到 4B 的 whitelist 条目。
 - **磁盘管理 / 移入模型库**：`scanLibraryDisk({root, models})` 逐目录列出 GGUF / 分片 / mmproj / `model.json` / 其他文件与占用，判定已配置/孤儿（含损坏 `model.json`）并汇总 `totalBytes`、`orphanCount`、`orphanBytes`；`externalModels` 列出配置中 GGUF 不在模型库根目录内的模型。`adoptModelToLibrary(model, {destRoot, transfer})` 把外部模型（含分片原名与 mmproj）按 `auto|copy|link` 搬入 `models/<id>/`，重新解析校验并写 `model.json`（`source.kind='adopted'`），原子落位；返回 `cleanupSource()` 供配置保存成功后可选删除外部原文件。`removeLibraryOrphan(id, {models})` 重新盘点确认未被引用、拒绝符号链接/越界后再删除目录。
 - **运行性能历史**：`lib/run-history.js` `createRunHistory({filePath, limit=1000})` 落盘 `<stateDir>/run-history.json`，记录每次运行（启动参数快照、状态 `running|stopped|crashed|failed`、停止原因、起止时间与用时、显存峰值、请求数/TTFT/速度/token 汇总与最近 30 条请求明细）；同模型新运行会先收尾旧 `running`。`index.js` 通过 supervisor 生命周期事件（`started` / `stopped` / `crashed` / `start-failed`，`origin=probe` 与 `recordHistory=false` 忽略）写入，`adapter.stream()` 解析 llama-server 最终 `timings`（`predicted_per_second` 等）并在每次请求结束时通过 `recordRequest` 回传指标，同时异步按 PID 采样实测显存更新峰值。`state.runHistory` 与 `/api/dsh-local-models/run-history` 默认返回全部保留记录（最多 1000 条），`state.models[].inLibrary` 标记模型是否位于库内。
-- **调优与诊断服务（localModelsTuner）**：`lib/tuner.js` 定义三个预设（`low-vram` 省显存：q8_0 KV + Flash Attention + parallel 1、上下文≤8K、输出≤2048；`balanced` 均衡：同基础参数、上下文≤32K、输出≤4096；`long-context` 长上下文优先：同基础参数、上下文取当前空闲显存能容纳的最大档并按模型原生上下封顶、输出≤4096），并支持自定义 `params` 补丁（`contextWindow`/`maxTokens`/`kvType`/`flashAttention`/`parallel`/`ngl`/`fit`/`extraArgs`，以及 `cpuMoe`/`nCpuMoe`/`moeCacheMiB`/`moeCacheCpuShare`/`specType`/`specDraftModel`/`specDraftMax`/`specDraftMin`/`specDraftNgl`/`specDraftUbatch`/`specDraftCpuMoe`/`cacheRamMiB`/`ctxCheckpoints`，校验范围与格式，可与 `preset` 叠加且 `params` 覆盖预设）。`manager.tuneDiagnose({modelId})` 汇总当前模型/GPU/预算/实测曲线、由预算与日志/历史生成的中文诊断信号、最近运行与请求错误、日志尾部及错误/OOM 行；`manager.tuneLogs({modelId, bytes?, grep?, maxLines?})` 读取过滤日志并返回 OOM/错误探测；`manager.tuneHistory({modelId?, limit?})` 返回运行性能历史；`manager.tuneList` / `tunePreview({modelId, preset?, params?, contextWindow?, maxTokens?})` / `tuneApply({modelId, preset?, params?, contextWindow?, maxTokens?, dryRun?, start?})` 复用实时 GPU 探测 + 实测校准 + 实测曲线计算推荐上下文与预算；目标模型运行中时按「停止后回收自身占用」的口径估算空闲，`apply` 复用 `saveModel` 先停后存，`feasible=false` 拒绝写入；`start:true` 保存后调用 `start` 试启动并返回 `started/startError/runtime/startupLog`（失败保留配置）。`index.js` 通过 `ctx.provide('localModelsTuner', {list, diagnose, logs, history, preview, apply})` 暴露为 Cordis 服务，供同包 `local-tune` 组件的 5 个 Agent 工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`）注入调用。外部模型（`baseUrl`）不归插件调参：`tuneApply` 明确拒绝，`tuneDiagnose`/`tuneList` 标注 `external: true` 并提示由外部程序管理。
-- **UI 状态**：面板导入向导已接入（GGUF / Ollama 三步骤：选择 → 检查能力与上下文 → 导入），引擎下载弹窗也已接入；新增「模型库磁盘管理」卡片（目录清单、孤儿清理确认弹窗、外部模型移入弹窗含搬运方式与删源选项）与「运行性能历史记录」卡片（按时间列表 + 按参数分组对比）；跨盘大文件复制为异步流式复制，暂未暴露 job 进度（同盘硬链接是即时的）。
+- **调优与诊断服务（localModelsTuner）**：`lib/tuner.js` 定义三个预设（`low-vram` 省显存：q8_0 KV + Flash Attention + parallel 1、上下文≤8K、输出≤2048；`balanced` 均衡：同基础参数、上下文≤32K、输出≤4096；`long-context` 长上下文优先：同基础参数、上下文取当前空闲显存能容纳的最大档并按模型原生上下封顶、输出≤4096），并支持自定义 `params` 补丁（`contextWindow`/`maxTokens`/`kvType`/`flashAttention`/`parallel`/`ngl`/`fit`/`extraArgs`，以及 `cpuMoe`/`nCpuMoe`/`moeCacheMiB`/`moeCacheCpuShare`/`specType`/`specDraftModel`/`specDraftMax`/`specDraftMin`/`specDraftNgl`/`specDraftUbatch`/`specDraftCpuMoe`/`cacheRamMiB`/`ctxCheckpoints`，校验范围与格式，可与 `preset` 叠加且 `params` 覆盖预设）。`manager.tuneDiagnose({modelId})` 汇总当前模型/GPU/预算/实测曲线、由预算与日志/历史生成的中文诊断信号、最近运行与请求错误、日志尾部及错误/OOM 行；`manager.tuneLogs({modelId, bytes?, grep?, maxLines?})` 读取过滤日志并返回 OOM/错误探测；`manager.tuneHistory({modelId?, limit?})` 返回运行性能历史；`manager.tuneList` / `tunePreview({modelId, preset?, params?, contextWindow?, maxTokens?})` / `tuneApply({modelId, preset?, params?, contextWindow?, maxTokens?, dryRun?, start?})` 复用实时 GPU 探测 + 实测校准 + 实测曲线计算推荐上下文与预算；目标模型运行中时按「停止后回收自身占用」的口径估算空闲，`apply` 复用 `saveModel` 先停后存，`feasible=false` 拒绝写入；`start:true` 保存后调用 `start` 试启动并返回 `started/startError/runtime/startupLog`（失败保留配置）。`index.js` 通过 `ctx.provide('localModelsTuner', { list, diagnose, logs, history, preview, apply, search, evaluate, defaultModelsDir })` 暴露为 Cordis 服务，供同包 `local-tune` 组件的 7 个 Agent 工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune` / `local_model_search` / `local_model_eval`）注入调用。外部模型（`baseUrl`）不归插件调参：`tuneApply` 明确拒绝，`tuneDiagnose`/`tuneList` 标注 `external: true` 并提示由外部程序管理。
+- **UI 状态**：面板按一级页签「引擎 / 模型 / 模型库 / 历史」组织（模型页内再分「运行与上下文 / 工具权限」两个二级页签）；导入向导已接入（GGUF / Ollama 三步骤：选择 → 检查能力与上下文 → 导入），引擎下载弹窗也已接入；「模型库」页签是模型库磁盘管理卡片（目录清单、孤儿清理确认弹窗、外部模型移入弹窗含搬运方式与删源选项），「历史」页签是运行性能历史卡片（按时间列表 + 按参数分组对比）；跨盘大文件复制为异步流式复制，暂未暴露 job 进度（同盘硬链接是即时的）。
 
 ## 插件页 bridge
 
@@ -213,7 +232,7 @@ node scripts/seed-dev-state.mjs --apply
 
 | 路由 | 请求体 | 说明 |
 |---|---|---|
-| `/api/dsh-local-models/state` | `{}` | 配置 + 引擎 + 模型运行状态（含 `models[].inLibrary`）+ `whitelist`（默认值、清单、预设）+ `runHistory`（全部保留记录，最多 1000 条）+ `libraryDisk`（模型库磁盘盘点） |
+| `/api/dsh-local-models/state` | `{}` 或 `{force: true}` | 配置 + 引擎 + 模型运行状态（含 `models[].inLibrary`）+ `gpu` + `preset` + `whitelist`（默认值、清单、预设）+ `runHistory`（全部保留记录，最多 1000 条）+ `libraryDisk`（模型库磁盘盘点）+ `probeJob` / `importJob`；`force:true` 强制刷新 GPU/显存探测缓存 |
 | `/api/dsh-local-models/start` | `{id}` | 启动并等待就绪 |
 | `/api/dsh-local-models/stop` | `{id?}` | 停一个或全部 |
 | `/api/dsh-local-models/save-model` | `{model}` | 新增/覆盖模型卡 |
@@ -232,8 +251,9 @@ node scripts/seed-dev-state.mjs --apply
 | `/api/dsh-local-models/run-history-clear` | `{confirm: true, modelId?}` | 清空指定模型或全部运行历史；`confirm` 非 `true` 拒绝；返回 `{runs}` |
 | `/api/dsh-local-models/library-adopt-model` | `{id, transfer?: 'auto'\|'copy'\|'link', removeSource?: boolean}` | 停止并将外部配置模型移入模型库 `<id>/`，更新并保存配置；`removeSource: true` 时成功后删除外部原文件；返回 `{state, adopted}` |
 | `/api/dsh-local-models/library-remove-orphan` | `{id, confirm: true}` | 重新盘点确认未被模型配置引用后删除孤儿目录；`confirm` 非 `true` 拒绝；返回 `{state, removed}` |
+| `/api/dsh-local-models/plugin-icon` | `{package}` | 运行时读取已安装插件自己包内的 `icon` / `exports["./icon"]` 图片并返回 `{icon: dataURL}`；读不到或包名不合法返回 `{}`；只接受已安装插件包名，拒绝路径越界 |
 
-成功：`{ "ok": true, ... }`；业务错误：`{ "ok": false, "error": "..." }`。
+共 20 条路由，全部 `POST` JSON。成功：`{ "ok": true, ... }`；业务错误：`{ "ok": false, "error": "...", code?, params? }`。
 
 ## 故障排查
 
@@ -256,4 +276,4 @@ npm run verify
 node packages/dsh-local-models/test/verify.mjs
 ```
 
-覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期，以及引擎静态表/下载回退与续传/哈希校验/zip 安全校验/安装标记与清理/单任务 job 控制器（`engine.test.mjs` 13 项、`engine-manager.test.mjs` 5 项），以及模型库/GGUF/Ollama 导入、分片、硬链接/EXDEV 回退、空间检查、能力推导、库内删除与自定义模型白名单（`model-library.test.mjs` 10 项、`model-import.test.mjs` 2 项），模型库磁盘盘点/孤儿清理/外部模型移入（`model-library-disk.test.mjs` 6 项），一键实测选档/二分收敛（`context-probe.test.mjs` 9 项）、job 编排与 `defaultProbe` 判据/`envWarning` 环境低空闲提示（`probe-manager.test.mjs` 12 项）、实测曲线拟合与预测（`probe-results.test.mjs` 12 项），运行历史聚合/持久化/峰值/截断（`run-history.test.mjs` 7 项）、supervisor 生命周期事件（`supervisor-lifecycle.test.mjs` 4 项）、适配器性能埋点（`adapter-metrics.test.mjs` 4 项），以及调优预设/自定义参数/诊断日志与运行历史/试启动（`tuner.test.mjs` 9 项）。测试只使用临时目录与随机回环端口，不启动真实模型。
+覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期，以及引擎静态表/下载回退与续传/哈希校验/zip 安全校验/安装标记与清理/单任务 job 控制器（`engine.test.mjs` 13 项、`engine-manager.test.mjs` 5 项），以及模型库/GGUF/Ollama 导入、分片、硬链接/EXDEV 回退、空间检查、能力推导、库内删除与自定义模型白名单（`model-library.test.mjs` 10 项、`model-import.test.mjs` 2 项），模型库磁盘盘点/孤儿清理/外部模型移入（`model-library-disk.test.mjs` 6 项），一键实测选档/二分收敛（`context-probe.test.mjs` 9 项）、job 编排与 `defaultProbe` 判据/`envWarning` 环境低空闲提示（`probe-manager.test.mjs` 12 项）、实测曲线拟合与预测（`probe-results.test.mjs` 12 项），运行历史聚合/持久化/峰值/截断（`run-history.test.mjs` 7 项）、supervisor 生命周期事件（`supervisor-lifecycle.test.mjs` 4 项）、适配器性能埋点（`adapter-metrics.test.mjs` 4 项），以及调优预设/自定义参数/诊断日志与运行历史/试启动（`tuner.test.mjs` 10 项）、调优工具 schema 与转发（`tune-tool.test.mjs` 5 项）、工具发现与评测（`tune-discovery.test.mjs` 1 项、`tune-eval.test.mjs` 1 项、`tune-integration.test.mjs` 1 项）。当前共 38 个测试文件 / 377 例，只使用临时目录与随机回环端口，不启动真实模型。

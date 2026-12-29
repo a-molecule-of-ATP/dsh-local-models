@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700" role="img" aria-labelledby="title desc">
+  <title id="title">本地模型请求与调优链路</title>
+  <desc id="desc">一次对话请求依次经过精简层预处理、local-native 适配器、托管 llama-server 或外部 baseUrl，再翻译为 DSH StreamChunk 并写入运行历史；Agent 通过 localModelsTuner 服务完成诊断与调优。</desc>
+  <defs>
+    <style>
+      .bg { fill: #0d1424; }
+      .card { fill: #142036; stroke: #2a3d5c; stroke-width: 1.5; }
+      .step { fill: #182742; stroke: #31486b; stroke-width: 1.2; }
+      .chip { fill: #101c31; stroke: #2d4466; stroke-width: 1; }
+      .t { fill: #e8eef8; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; }
+      .muted { fill: #9db0c9; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; }
+      .accent { fill: #7cb0ff; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; }
+      .green { fill: #6fe0b0; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; }
+      .amber { fill: #ffd27a; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; }
+      .line { stroke: #6f96c8; stroke-width: 1.8; fill: none; marker-end: url(#arrow); }
+      .line-dash { stroke: #7f9cc0; stroke-width: 1.5; fill: none; stroke-dasharray: 6 5; marker-end: url(#arrow); }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#7fa7d8"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1200" height="700" rx="18"/>
+  <text class="t" x="36" y="48" font-size="27" font-weight="700">一次对话请求与 Agent 调优链路</text>
+  <text class="muted" x="36" y="76" font-size="14">上：对话请求（main 路径）　　下：Agent 经 localModelsTuner 服务进行只读诊断与参数调优</text>
+
+  <!-- row 1: steps -->
+  <rect class="step" x="36" y="110" width="200" height="150" rx="12"/>
+  <text class="accent" x="56" y="140" font-size="13" font-weight="700">① DSH 会话</text>
+  <text class="t" x="56" y="166" font-size="12.5">用户选择模型</text>
+  <text class="muted" x="56" y="188" font-size="12">provider：local-native</text>
+  <text class="muted" x="56" y="208" font-size="12">model：配置中的模型 id</text>
+  <text class="muted" x="56" y="228" font-size="12">首条消息可自动拉起模型</text>
+
+  <path class="line" d="M236 185 L 274 185"/>
+
+  <rect class="step" x="280" y="110" width="248" height="150" rx="12"/>
+  <text class="accent" x="300" y="140" font-size="13" font-weight="700">② local-profile 预处理</text>
+  <text class="t" x="300" y="166" font-size="12.5">agent/pre-step</text>
+  <text class="muted" x="300" y="186" font-size="11.5">过滤 skill-catalog 与 agent-instructions</text>
+  <text class="t" x="300" y="210" font-size="12.5">system-prompt/assemble</text>
+  <text class="muted" x="300" y="230" font-size="11.5">只保留白名单工具 / 说明段</text>
+  <text class="muted" x="300" y="248" font-size="11.5">∩ toolStep.declarations，其余置空撤回</text>
+
+  <path class="line" d="M528 185 L 566 185"/>
+
+  <rect class="step" x="572" y="110" width="248" height="150" rx="12"/>
+  <text class="accent" x="592" y="140" font-size="13" font-weight="700">③ local-native 适配器</text>
+  <text class="t" x="592" y="166" font-size="12.5">resolveModel：contextWindow /</text>
+  <text class="t" x="592" y="184" font-size="12.5">maxTokens / 思考档位</text>
+  <text class="muted" x="592" y="208" font-size="11.5">图片经 image-transcode 预处理</text>
+  <text class="muted" x="592" y="230" font-size="11.5">托管模型：POST 127.0.0.1:随机端口</text>
+  <text class="muted" x="592" y="248" font-size="11.5">外部模型：POST ${baseUrl}/v1</text>
+
+  <path class="line" d="M820 185 L 858 185"/>
+
+  <rect class="step" x="864" y="110" width="300" height="150" rx="12"/>
+  <text class="accent" x="884" y="140" font-size="13" font-weight="700">④ llama-server / 外部服务</text>
+  <text class="t" x="884" y="166" font-size="12.5">托管：supervisor 启动进程</text>
+  <text class="muted" x="884" y="186" font-size="11.5">-m / -c / -ngl / -fa / -ctk / -ctv / -np</text>
+  <text class="t" x="884" y="210" font-size="12.5">OpenAI 兼容 SSE 流式响应</text>
+  <text class="muted" x="884" y="230" font-size="11.5">文本 / reasoning / tool_calls / usage</text>
+  <text class="muted" x="884" y="248" font-size="11.5">外部模型不校验显存、不写运行历史</text>
+
+  <!-- return arrow -->
+  <path class="line-dash" d="M1014 260 C 1014 318, 840 318, 706 292"/>
+  <text class="muted" x="690" y="338" font-size="11.5" text-anchor="middle">SSE → DSH StreamChunk（文本 / 思考 / 工具调用 / usage）</text>
+  <path class="line-dash" d="M706 292 C 470 306, 180 300, 136 266"/>
+
+  <!-- row 2: agent tuner loop -->
+  <rect class="card" x="36" y="356" width="1128" height="304" rx="16"/>
+  <text class="t" x="58" y="388" font-size="15" font-weight="650">Agent 只读诊断 → 调参 → 试启动 → 评测闭环</text>
+  <text class="muted" x="402" y="388" font-size="12">local-tune 组件（7 个工具）注入 localModelsTuner；与面板、对话共用同一 manager</text>
+
+  <rect class="chip" x="58" y="412" width="154" height="96" rx="11"/>
+  <text class="accent" x="135" y="440" font-size="12.5" text-anchor="middle" font-weight="700">local_model_status</text>
+  <text class="muted" x="135" y="462" font-size="11.5" text-anchor="middle">模型 / 参数 / 显存预算</text>
+  <text class="muted" x="135" y="482" font-size="11.5" text-anchor="middle">只读</text>
+
+  <path class="line" d="M212 460 L 246 460"/>
+
+  <rect class="chip" x="252" y="412" width="170" height="96" rx="11"/>
+  <text class="accent" x="337" y="440" font-size="12.5" text-anchor="middle" font-weight="700">local_model_diagnose</text>
+  <text class="muted" x="337" y="462" font-size="11.5" text-anchor="middle">诊断信号 + 运行历史</text>
+  <text class="muted" x="337" y="482" font-size="11.5" text-anchor="middle">+ 日志尾部（只读）</text>
+
+  <path class="line" d="M422 460 L 456 460"/>
+
+  <rect class="chip" x="462" y="412" width="188" height="96" rx="11"/>
+  <text class="accent" x="556" y="440" font-size="12.5" text-anchor="middle" font-weight="700">local_model_tune</text>
+  <text class="muted" x="556" y="462" font-size="11.5" text-anchor="middle">预览 / 应用 preset 或 params</text>
+  <text class="muted" x="556" y="482" font-size="11.5" text-anchor="middle">start:true 试启动，feasible 校验</text>
+
+  <path class="line" d="M650 460 L 684 460"/>
+
+  <rect class="chip" x="690" y="412" width="204" height="96" rx="11"/>
+  <text class="accent" x="792" y="440" font-size="12.5" text-anchor="middle" font-weight="700">local_model_eval</text>
+  <text class="muted" x="792" y="462" font-size="11.5" text-anchor="middle">候选批量试跑、排序推荐</text>
+  <text class="muted" x="792" y="482" font-size="11.5" text-anchor="middle">报告 → &lt;stateDir&gt;/tune-eval.json</text>
+
+  <rect class="chip" x="912" y="412" width="230" height="96" rx="11"/>
+  <text class="green" x="1027" y="440" font-size="12.5" text-anchor="middle" font-weight="700">辅助工具</text>
+  <text class="muted" x="1027" y="462" font-size="11.5" text-anchor="middle">logs / history：日志与运行记录</text>
+  <text class="muted" x="1027" y="482" font-size="11.5" text-anchor="middle">search：在线搜索（不下载）</text>
+
+  <!-- arrows to service -->
+  <path class="line-dash" d="M337 508 C 337 548, 500 548, 550 532"/>
+  <path class="line-dash" d="M556 508 L 556 532"/>
+
+  <rect class="card" x="300" y="540" width="560" height="92" rx="12"/>
+  <text class="t" x="580" y="572" font-size="14" text-anchor="middle" font-weight="650">localModelsTuner Cordis 服务（local-models 运行时提供）</text>
+  <text class="muted" x="580" y="594" font-size="12" text-anchor="middle">list · diagnose · logs · history · preview · apply · search · evaluate · defaultModelsDir</text>
+  <text class="muted" x="580" y="614" font-size="11.5" text-anchor="middle">复用实时 GPU 探测 / 实测校准 / 实测曲线 / 预算与显存校验</text>
+
+  <path class="line" d="M58 618 C 180 618, 220 596, 296 590"/>
+</svg>

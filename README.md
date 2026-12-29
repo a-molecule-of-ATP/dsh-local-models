@@ -5,13 +5,14 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-30）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）、`local-profile`（精简层）与 `local-tune`（调优工具）三个可独立启停的组件；原独立包 `dsh-local-profile` 与 `dsh-local-tune` 均已并入本包并删除。`local-tune` 提供 7 个按用途拆分的 Agent 工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune` / `local_model_search` / `local_model_eval`），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 38/38 测试文件（375 例）通过。**
+> **当前状态（2026-12-30）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）、`local-profile`（精简层）与 `local-tune`（调优工具）三个可独立启停的组件；原独立包 `dsh-local-profile` 与 `dsh-local-tune` 均已并入本包并删除。`local-tune` 提供 7 个按用途拆分的 Agent 工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune` / `local_model_search` / `local_model_eval`），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 38/38 测试文件（377 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）；
 > 全部文档的职责边界、阅读顺序与同步约定见 [`docs/README.md`](docs/README.md)（文档索引）。
 
 **目录**
 
+- [快速开始](#快速开始)
 - [单包三组件](#单包三组件)
 - [仓库结构](#仓库结构)
 - [当前能力](#当前能力)
@@ -21,6 +22,16 @@
 - [贡献](#贡献)
 - [许可证](#许可证)
 - [文档索引](docs/README.md)
+
+## 快速开始
+
+![三步上手 dsh-local-models](docs/assets/quick-start.svg)
+
+1. **链接插件包**：`node scripts/link-dev.mjs --apply` → 在 profile 目录执行 `pnpm install` → 重启 DSH。
+2. **配置引擎与模型**：插件页「本地模型」→「引擎」页填写 `llama-server` 路径或使用托管下载；「模型」页编辑现有模型，或使用导入向导导入本机 GGUF / Ollama。
+3. **启动并对话**：在「模型」页核对上下文与显存预算并点「启动」；需要限制模型可用能力时切到「工具权限」保存白名单；在对话中选择「本地模型（llama.cpp）」下的模型发消息。
+
+> 首次开发可再执行 `node scripts/seed-dev-state.mjs --apply` 生成示例配置；完整步骤见「安装 / 开发步骤」，架构与请求链路见 [docs/README.md](docs/README.md)。
 
 ## 单包三组件
 
@@ -33,6 +44,13 @@
 | 调优工具 | `local-tune` | `dsh-local-models/tune`（`lib/tune/index.js`） | 通过 `inject: ['tools', 'localModelsTuner']` 注入本包提供的 Cordis 服务，按用途注册 7 个 Agent 工具 |
 
 > 2026-12-28 起原先独立的 `dsh-local-profile` 包并入本包（`exports["./profile"]` 子路径入口）；2026-12-30 起原先独立的 `dsh-local-tune` 包并入本包（`exports["./tune"]` 子路径入口）。两个旧包均不再单独安装。
+
+**组件展示元信息（图标与中英文文案）**：三个组件共用一张插件卡，但 DSH 对子路径组件不会回退读取包根 `package.json`，因此每个子路径组件都独立导出图标与 locale：
+
+- 图标（本仓库自绘 SVG，不复制任何第三方图标）：`./icon` → `icon.svg`（模型面板）、`./profile/icon` → `lib/profile/icon.svg`（漏斗 = 精简）、`./tune/icon` → `lib/tune/icon.svg`（滑杆 = 调优）。
+- 文案：包根 `locale/zh.json` / `locale/en.json`；组件行读取 `locale/profile/{zh,en}.json` 与 `locale/tune/{zh,en}.json`，分别经 `exports["./profile/locale/*.json"]`、`exports["./tune/locale/*.json"]` 暴露。
+
+![单包三组件架构](docs/assets/architecture.svg)
 
 **调优工具组件 `local-tune`**：
 注入本包提供的 Cordis 服务并按用途注册 7 个 Agent 工具：
@@ -54,21 +72,22 @@ dsh-local-models/
 │  │  │                            context-probe.js（一键实测选档与二分收敛）/ probe-manager.js（逐档真机起停 job 控制器）/
 │  │  │                            probe-results.js（实测显存曲线拟合与预测，落盘 probe-results.json）/
 │  │  │                            run-history.js（运行性能历史：启动参数/请求聚合/显存峰值，落盘 run-history.json）/
-│  │  │                            tuner.js（预设定义 + 自定义 params 校验、预算重算；manager 提供 tuneDiagnose/tuneLogs/tuneHistory/tuneList/tunePreview/tuneApply）/
+│  │  │                            tuner.js（预设定义 + 自定义 params 校验、预算重算；manager 提供 tuneDiagnose/tuneLogs/tuneHistory/tuneList/tunePreview/tuneApply/tuneEvaluate）/ tune-eval.js（评测候选聚合与排序）/
 │  │  │                            model-inspect.js（GGUF 检视：根目录/分片/mmproj 探测）/ model-import.js（Ollama 清单扫描、硬链接/复制、入库与移入模型库）/
 │  │  │                            model-search.js（ModelScope/HuggingFace 在线搜索与文件列表解析）/
 │  │  │                            model-library.js（模型库门面、目录管理、磁盘占用盘点/孤儿清理）/ engine-*.js（引擎托管下载安装）
 │  │  ├─ lib/profile/              精简层组件（`exports["./profile"]`）：index.js（apply 装配、工具集/说明段白名单与消息过滤）/
-│  │  │                            collector.js（采集、映射、默认配置与白名单选择）/ owner-discovery.js（从已安装插件源码 name 声明发现工具归属，缓存 owner-cache.json）
+│  │  │                            collector.js（采集、映射、默认配置与白名单选择）/ owner-discovery.js（发现工具归属与插件图标，缓存 owner-cache.json）/ icon.svg
+│  │  ├─ lib/tune/                 调优工具组件（`exports["./tune"]`）：index.js（7 个工具 schema、转发 localModelsTuner、中文渲染）/ icon.svg
 │  │  ├─ presets/                  精简层参考模板（profiles.default.yml + prompts/）
 │  │  ├─ client.js                 浏览器端「本地模型」标签页（**生成产物**，源在仓库根 client-src/dsh-local-models/）
 │  │  ├─ client.dev.html           旧静态预览壳（已改为迁移提示页，指向 docs/ui-preview-horizontal.html）
-│  │  ├─ locale/                   zh.json / en.json（插件清单标题与描述）
+│  │  ├─ icon.svg                  插件卡 / local-models 组件图标（64×64，自绘 SVG）
+│  │  ├─ locale/                   包根 zh.json / en.json，以及子组件 locale/profile/*.json、locale/tune/*.json
 │  │  ├─ test/                     verify.mjs + *.test.mjs（运行时 + 精简层 + 调优工具全部测试；假 llama-server，不碰真实模型/端口/profile）
 │  │  ├─ node_modules/             vendored 依赖（@deepseek-ai/*、sharp 及 @img/* 等，需提交，见下文）
-│  │  ├─ lib/tune/                 调优工具组件（`exports["./tune"]`）：index.js（7 个工具 schema、转发 localModelsTuner、中文渲染）
 │  │  ├─ cordis.patch.yml          `cordis:group` 聚合 local-models、local-profile 与 local-tune 三个组件
-│  │  └─ README.md                 插件说明（设置页、精简层、bridge 路由、配置字段、启动参数、排障）
+│  │  └─ README.md                 插件说明（设置页、精简层、调优工具、bridge 路由、配置字段、启动参数、排障）
 ├─ client-src/dsh-local-models/    前端源码（按职责拆分的片段，manifest.json 定序；不进 npm 包）
 ├─ scripts/
 │  ├─ build-client.mjs             按 manifest 把 client-src 拼成 client.js（--check / --watch）
@@ -79,6 +98,8 @@ dsh-local-models/
 ├─ dist/                           发布产物（*.tgz + SHA256SUMS，已 gitignore）
 ├─ docs/
 │  ├─ README.md                    文档索引（各文档职责、阅读顺序、同步约定与当前快照）
+│  ├─ assets/                      文档 SVG 图（architecture / request-flow / quick-start）
+│  ├─ local-tune.md                调优工具组件与 7 个 Agent 工具说明
 │  ├─ archive/                     历史文档（Phase 1 契约与报告，只读）
 │  ├─ ui-preview-horizontal.html   2026-12-29 面板视觉基准（静态 HTML，含运行中示例切换/实测控件/上下文滑轨）
 │  └─ ui-preview-v2.html / ui-preview-v3.html  早期界面视觉稿
@@ -92,11 +113,13 @@ dsh-local-models/
 ## 当前能力
 
 - **插件页「本地模型」标签**：在 DSH 的「插件」页新增「本地模型」标签（`plugins.tab` 槽位，order 30）。
-  页头与引擎状态卡（实时 GPU 空闲值）、引擎与自动启动设置、全局空闲卸载；**横向模型条**（三张模型小卡）点击切换下方详情与白名单；
-  详情卡包含显存预算条与建议、上下文 `-c`、可展开的高级模型设置、启动/停止/删除。
-  下半部分是**勾选式白名单**：「允许的工具」「保留的说明段」两张卡，清单来自运行时采集的 `catalog.json`，
-  按来源分组（原生 / 各第三方插件）、组头三态复选框、折叠、搜索、只看已勾选、按用途预设与用户自定义预设（保存 / 改名 / 删除，存 `config.json`）。
-  面板已提供**导入向导**（本机 GGUF 与 mmproj、扫描本机 Ollama；步骤为选择 → 检查能力与上下文 → 导入）和**引擎下载弹窗**（选择后端、确认下载、进度 / 取消 / 重试、sha256 校验与错误码提示）；暂不提供从在线模型仓库直接下载模型的入口。
+  面板按两级页签组织：一级为 **引擎 / 模型 / 模型库 / 历史**（下划线样式、宽度收缩为内容宽度，默认落在「模型」；切换只切 `hidden` 显隐、卡片保持挂载，不丢草稿）；「模型」页内再分 **运行与上下文 / 工具权限** 两个二级页签：
+  - **运行与上下文**：「横向模型条」（每个已配置模型一张小卡，点击切换）→ 选中模型详情（显存预算条与建议、上下文 `-c`、可展开的高级模型设置、启动 / 停止 / 删除）→ 本地模型 preset 卡（注册状态与自动切换说明）。
+  - **工具权限**：**勾选式白名单**「允许的工具」「保留的说明段」两张卡与底部保存操作条。清单来自运行时采集的 `catalog.json`，按来源分组（原生 / 各第三方插件）、组头三态复选框、折叠、搜索、只看已勾选、按用途预设与用户自定义预设（保存 / 改名 / 删除，存 `config.json`）；工具网格按容器宽度 1 / 2 / 3 列自适应，长工具名不会撑出横向滚动。
+  - **引擎**：引擎状态卡（实时 GPU 空闲值、托管引擎列表与「使用此引擎」、下载引擎弹窗）以及引擎路径、自动启动、预热引擎、全局空闲卸载设置（加载中 / 空态 / 错误提示条仍常驻页头下方）。
+  - **模型库**：模型库磁盘管理卡片（目录盘点、孤儿清理确认、外部模型移入）。
+  - **历史**：运行性能历史卡片（时间列表 + 按参数分组对比）。
+  面板还提供**导入向导**（本机 GGUF 与 mmproj、扫描本机 Ollama；步骤为选择 → 检查能力与上下文 → 导入）和**引擎下载弹窗**（选择后端、确认下载、进度 / 取消 / 重试、sha256 校验与错误码提示）；暂不提供从在线模型仓库直接下载模型的入口。
 - **显存预算**：停着的模型按当前实时空闲显存估算（`basisFreeMiB = liveFreeMiB = 实时空闲`；显存预算允许时可同时驻留多个托管模型，启动新模型前按此刻剩余空闲校验，放不下才拒绝并保留旧模型；运行中模型占用已在实时空闲里扣除、不再加回估算占用）；配置 `baseUrl` 的外部进程模型不做显存预算校验；
   运行中的当前模型按 PID 实测显存展示显存使用情况（权重 / KV / 计算与运行 / 其他占用 / 空闲），可重启容纳的推荐档按「实时空闲 + 本模型实测占用」估算。
   引擎卡仍显示实时空闲。`budget` 同时返回 `basisFreeMiB` / `liveFreeMiB`。
@@ -107,28 +130,29 @@ dsh-local-models/
   实测中 `state.probeJob` 为 `probing` 快照（`tested/total/bestContext/currentContext`），`done` 时可带 `envWarning`
   （失败档测速没过线且起服瞬间空闲显存低于外推需求时，提示疑似其他程序占显存，关掉后重测）。
 - **引擎 / 模型库**：状态目录为 `DSH_LOCAL_MODELS_STATE_DIR`，否则 `${DSH_HOME:-~/.dsh}/local-models`；导入的模型存 `<stateDir>/models/<id>/`（`model.gguf` 或分片原名、可选 `mmproj.gguf`、`model.json`），同盘默认硬链接、跨盘回退复制并检查剩余空间；支持本机 GGUF（含 `-00001-of-0000N` 分片）与扫描本机 Ollama（不启动 Ollama、不调用其 API）。
-  配置文件 `<stateDir>/config.json` 保存 `enginePath`、`idleMinutes`、`autoStartOnRequest`、`models[]`（含可选 `profileId`）、`toolProfiles`、`toolPresets`、`sectionPresets`。
+  配置文件 `<stateDir>/config.json` 保存 `enginePath`、`idleMinutes`、`autoStartOnRequest`、`prewarmEngine`、`models[]`（含可选 `profileId`）、`toolProfiles`、`toolPresets`、`sectionPresets`。
   修改经插件写入（整文件原子替换），也可手改或用 `scripts/seed-dev-state.mjs` 生成。
 - **模型库磁盘管理**：面板新增「模型库磁盘管理」卡片，按目录盘点 `<stateDir>/models/` 的 GGUF / 分片 / mmproj / `model.json` 与其他文件、
   总占用、已配置目录、孤儿目录（未被任何模型配置引用，含损坏/缺失 `model.json` 的中断导入目录）；孤儿目录可在二次确认弹窗后删除（后端会重新盘点确认未被引用、拒绝符号链接/越界）。
   未入库的外部模型可在弹窗选择搬运方式（`auto` 硬链接优先 / `copy` / `link`）移入 `models/<id>/`，配置路径自动更新、id 保持不变；可选“成功后删除外部原文件”（默认关闭并提示不可恢复）。
   删除模型时，若模型位于库内（或后端 `inLibrary` 标记为 true），确认弹窗可勾选同时删除库内文件；外部 GGUF 永不删除。
-- **运行性能历史**：每次启动（`manual` / `request` 触发，上下文探测不记录）到停止/异常退出/启动失败记录一条：
+- **运行性能历史**：每次启动（`manual` / `request` 触发，调优试启动与评测也按 `manual` 记入；上下文探测不记录）到停止/异常退出/启动失败记录一条：
   启动参数快照（`contextWindow` / `maxTokens` / `kvType` / `parallel` / `flashAttention` / `fit` / `ngl` / `vision` / `extraArgs`）、
   上下文档位、请求数、TTFT（最近/平均）、生成速度 tokens/s（优先 llama-server 响应 `timings.predicted_per_second`，否则按首字后耗时估算）、显存峰值（校准值与请求结束按 PID 实测取最大）、输入/输出 tokens、用时、停止原因与异常退出原因；
   按时间倒序展示全部保留记录（磁盘最多保留 1000 条），并按参数组合分组对比平均速度、平均 TTFT、显存峰值与最近运行。落盘 `<stateDir>/run-history.json`（临时文件 + 原子替换，损坏文件容错为空）。
 - **Agent 工具（`local-tune` 组件）**：按用途拆成 7 个专注工具，避免单工具堆多个 action：
   - `local_model_status`（状态总览）、`local_model_diagnose`（诊断信号 + 最近运行 + 日志尾部）、`local_model_logs`（读取/过滤日志尾部并探测 OOM）、`local_model_history`（运行性能历史）、`local_model_tune`（不传 `preset`/`params` 时对比三个预设；传 `preset` 和/或 `params` + `dryRun:true` 只预览；正式调用保存配置并按需 `start:true` 试启动，失败返回 `startError` 与启动日志尾部且保留已保存配置，便于再诊断调参）。
+  - `local_model_search`（只搜索不下载：搜索 ModelScope / HuggingFace，结果附带 `destination`、`preDownloadCheck` 与 `ask` 选项，要求 Agent 先检查现有下载器或询问用户）；`local_model_eval`（候选批量试跑并排序推荐，报告落盘 `<stateDir>/tune-eval.json`，结束后恢复原参数与原运行状态）。
   - `params` 可调 `contextWindow`（2048–1048576）、`maxTokens`（256–32768）、`kvType`（`q8_0`/`f16`）、`flashAttention`（`on`/`off`/`auto`）、`parallel`（1–8）、`ngl`（0–999）、`fit`（boolean）、`extraArgs`（`--` 开头的字符串数组，≤32 项），以及一等语义化高级参数：MoE 专家放置/缓存（`cpuMoe` / `nCpuMoe` / `moeCacheMiB` / `moeCacheCpuShare`）、投机解码 MTP/DFlash/DSpark/ngram（`specType` / `specDraftModel` / `specDraftMax` / `specDraftMin` / `specDraftNgl` / `specDraftUbatch` / `specDraftCpuMoe`）、主机提示缓存（`cacheRamMiB` / `ctxCheckpoints`）；可同时传 `preset` + `params`（`params` 覆盖预设）。
   - 预设——`low-vram` 省显存（`kv q8_0` + FA on + parallel 1，上下文≤8K、输出≤2048）、`balanced` 均衡（同基础参数，上下文≤32K、输出≤4096）、`long-context` 长上下文优先（同基础参数，上下文取可容纳最大档、原生未知时最多 262144，输出≤4096），保留 `ngl` / `fit` / `extraArgs` / `thinking` / `vision` / `mmproj`。
-  - 预算复用实时 GPU 探测 + 实测校准 + 实测曲线；目标模型运行中时按“停止后回收自身占用”的口径估算空闲。`dsh-local-models` 通过 `ctx.provide('localModelsTuner', { list, diagnose, logs, history, preview, apply })` 暴露服务，`local-tune` 组件注入该服务后注册工具（本地模型运行时组件未启用或服务方法不全时不会注册）。详见 [`docs/local-tune.md`](docs/local-tune.md)。
+  - 预算复用实时 GPU 探测 + 实测校准 + 实测曲线；目标模型运行中时按“停止后回收自身占用”的口径估算空闲。`local-models` 运行时组件通过 `ctx.provide('localModelsTuner', { list, diagnose, logs, history, preview, apply, search, evaluate, defaultModelsDir })` 暴露服务，`local-tune` 组件注入后注册 7 个工具（本地模型运行时组件未启用或服务方法不全时不会注册悬空工具）。详见 [`docs/local-tune.md`](docs/local-tune.md)。
 - **启动 / 停止**：每个模型用随机空闲端口在 `127.0.0.1` 拉起 `llama-server`，带 `-m`、`-c`（上下文）、
   `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -np 1 --jinja --no-webui --metrics`，有 `mmproj` 时加 `--mmproj`；
   启动后轮询 `/v1/models` 直到就绪（最多 120 秒）。支持手动停止、按空闲分钟数自动卸载、插件卸载时停掉全部进程。
 - **适配器 `local-native`**（显示名「本地模型（llama.cpp）」）：把模型登记进 DSH 模型列表，支持流式文本、
   思考模式（`toggle` / `always` / `none`）、工具调用、图片输入（`vision` 且带 mmproj 的模型）、
   `contextWindow` 与 `maxTokens`。开启「首条消息自动启动」时，对未启动的模型发消息会自动拉起引擎。
-- **HTTP bridge**：`/api/dsh-local-models/{state,start,stop,save-model,delete-model,save-settings,engine-install,engine-cancel,models-scan-ollama,models-inspect,models-import,models-import-cancel,models-probe,models-probe-cancel,log-tail,run-history,run-history-clear,library-adopt-model,library-remove-orphan}`，
+- **HTTP bridge**：`/api/dsh-local-models/{state,start,stop,save-model,delete-model,save-settings,engine-install,engine-cancel,models-scan-ollama,models-inspect,models-import,models-import-cancel,models-probe,models-probe-cancel,log-tail,run-history,run-history-clear,library-adopt-model,library-remove-orphan,plugin-icon}`（共 20 条），
   供「本地模型」标签页读写；只接受本机回环请求，全部 `POST` + JSON。路由表见
   [`packages/dsh-local-models/README.md`](packages/dsh-local-models/README.md)。
 - **精简层组件 `local-profile`**（`dsh-local-models/profile`，原 `dsh-local-profile` 包）：按模型写 `tools.restrict({ allow })` 白名单；`system-prompt/assemble` 用
