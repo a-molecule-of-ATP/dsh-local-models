@@ -5,7 +5,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-29）：单包双组件——`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。`npm run verify` 26/26 测试文件（308 例）通过。**
+> **当前状态（2026-12-29）：单包双组件——`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。`npm run verify` 26/26 测试文件（309 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)。
 

@@ -84,6 +84,19 @@ async function stopWithGpuSettle(sup, id) {
   await settleGpuAfterStop(baseline)
 }
 
+// 读取 GGUF 元数据里的原生上下文长度（仅用于界面标注/实测选档，不影响配置）。
+function readNativeContextCaps(model) {
+  try {
+    if (typeof model.gguf !== 'string' || model.gguf.trim().length === 0) return null
+    if (!fs.existsSync(model.gguf)) return null
+    const meta = readGgufMetadata(model.gguf)
+    const value = Number(meta?.contextLength)
+    return { nativeContextLength: Number.isFinite(value) && value > 0 ? Math.trunc(value) : null }
+  } catch {
+    return null
+  }
+}
+
 // 实测曲线覆盖：若该模型有一键实测固化成果，用「曲线 + 当前实时空闲」预测推荐最大档，
 // 使面板推荐随显存变化自动重算、无需重测；无成果则返回空对象，预算完全走原有静态估算。
 export function probeBudgetOverlay(model, probeResults, caps, basis, base) {
@@ -387,12 +400,25 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       await stopOtherModels(supervisor, id)
       if (stoppingOthers) await settleGpuAfterStop(baseline)
       else invalidateGpuCache()
+      // 启动前预算校验必须与面板同口径：静态估算 + 实测曲线覆盖（probeBudgetOverlay）。
+      // 只做静态估算会出现「面板显示可容纳 7241 / 空闲 7899，点启动却报预计需要 8580 无法启动」的自相矛盾。
+      const evaluateStartBudget = async () => {
+        const gpuNow = await detectGpu({ force: true })
+        const basisNow = budgetBasis(gpuNow)
+        const base = estimateModelVram(model, gpuNow, { calibration })
+        return {
+          ...base,
+          ...probeBudgetOverlay(model, probeResults, caps, basisNow, base),
+        }
+      }
       const calibration = readCalibration()
-      let estimate = estimateModelVram(model, await detectGpu({ force: true }), { calibration })
+      const probeResults = readProbeResults ? readProbeResults() : {}
+      const caps = readNativeContextCaps(model)
+      let estimate = await evaluateStartBudget()
       if (estimate.fits === false) {
         // 进程退出后显存释放可能有短暂延迟，等 400ms 再强制重探测一次。
         await new Promise((resolve) => setTimeout(resolve, 400))
-        estimate = estimateModelVram(model, await detectGpu({ force: true }), { calibration })
+        estimate = await evaluateStartBudget()
       }
       if (estimate.fits === false) {
         throw localModelsError(ERROR_CODES.VRAM_INSUFFICIENT, {

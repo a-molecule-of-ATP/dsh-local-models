@@ -2589,9 +2589,14 @@ test('显存实时性：聚焦/可见/手动刷新强制重探测并防抖；前
   assert.ok(serverSource.includes('ERROR_CODES.MMPROJ_MISSING'))
   // 启动前必须先停旧模型，再按停完后的实时空闲显存校验，避免运行中模型占用被算两份
   assert.ok(
-    serverSource.indexOf('await stopOtherModels(id)') < serverSource.indexOf('estimateModelVram(model, await detectGpu({ force: true })'),
+    serverSource.indexOf('await stopOtherModels(id)') < serverSource.indexOf('const evaluateStartBudget = async () =>'),
     'start() 先停旧模型再实时探测校验',
   )
+  assert.ok(
+    serverSource.indexOf('const evaluateStartBudget = async () =>') < serverSource.indexOf('await evaluateStartBudget()'),
+    'start() 预算校验复用与面板同口径的评估（静态估算 + 实测曲线覆盖）',
+  )
+  assert.match(serverSource, /estimateModelVram\(model, gpuNow, \{ calibration \}\)[\s\S]{0,200}probeBudgetOverlay\(model, probeResults, caps, basisNow, base\)/, '启动校验应用实测曲线覆盖，避免面板可容纳却启动报不足')
   assert.equal(serverSource.includes('idleFreeMiB'), false, '不再把运行中模型估算占用加回空闲')
   // 模型启停后必须清 GPU 探测缓存并等显存释放再重探，否则「已停止」状态仍读到运行时的旧低空闲
   assert.ok(serverSource.includes('invalidateGpuCache()'), '启停后清 GPU 5 秒缓存')
@@ -3338,4 +3343,48 @@ test('空闲极低时：当前 24K 仍留在滑轨档位内不被标自定义，
   assert.equal(textOf(detail()).includes('应用建议上下文'), false, '连 4K 都放不下时不给建议按钮')
   assert.match(roleText(tree(), 'budget-over'), /换用更小的模型或关闭占用显存的程序/)
   assert.equal(roleText(tree(), 'budget-over').includes('可点击上方建议上下文'), false)
+})
+
+test('一键实测回填：干净草稿跟随新保存值、编辑中草稿不被覆盖，并清掉旧的显存不足横幅', async () => {
+  const client = await bootClient()
+  const tree = () => client.tree()
+  const detail = () => cardById(tree(), 'local-models-detail')
+  const custom = () => inputById(tree(), 'local-models-ctx-custom-qwen3.5-4b')
+  const poll = () => client.controls.intervals[0].fn()
+
+  // 已保存值先改为 30720（模拟此前保存过 30K），草稿干净应跟随
+  client.controls.db.models[0].contextWindow = 30720
+  poll()
+  await flush()
+  assert.equal(ctxTokens(tree()), 30720)
+
+  // 模拟一次启动失败留下红色「显存不足」横幅
+  client.controls.failNext = { route: 'start', kind: 'biz', message: '显存不足，无法启动：预计需要 8580 MiB，当前空闲 7899 MiB' }
+  buttonIn(detail(), '启动').props.onClick()
+  await flush()
+  assert.match(client.text(), /预计需要 8580 MiB/)
+
+  // 一键实测开始 → 完成并回填 32768：草稿原本干净（=旧保存值 30720）应跟随到 32768，旧错误横幅应被清掉
+  buttonIn(detail(), '一键实测').props.onClick()
+  await flush()
+  client.controls.db.models[0].contextWindow = 32768
+  client.controls.db.probeJob = {
+    ...client.controls.db.probeJob,
+    state: 'done', bestContext: 32768, currentContext: null, tested: 5, total: 5,
+  }
+  poll()
+  await flush()
+  assert.equal(ctxTokens(tree()), 32768, '实测回填后输入框应显示 32K 而不是停在旧的 30K 自定义')
+  assert.equal(findAll(detail(), (n) => n.props && n.props['data-role'] === 'ctx-custom-badge').length, 0)
+  assert.match(textOf(detail()), /实测完成：可用最大上下文 32K，已回填本模型并保存/)
+  assert.equal(client.text().includes('预计需要 8580 MiB'), false, '实测结束后应清掉之前残留的显存不足横幅')
+
+  // 用户正在编辑的草稿（与旧保存值不同）不得被外部保存值更新覆盖
+  callChange(custom(), '28672')
+  await flush()
+  assert.equal(ctxTokens(tree()), 28672)
+  client.controls.db.models[0].contextWindow = 24576
+  poll()
+  await flush()
+  assert.equal(ctxTokens(tree()), 28672, '编辑中的草稿保留')
 })

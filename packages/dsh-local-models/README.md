@@ -93,7 +93,8 @@ node scripts/seed-dev-state.mjs --apply
 
 ## 一键实测上下文（probe）
 
-- **入口**：详情卡上下文行「可用线 ≥ N t/s」输入框（`min 5 / step 5`，默认 30，按次随请求传入）+「一键实测 / 取消实测 / 实测中 x/y」按钮；实测中其余操作禁用，完成后提示「实测完成：可用最大上下文 …，已回填本模型并保存。」。
+- **入口**：详情卡上下文行「可用线 ≥ N t/s」输入框（`min 5 / step 5`，默认 30，按次随请求传入）+「一键实测 / 取消实测 / 实测中 x/y」按钮；实测中其余操作禁用，完成后提示「实测完成：可用最大上下文 …，已回填本模型并保存。」并清掉之前残留的「显存不足，无法启动」错误横幅。回填保存后，面板草稿若原本干净（等于旧保存值）会自动跟随新的 `contextWindow`（编辑中的草稿不覆盖），不再停在旧值并标成「自定义」。
+- **启动校验同口径**：`manager.start` 的显存校验与面板一致——`estimateModelVram` 静态估算再叠加 `probeBudgetOverlay` 实测曲线覆盖；不会出现面板显示「可容纳 7241 / 空闲 7899」、点启动却按静态估算报「需要 8580 无法启动」的矛盾。
 - **选档** `lib/context-probe.js`：候选档为 `4096…147456` 且不超过模型原生上下文（由 `startProbe` 从 GGUF 元数据读取）；先探保守锚点（严格低于当前 `contextWindow` 的最高档），成功则指数步长上探到首个失败档，再在 `(最后成功档, 首个失败档)` 内二分收敛；锚点失败则向下收敛。取消/异常时返回已确认的最大可行档。
 - **逐档判定** `lib/probe-manager.js` `defaultProbe`：起前先停其他模型 → 读一次起服前空闲显存 `readFreeMiB` → `supervisor.start({...model, contextWindow: ctx})` → 读 `calibration.json` 该档记录：`offloadedLayers < totalLayers` 判层溢出；未溢出则真发一次短生成请求测吞吐（`/completion`，32 token，60s 超时），`< 可用线` 判不可行；超时/请求失败取不到吞吐时保守跳过测速。每次探测结束 `finally` 都停掉该档进程。
 - **环境提示 `envWarning`**：某档测速没过线但层未溢出时，用已采可行档（未溢出且够快，`totalMiB` 可信）中低于该档的最近两点线性外推该档显存需求；若起服前空闲显存 `< 外推需求`，判为环境被抢（WDDM 挤 KV 塌速）而非档位真不行，记入 `envLowFreeContexts`；`done` 收尾时若有命中则 `state.probeJob.envWarning` 挂出中文提示，前端在完成提示后换行展示。`readFreeMiB` 取不到值（`null`/`undefined`/空串，或 nvidia-smi 失败返回 stale）时不据此判环境，避免把「读不到」当成 0 MiB 误报。空闲充足时纯慢档不挂提示。

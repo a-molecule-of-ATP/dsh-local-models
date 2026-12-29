@@ -138,9 +138,18 @@
         }
       }, [loadState])
 
-      // 模型列表变化时，为还没有草稿的模型初始化上下文输入框；不覆盖正在编辑的值。
+      // 模型列表变化时：为还没有草稿的模型初始化上下文输入框；
+      // 已保存值被外部更新（如一键实测回填）且草稿原本干净（等于旧保存值）时跟随新值，
+      // 编辑中的草稿不覆盖。不这样会出现「实测已回填 32K」但输入框还停在旧的 30K 自定义。
+      const lastSavedCtxRef = React.useRef({})
       React.useEffect(() => {
         if (data === null) return
+        const prevSaved = lastSavedCtxRef.current || {}
+        const nextSaved = {}
+        for (const model of data.models) {
+          nextSaved[model.key] = model.contextWindow === null ? '' : String(model.contextWindow)
+        }
+        lastSavedCtxRef.current = nextSaved
         setDrafts((prev) => {
           const previous = prev || {}
           const next = {}
@@ -148,11 +157,19 @@
           const seen = {}
           for (const model of data.models) {
             seen[model.key] = true
-            if (Object.prototype.hasOwnProperty.call(previous, model.key)) {
-              next[model.key] = previous[model.key]
-            } else {
-              next[model.key] = model.contextWindow === null ? '' : String(model.contextWindow)
+            const savedText = nextSaved[model.key]
+            if (!Object.prototype.hasOwnProperty.call(previous, model.key)) {
+              next[model.key] = savedText
               changed = true
+              continue
+            }
+            const prevDraft = previous[model.key]
+            const oldSaved = prevSaved[model.key]
+            if (oldSaved !== undefined && savedText !== oldSaved && prevDraft === oldSaved) {
+              next[model.key] = savedText
+              changed = true
+            } else {
+              next[model.key] = prevDraft
             }
           }
           for (const key of Object.keys(previous)) {
@@ -160,6 +177,19 @@
           }
           return changed ? next : prev
         })
+      }, [data])
+
+      // 一键实测结束（done/canceled/error）：清掉之前「显存不足，无法启动」残留的错误横幅，
+      // 避免实测回填后下面显示「可容纳 7241 / 空闲 7899」而顶部还挂着旧的 8580 无法启动。
+      const lastProbeStateRef = React.useRef(null)
+      React.useEffect(() => {
+        const job = data !== null && data !== undefined ? data.probeJob : null
+        const state = job && typeof job.state === 'string' ? job.state : null
+        const prev = lastProbeStateRef.current
+        lastProbeStateRef.current = state
+        if (prev !== null && prev !== state && ACTIVE_PROBE_JOB_STATES.indexOf(prev) >= 0 && (state === 'done' || state === 'canceled' || state === 'error')) {
+          setMessage(null)
+        }
       }, [data])
 
       React.useEffect(() => {
