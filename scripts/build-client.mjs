@@ -74,7 +74,18 @@ function check(result) {
 
 function write(result) {
   fs.mkdirSync(path.dirname(result.outputPath), { recursive: true })
-  fs.writeFileSync(result.outputPath, result.text, 'utf8')
+  // 原子替换：先写临时文件再 rename，避免 DSH 的 client-hmr（每 500ms stat client.js）
+  // 恰好读到写了一半的产物，导致页面侧 import failed / 加载到残缺 bundle。
+  const tmpPath = `${result.outputPath}.tmp-${process.pid}`
+  fs.writeFileSync(tmpPath, result.text, 'utf8')
+  try {
+    fs.renameSync(tmpPath, result.outputPath)
+  } catch {
+    // Windows 下若目标被占用导致 rename 失败，退回直接覆盖并清理临时文件。
+    try { fs.writeFileSync(result.outputPath, result.text, 'utf8') } finally {
+      try { fs.rmSync(tmpPath, { force: true }) } catch { /* ignore */ }
+    }
+  }
   process.stdout.write(
     `[build-client] 已生成 ${path.relative(REPO_ROOT, result.outputPath)}（${result.files.length} 个片段，${result.text.length} 字符，source-sha256 ${result.sha.slice(0, 12)}…）\n`,
   )
