@@ -72,7 +72,7 @@
                 ? engine.managed.map((item) => h(
                     'div',
                     { key: item.dirName || item.backend, className: 'dsh-lm-managed' },
-                    h('span', { className: 'dsh-lm-dot ' + (item.valid ? 'native' : 'third'), 'aria-hidden': 'true' }),
+                    sourceMark({ kind: item.valid ? 'native' : 'third', sourceId: '' }, 14),
                     h('span', { className: 'dsh-lm-label' }, item.label || item.backend),
                     h('span', { className: 'dsh-lm-path dsh-lm-grow' }, item.dir || ''),
                     pill(item.valid ? '可用' : '不完整', item.valid ? 'success' : 'warning'),

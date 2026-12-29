@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { discoverDeclaredTools, discoverPluginLabels, discoverToolOwners, findProfileDirs, listPluginPackages, parseDeclaredTools, parseInventorySnapshot } from '../lib/profile/owner-discovery.js'
+import { discoverDeclaredTools, discoverPluginLabels, discoverToolOwners, findProfileDirs, listPluginPackages, parseDeclaredTools, parseInventorySnapshot, readPluginIcon } from '../lib/profile/owner-discovery.js'
 
 function makeProfile() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-owner-scan-'))
@@ -100,6 +100,27 @@ test('parseDeclaredTools / discoverDeclaredTools：manifest 显式声明优先�
   assert.equal(result.owners.local_model_status, 'locale-pkg')
   assert.equal(result.tools.declared_tool.displayName, '声明工具')
   assert.equal(result.tools.declared_tool.displayNameEn, 'Declared')
+})
+
+test('readPluginIcon：运行时读取已安装插件自己的 icon，拒绝路径越界与非法包名', () => {
+  const { home, profile } = makeProfile()
+  const roots = [path.join(home, 'profiles')]
+  const nm = path.join(profile, 'node_modules')
+  const iconPkg = path.join(nm, 'icon-pkg')
+  fs.mkdirSync(path.join(iconPkg, 'art'), { recursive: true })
+  fs.writeFileSync(path.join(iconPkg, 'package.json'), JSON.stringify({ name: 'icon-pkg', exports: { './icon': './art/logo.svg' } }))
+  fs.writeFileSync(path.join(iconPkg, 'art', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+  const icon = readPluginIcon('icon-pkg', { roots })
+  assert.match(icon, /^data:image\/svg\+xml;base64,/)
+  assert.match(Buffer.from(icon.split(',')[1], 'base64').toString('utf8'), /<svg/)
+
+  const evilPkg = path.join(nm, 'evil-pkg')
+  fs.mkdirSync(evilPkg, { recursive: true })
+  fs.writeFileSync(path.join(evilPkg, 'package.json'), JSON.stringify({ name: 'evil-pkg', icon: '../../outside.svg' }))
+  fs.writeFileSync(path.join(profile, 'outside.svg'), '<svg/>')
+  assert.equal(readPluginIcon('evil-pkg', { roots }), '', '不允许 ../ 越界读取')
+  assert.equal(readPluginIcon('../outside', { roots }), '')
+  assert.equal(readPluginIcon('missing-pkg', { roots }), '')
 })
 
 test('parseInventorySnapshot / Loader 清单：解析模块包名、双语标题，并用于标签覆盖与归属过滤', () => {

@@ -78,7 +78,7 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
     })
 
     const routes = host.routes
-    assert.equal(routes.length, 19, '应注册 19 条 bridge 路由')
+    assert.equal(routes.length, 20, '应注册 20 条 bridge 路由')
     for (const route of routes) {
       assert.equal(route.kind, 'exact')
       assert.equal(route.auth, 'anonymous')

@@ -904,7 +904,7 @@ test('client.js 以经典脚本加载：缺失 __ModuleLoader__ 不抛错；有 
   const { mod, controls } = await bootClient()
   assert.equal(mod.id, 'dsh-local-models')
   assert.equal(typeof mod.factory, 'function')
-  assert.deepEqual(controls.requires, ['react'], 'factory 只允许 require("react")')
+  assert.deepEqual(controls.requires, ['react', '@deepseek-ai/dsh-client-ui-primitives/client'], 'factory 只允许 require("react") 与宿主自带的品牌组件包')
 })
 
 test('factory/apply：inject=[slots]，在 plugins.tab 注册「本地模型」标签页（order 30）；坏 ctx 不抛错', async () => {
@@ -1040,7 +1040,7 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.equal(textOf(groupNode(tree, 'tool', 'DSH 核心')).includes('2 / 3'), true, '组头计数应为「已选 / 总数」')
   assert.equal(textOf(groupNode(tree, 'tool', 'DSH 核心')).includes('原生内置（app.asar）'), false, '组头不再重复显示来源胶囊')
   assert.equal(findAll(groupNode(tree, 'tool', 'DSH 核心'), (n) => n.props && n.props.className === 'dsh-lm-dot native').length, 1, '原生组应有蓝色圆点')
-  assert.equal(findAll(groupNode(tree, 'tool', 'dsh-builtin-browser'), (n) => n.props && n.props.className === 'dsh-lm-dot third').length, 1, '第三方组应有紫色圆点')
+  assert.equal(findAll(groupNode(tree, 'tool', 'dsh-builtin-browser'), (n) => n.props && n.props.pkgName === 'dsh-builtin-browser').length, 1, '第三方组应挂载自己的运行时图标组件（无图标时回退紫色圆点）')
   assert.equal(groupNode(tree, 'tool', 'DSH 核心').props.className.includes('is-collapsed'), false, '首组默认展开')
   assert.equal(groupNode(tree, 'tool', 'dsh-builtin-browser').props.className.includes('is-collapsed'), true, '其余组默认收起')
 

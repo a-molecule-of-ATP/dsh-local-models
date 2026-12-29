@@ -30,6 +30,14 @@ const LOCAL_MODELS_MODULE = {
   factory(require) {
     const React = require('react')
     const h = React.createElement
+    // 宿主自带的官方品牌组件：运行时 require，绝不把鲸鱼路径或图标资源复制进本包。
+    let HostFishLogo = null
+    try {
+      const hostPrimitives = require('@deepseek-ai/dsh-client-ui-primitives/client')
+      if (hostPrimitives && typeof hostPrimitives.FishLogo === 'function') HostFishLogo = hostPrimitives.FishLogo
+    } catch {
+      HostFishLogo = null
+    }
 
     const BRIDGE = '/api/dsh-local-models'
     // 与 lib/error-codes.js 的错误码一致；文案模板由 /state 下发，只在此处留兜底。

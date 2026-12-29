@@ -213,6 +213,70 @@ function collectPluginPackages({ roots = [], inventory = null } = {}) {
   return { packages, inventory: invList }
 }
 
+const ICON_MIME = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+}
+const ICON_MAX_BYTES = 256 * 1024
+
+function packageIconRelative(pkg) {
+  const direct = pkg?.icon
+  if (typeof direct === 'string' && direct.trim()) return direct.trim()
+  const exported = pkg?.exports?.['./icon']
+  const fromExports = typeof exported === 'string' ? exported : (exported && typeof exported === 'object' ? (exported.default ?? exported.import ?? exported.require) : '')
+  if (typeof fromExports === 'string' && fromExports.trim()) return fromExports.trim()
+  for (const fallback of ['icon.svg', 'icon.png', 'icon.webp', 'icon.jpg', 'icon.jpeg', 'icon.gif']) {
+    if (fs.existsSync(path.join(pkgDirOf(pkg), fallback))) return fallback
+  }
+  return ''
+}
+
+function pkgDirOf(pkg) {
+  return pkg?.dir || ''
+}
+
+/**
+ * 运行时读取已安装插件自己的图标（不把任何图标资源放进本包）。
+ * 返回 data URL；包不存在、路径越界、非普通文件或过大时返回空字符串。
+ */
+export function readPluginIcon(packageName, { roots = [] } = {}) {
+  const name = String(packageName ?? '').trim()
+  if (!PACKAGE_NAME_RE.test(name)) return ''
+  for (const root of Array.isArray(roots) ? roots : []) {
+    for (const profileDir of findProfileDirs(root)) {
+      const dir = path.join(profileDir, 'node_modules', ...name.split('/'))
+      let pkg
+      try {
+        pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+      } catch {
+        continue
+      }
+      if (!pkg || pkg.name !== name) continue
+      const relative = packageIconRelative({ ...pkg, dir })
+      if (!relative) continue
+      const absolute = path.resolve(dir, relative)
+      const rel = path.relative(dir, absolute)
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue
+      const ext = path.extname(absolute).toLowerCase()
+      const mime = ICON_MIME[ext]
+      if (!mime) continue
+      try {
+        const stat = fs.lstatSync(absolute)
+        if (!stat.isFile() || stat.size <= 0 || stat.size > ICON_MAX_BYTES) continue
+        const data = fs.readFileSync(absolute)
+        return `data:${mime};base64,${data.toString('base64')}`
+      } catch {
+        /* try next profile */
+      }
+    }
+  }
+  return ''
+}
+
 /** 发现已安装插件的中文显示名：Loader meta.title → locale/zh.json meta.title → dsh.title → 含中文 description 首句。 */
 export function discoverPluginLabels({ roots = [], inventory = null } = {}) {
   const { packages, inventory: invList } = collectPluginPackages({ roots, inventory })

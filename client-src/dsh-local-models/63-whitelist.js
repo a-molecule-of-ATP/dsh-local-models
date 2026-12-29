@@ -203,7 +203,6 @@
         const someOn = selectedCheckable > 0
         const indeterminate = someOn && !allOn
         const stateAttr = allOn ? 'all' : indeterminate ? 'some' : 'none'
-        const dotClass = 'dsh-lm-dot ' + (group.kind === 'native' ? 'native' : 'third')
         return h(
           'div',
           {
@@ -226,7 +225,7 @@
                 onClick: () => toggleGroup(group, index),
               },
               h('span', { className: 'dsh-lm-chevron' }, '▸'),
-              h('span', { className: dotClass, 'aria-hidden': 'true' }),
+              sourceMark(group, 14),
               h('span', { className: 'dsh-lm-group-title' + (group.kind === 'native' ? ' native' : '') }, groupTitleOf(group)),
               ownerSourceLabel(group),
             ),

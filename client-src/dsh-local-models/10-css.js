@@ -175,6 +175,8 @@
 .dsh-lm-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: color-mix(in srgb, var(--dsw-alias-label-primary) 45%, transparent); }
 .dsh-lm-dot.native { background: var(--dsw-alias-link); }
 .dsh-lm-dot.third { background: var(--dsw-static-violet-400); }
+.dsh-lm-group-icon { width: 14px; height: 14px; flex: none; border-radius: 3px; object-fit: contain; display: inline-block; }
+.dsh-lm-brand-logo { flex: none; display: inline-block; color: var(--dsw-alias-link); }
 .dsh-lm-group-count { font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .dsh-lm-group-check { margin-left: auto; display: inline-flex; align-items: center; padding: 2px 3px; border-radius: 7px; cursor: pointer; user-select: none; }
 .dsh-lm-group-check:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }

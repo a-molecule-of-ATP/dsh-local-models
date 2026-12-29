@@ -21,6 +21,53 @@
       return groups
     }
 
+    const pluginIconCache = new Map()
+
+    function PluginSourceIcon(props) {
+      const pkgName = props && typeof props.pkgName === 'string' ? props.pkgName : ''
+      const [src, setSrc] = React.useState(() => (pkgName && pluginIconCache.get(pkgName)) || '')
+      React.useEffect(() => {
+        let alive = true
+        if (!pkgName || !/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i.test(pkgName)) return undefined
+        if (pluginIconCache.has(pkgName)) {
+          setSrc(pluginIconCache.get(pkgName))
+          return undefined
+        }
+        fetch(BRIDGE + '/plugin-icon', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ package: pkgName }),
+        })
+          .then((response) => response.json())
+          .then((data) => {
+            const icon = data && data.ok && typeof data.icon === 'string' ? data.icon : ''
+            pluginIconCache.set(pkgName, icon)
+            if (alive) setSrc(icon)
+          })
+          .catch(() => { pluginIconCache.set(pkgName, '') })
+        return () => { alive = false }
+      }, [pkgName])
+      if (!src) return h('span', { className: 'dsh-lm-dot third', 'aria-hidden': 'true' })
+      return h('img', {
+        className: 'dsh-lm-group-icon',
+        src,
+        width: 14,
+        height: 14,
+        alt: '',
+        'aria-hidden': 'true',
+        loading: 'lazy',
+      })
+    }
+
+    function sourceMark(group, size) {
+      const kind = group && group.kind
+      if (kind === 'native') {
+        if (HostFishLogo) return h(HostFishLogo, { size: size || 14, className: 'dsh-lm-brand-logo' })
+        return h('span', { className: 'dsh-lm-dot native', 'aria-hidden': 'true' })
+      }
+      return h(PluginSourceIcon, { pkgName: (group && group.sourceId) || '' })
+    }
+
     function pill(text, tone, title) {
       return h('span', {
         className: 'dsh-lm-pill' + (tone && tone !== 'neutral' ? ' ' + tone : ''),

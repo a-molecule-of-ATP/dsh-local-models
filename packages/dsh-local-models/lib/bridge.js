@@ -1,4 +1,6 @@
 export const BRIDGE_PREFIX = '/api/dsh-local-models'
+import { readPluginIcon } from './profile/owner-discovery.js'
+import { profileRoots } from './profile/collector.js'
 const MAX_BODY_BYTES = 256 * 1024
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
@@ -119,6 +121,12 @@ export function createBridgeHandlers(manager) {
     'run-history-clear': async (payload) => manager.clearRunHistory(payload ?? {}),
     'library-adopt-model': async (payload) => manager.adoptModelToLibrary(payload ?? {}),
     'library-remove-orphan': async (payload) => manager.removeLibraryOrphan(payload ?? {}),
+    'plugin-icon': async (payload) => {
+      const packageName = String(payload?.package ?? '').trim()
+      if (!packageName) throw new Error('缺少插件包名')
+      const icon = readPluginIcon(packageName, { roots: profileRoots() })
+      return icon ? { icon } : {}
+    },
   }
 }
 
