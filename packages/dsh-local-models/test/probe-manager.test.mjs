@@ -262,3 +262,66 @@ test('probe 真 defaultProbe：吞吐低于可用线判不可行，推荐停在�
   assert.ok(pts.every((p) => p.context <= FAST_MAX), `曲线只含够快档，实际 ${pts.map((p) => p.context).join(',')}`)
   assert.ok(pts.some((p) => p.tokensPerSec === 28), '够快档固化实测 token/s')
 })
+
+// 关键回归 4：某档测速没过线、层却没溢出，且起服瞬间空闲显存明显低于该档外推需求 →
+// 判为环境被抢（WDDM 把 KV 挤进内存塌速），收尾挂 envWarning 提示用户关占用程序后重测，避免误杀。
+function envModel() {
+  return { id: 'r1', contextWindow: 20480, nativeContextLength: 131072, kvType: 'q8_0', parallel: 1, flashAttn: 'on', vision: 0, fitting: 0, ngl: 99, batchSize: 2048, ubatchSize: 512 }
+}
+function envCalTable(model) {
+  const t = {}
+  for (const ctx of candidateTiers(131072)) {
+    t[calibrationKey({ ...model, contextWindow: ctx })] = { totalMiB: calByCtx(ctx).totalMiB, fitFailed: true, offloadedLayers: 35, totalLayers: 35 }
+  }
+  return t
+}
+
+test('probe 真 defaultProbe：失败档起服瞬间空闲被抢 → 收尾挂 envWarning（区分环境抖动与档位真不行）', async () => {
+  const clock = fakeClock()
+  const model = envModel()
+  const probeManager = createProbeManager({
+    now: clock.now,
+    findModel: () => model,
+    saveContext: async () => {},
+    readCalibration: () => envCalTable(model),
+    saveProbeResult: async () => {},
+    stopOtherModels: async () => {},
+    stopModel: async () => {},
+    minTokensPerSec: 10,
+    supervisor: { start: async () => {}, stop: async () => {}, snapshot: () => ({ port: 9999 }) },
+    measureTokensPerSec: async (_port, ctx) => (ctx <= 20480 ? 28 : 5),
+    // 起服瞬间空闲显存被压到 5000 MiB，明显低于高档外推需求（约 5890/6190）→ 命中环境提示
+    readFreeMiB: async () => 5000,
+  })
+  probeManager.start({ id: 'r1' })
+  for (let i = 0; i < 160 && probeManager.isActive(); i++) await new Promise((r) => setImmediate(r))
+  const end = probeManager.snapshot()
+  assert.equal(end.state, 'done')
+  assert.equal(end.bestContext, 20480, '够快档仍为推荐最大')
+  assert.ok(end.envWarning && /占用/.test(end.envWarning), '疑似被占用时挂环境提示，提示关占用程序后重测')
+})
+
+test('probe 真 defaultProbe：空闲充足时纯慢档不误报 envWarning', async () => {
+  const clock = fakeClock()
+  const model = envModel()
+  const probeManager = createProbeManager({
+    now: clock.now,
+    findModel: () => model,
+    saveContext: async () => {},
+    readCalibration: () => envCalTable(model),
+    saveProbeResult: async () => {},
+    stopOtherModels: async () => {},
+    stopModel: async () => {},
+    minTokensPerSec: 10,
+    supervisor: { start: async () => {}, stop: async () => {}, snapshot: () => ({ port: 9999 }) },
+    measureTokensPerSec: async (_port, ctx) => (ctx <= 20480 ? 28 : 5),
+    // 空闲显存充足（99999 MiB），失败档是档位真慢而非环境被抢 → 不该挂 envWarning
+    readFreeMiB: async () => 99999,
+  })
+  probeManager.start({ id: 'r1' })
+  for (let i = 0; i < 160 && probeManager.isActive(); i++) await new Promise((r) => setImmediate(r))
+  const end = probeManager.snapshot()
+  assert.equal(end.state, 'done')
+  assert.equal(end.bestContext, 20480)
+  assert.equal(end.envWarning, null, '空闲充足时纯慢档不误报环境提示')
+})

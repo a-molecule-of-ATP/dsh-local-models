@@ -173,7 +173,8 @@
         if (probeJob.state === 'error') return '实测失败：' + ((probeJob.error && probeJob.error.message) || '未知错误')
         if (probeJob.state === 'done') {
           if (probeJob.bestContext === null) return (probeJob.error && probeJob.error.message) || '当前可用显存没有任何档位能装下，已停止回填。'
-          return '实测完成：可用最大上下文 ' + formatContext(probeJob.bestContext) + '，已回填本模型并保存。'
+          const base = '实测完成：可用最大上下文 ' + formatContext(probeJob.bestContext) + '，已回填本模型并保存。'
+          return probeJob.envWarning ? base + '\n' + probeJob.envWarning : base
         }
         return null
       })()
@@ -314,68 +315,72 @@
                 : pill('原生 ' + formatContext(nativeContext), 'neutral'),
             h('span', { className: 'dsh-lm-grow' }),
             h(
-              'label',
-              { className: 'dsh-lm-probe-tps' },
-              h('span', { className: 'dsh-lm-muted' }, '可用线≥'),
-              h('input', {
-                type: 'number',
-                min: 5,
-                max: 300,
-                step: 5,
-                value: probeMinTps,
-                disabled: busyAny || probeActive,
-                'aria-label': '一键实测可用吞吐下限（token/s）',
-                title: '实测可用线（token/s）：一键实测每起一档都会真发请求测生成速度，低于此值的档位判为「太慢、不可用」，不进推荐。填你能接受的最低生成速度。\n建议：流畅对话 25~40；能用即可、不太急 15~25；追求很快 40 以上（线越高越保守，推荐值会相应变小）。默认 30。',
-                className: 'dsh-lm-input narrow' + ((busyAny || probeActive) ? ' is-disabled' : ''),
-                onChange: (event) => setProbeMinTps(event && event.target ? String(event.target.value) : ''),
-              }),
-              h('span', { className: 'dsh-lm-muted' }, 't/s'),
+              'div',
+              { className: 'dsh-lm-ctx-tools' },
+              h(
+                'label',
+                { className: 'dsh-lm-probe-tps' },
+                h('span', { className: 'dsh-lm-muted' }, '可用线≥'),
+                h('input', {
+                  type: 'number',
+                  min: 5,
+                  max: 300,
+                  step: 5,
+                  value: probeMinTps,
+                  disabled: busyAny || probeActive,
+                  'aria-label': '一键实测可用吞吐下限（token/s）',
+                  title: '实测可用线（token/s）：一键实测每起一档都会真发请求测生成速度，低于此值的档位判为「太慢、不可用」，不进推荐。填你能接受的最低生成速度。\n建议：流畅对话 25~40；能用即可、不太急 15~25；追求很快 40 以上（线越高越保守，推荐值会相应变小）。默认 30。',
+                  className: 'dsh-lm-input narrow' + ((busyAny || probeActive) ? ' is-disabled' : ''),
+                  onChange: (event) => setProbeMinTps(event && event.target ? String(event.target.value) : ''),
+                }),
+                h('span', { className: 'dsh-lm-muted' }, 't/s'),
+              ),
+              uiButton(
+                '推荐最大' + (recommendedValue !== null ? ' ' + formatContext(recommendedValue) : ''),
+                () => {
+                  if (recommendedValue !== null) setCtxTier(recommendedValue)
+                },
+                {
+                  small: true,
+                  disabled: busyAny || recommendedValue === null,
+                  active: recommendedValue !== null && draftValue === recommendedValue,
+                  title: recommendedValue === null
+                    ? '当前可用显存不足以容纳 4K 上下文'
+                    : '按可用显存反推推荐最大 ' + formatContext(recommendedValue) + '（已含原生上限），点击填入（不会自动保存）',
+                },
+              ),
+              probeActive
+                ? uiButton(
+                    '实测中 ' + (probeJob.tested || 0) + '/' + (probeJob.total || probeJob.tiers.length),
+                    () => {},
+                    { small: true, disabled: true, title: '正在逐档真机起停 llama-server，求出绝不超预算的最大上下文' },
+                  )
+                : uiButton(
+                    '一键实测',
+                    () => onProbeContext(model),
+                    {
+                      small: true,
+                      disabled: busyAny,
+                      title: '真实启动 llama-server 逐档二分，探出「真用了绝不超预算」的最大上下文并自动回填保存（会先停止运行中的模型）',
+                    },
+                  ),
+              probeActive
+                ? uiButton('取消实测', () => cancelProbe(), { small: true, variant: 'danger', disabled: busyAny })
+                : null,
             ),
-            uiButton(
-              '推荐最大' + (recommendedValue !== null ? ' ' + formatContext(recommendedValue) : ''),
-              () => {
-                if (recommendedValue !== null) setCtxTier(recommendedValue)
-              },
-              {
-                small: true,
-                disabled: busyAny || recommendedValue === null,
-                active: recommendedValue !== null && draftValue === recommendedValue,
-                title: recommendedValue === null
-                  ? '当前可用显存不足以容纳 4K 上下文'
-                  : '按可用显存反推推荐最大 ' + formatContext(recommendedValue) + '（已含原生上限），点击填入（不会自动保存）',
-              },
-            ),
-            probeActive
-              ? uiButton(
-                  '实测中 ' + (probeJob.tested || 0) + '/' + (probeJob.total || probeJob.tiers.length),
-                  () => {},
-                  { small: true, disabled: true, title: '正在逐档真机起停 llama-server，求出绝不超预算的最大上下文' },
-                )
-              : uiButton(
-                  '一键实测',
-                  () => onProbeContext(model),
-                  {
-                    small: true,
-                    disabled: busyAny,
-                    title: '真实启动 llama-server 逐档二分，探出「真用了绝不超预算」的最大上下文并自动回填保存（会先停止运行中的模型）',
-                  },
-                ),
-            probeActive
-              ? uiButton('取消实测', () => cancelProbe(), { small: true, variant: 'danger', disabled: busyAny })
-              : null,
-            changed ? h('span', { className: 'dsh-lm-ctx-dirty', 'data-role': 'ctx-dirty' }, '● 未保存改动') : null,
             changed
-              ? uiButton(
-                  '撤销',
-                  () => {
-                    setCtxConfirmKey(null)
-                    setDrafts((prev) => dropDraftEntry(prev, model.key))
-                  },
-                  { small: true, disabled: busyAny, title: '恢复到上次保存的上下文长度' },
-                )
-              : null,
-            ...(changed
-              ? [
+              ? h(
+                  'div',
+                  { className: 'dsh-lm-ctx-save' },
+                  h('span', { className: 'dsh-lm-ctx-dirty', 'data-role': 'ctx-dirty' }, '● 未保存改动'),
+                  uiButton(
+                    '撤销',
+                    () => {
+                      setCtxConfirmKey(null)
+                      setDrafts((prev) => dropDraftEntry(prev, model.key))
+                    },
+                    { small: true, disabled: busyAny, title: '恢复到上次保存的上下文长度' },
+                  ),
                   uiButton(
                     labelFor(
                       'save:' + model.key,
@@ -397,8 +402,8 @@
                     },
                   ),
                   ctxRunning && ctxConfirm ? uiButton('取消', () => setCtxConfirmKey(null), { disabled: busyAny }) : null,
-                ]
-              : []),
+                )
+              : null,
           ),
           ctxRunning && changed
             ? h(

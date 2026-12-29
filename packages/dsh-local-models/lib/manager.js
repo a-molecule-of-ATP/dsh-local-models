@@ -105,6 +105,9 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
     stopModel: (id) => supervisor.stop(id),
     readCalibration: readCalibration || (() => ({})),
     saveProbeResult: saveProbeResult || (async () => {}),
+    readFreeMiB: async () => {
+      try { const g = await detectGpu(); return g?.freeMiB ?? null } catch { return null }
+    },
     log,
     saveContext: async ({ id, contextWindow }) => {
       const cfg = getConfig()

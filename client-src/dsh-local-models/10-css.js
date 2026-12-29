@@ -28,6 +28,9 @@
 .dsh-lm-input:focus { outline: none; border-color: var(--dsw-alias-link); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-link) 22%, transparent); }
 .dsh-lm-input.narrow { width: 120px; height: 32px; }
 .dsh-lm-probe-tps { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; font-size: 12px; }
+.dsh-lm-ctx-tools { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.dsh-lm-ctx-save { display: inline-flex; align-items: center; gap: 6px; flex: none; padding-left: 10px; margin-left: 2px; border-left: 1px solid var(--dsw-alias-border-l1); }
+.dsh-lm-ctx-preview { white-space: pre-line; }
 .dsh-lm-probe-tps .dsh-lm-input { width: 52px; height: 28px; padding: 0 6px; font-size: 12px; text-align: center; }
 .dsh-lm-input.is-disabled { opacity: .5; cursor: not-allowed; }
 .dsh-lm-textarea { height: auto; min-height: 64px; padding: 6px 10px; resize: vertical; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

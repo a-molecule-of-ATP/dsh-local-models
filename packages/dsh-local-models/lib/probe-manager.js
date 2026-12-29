@@ -23,6 +23,22 @@ const TERMINAL = new Set(['done', 'error', 'canceled'])
 // 默认 30；面板提供可填输入框，用户可自行调整，每次实测经 start(payload.minTokensPerSec) 覆盖。
 const DEFAULT_MIN_TOKENS_PER_SEC = 30
 
+// 某档测速没过线时，若起服瞬间空闲显存明显低于该档实测需求，说明大概率是被别的程序抢了显存
+// 触发 WDDM 溢出塌速，而非该档本身不可行。据此提示用户关占用程序后重测，避免把"环境抖动"误当"档位不行"。
+const ENV_LOW_FREE_WARNING = '部分高档在起服瞬间空闲显存明显偏低（疑似被其他程序占用显存），已保守判为不可用；关闭占用显存的程序后重测，推荐值可能更高。'
+
+// 用已采可行档（未溢出、够快，故 calibration totalMiB 可信）中最近两点线性外推 ctx 档的真实显存需求。
+// KV 随 ctx 近似线性，外推比封顶后的溢出档 calibration 值更靠谱；可行档不足两点返回 null（无法外推）。
+function extrapolateDemand(demandMap, ctx) {
+  const arr = [...demandMap.entries()].filter(([c]) => c < ctx).sort((a, b) => a[0] - b[0])
+  if (arr.length < 2) return null
+  const [c1, m1] = arr[arr.length - 2]
+  const [c2, m2] = arr[arr.length - 1]
+  if (c2 === c1) return null
+  const slope = (m2 - m1) / (c2 - c1)
+  return m2 + slope * (ctx - c2)
+}
+
 // 真发一个短生成请求，测该档生成吞吐（token/s）。优先用 llama-server 自身上报的 timing，
 // 取不到再按返回文本粗估。拿不到端口/请求失败/超时返回 null（调用方保守跳过测速，不误杀）。
 async function defaultMeasureTokensPerSec(port, timeoutMs = 60000) {
@@ -91,6 +107,8 @@ export function createProbeManager(options = {}) {
   const measureTokensPerSec = typeof options.measureTokensPerSec === 'function'
     ? options.measureTokensPerSec
     : defaultMeasureTokensPerSec
+  // 实时空闲显存读取（缺省返回 null，不据此判环境，保持无注入时行为不变）。
+  const readFreeMiB = typeof options.readFreeMiB === 'function' ? options.readFreeMiB : async () => null
 
   let job = null
   let canceled = false
@@ -103,6 +121,10 @@ export function createProbeManager(options = {}) {
 
   // 每档实测吞吐（token/s），按 ctx 记录，供采集曲线点时带出。每次 run 开始清空。
   const speedLog = new Map()
+  // 可行档（未溢出、够快）的实测显存需求 ctx→MiB，供失败档外推判断环境是否被抢。每次 run 开始清空。
+  const feasibleDemand = new Map()
+  // 测速没过线、但起服瞬间空闲显存明显低于该档外推需求的档——疑似环境被抢而非档位真不行。每次 run 开始清空。
+  const envLowFreeContexts = new Set()
 
   // 默认 probe：以候选 ctx 真起 llama-server。判据不只是「进程起来」——
   // 真机证据：deepseek-r1-8b 在 24K 能起进程、显存也没封顶，实测却只有 5 token/s，根本不可用。
@@ -113,15 +135,21 @@ export function createProbeManager(options = {}) {
   async function defaultProbe(model, ctx) {
     const probeModel = { ...model, contextWindow: ctx }
     await stopOtherModels(supervisor, probeModel.id)
+    // 起服前读一次空闲显存：失败档据此判断"塌速是环境被抢还是档位真不行"。
+    let freeBefore = null
+    try { const f = await readFreeMiB(); freeBefore = Number.isFinite(Number(f)) ? Number(f) : null } catch { freeBefore = null }
     try {
       await supervisor.start(probeModel)
       let spilled = false
+      let offloadSpilled = false
+      let demandMiB = null
       try {
         const cal = readCalibration()[calibrationKey(probeModel)]
         if (cal && typeof cal === 'object') {
           const off = Number(cal.offloadedLayers)
           const tot = Number(cal.totalLayers)
-          if (Number.isFinite(off) && Number.isFinite(tot) && tot > 0 && off < tot) spilled = true
+          if (Number.isFinite(off) && Number.isFinite(tot) && tot > 0 && off < tot) { spilled = true; offloadSpilled = true }
+          demandMiB = measuredTotalFromCal(cal)
         }
       } catch { /* 读不到 offload 证据时不据此判失败 */ }
       // 真发请求测吞吐：这是唯一能抓出「能起但慢到不可用」（WDDM 把 KV 搬进内存、日志无 offload 行）的判据。
@@ -131,9 +159,18 @@ export function createProbeManager(options = {}) {
         const tps = await measureTokensPerSec(port, ctx)
         if (tps !== null && Number.isFinite(tps)) {
           speedLog.set(ctx, Math.round(tps * 100) / 100)
-          if (tps < (activeMinTps ?? minTokensPerSec)) spilled = true
+          if (tps < (activeMinTps ?? minTokensPerSec)) {
+            spilled = true
+            // 测速没过线但层没溢出：若起服前空闲已低于该档外推需求，判为环境被抢而非档位真不行。
+            if (!offloadSpilled) {
+              const demand = extrapolateDemand(feasibleDemand, ctx)
+              if (freeBefore !== null && demand !== null && freeBefore < demand) envLowFreeContexts.add(ctx)
+            }
+          }
         }
       }
+      // 可行档记录真实显存需求（未溢出，calibration totalMiB 可信），供后续失败档外推。
+      if (!spilled && demandMiB !== null) feasibleDemand.set(ctx, demandMiB)
       return !spilled
     } catch {
       return false
@@ -202,6 +239,8 @@ export function createProbeManager(options = {}) {
 
     async function run() {
       speedLog.clear()
+      feasibleDemand.clear()
+      envLowFreeContexts.clear()
       try {
         // 逐档 probe 会 supervisor.start；若目标已在运行会因端口占用/已运行而失败，先停一次保证干净起点。
         try { await stopModel(id) } catch { /* ignore */ }
@@ -267,7 +306,8 @@ export function createProbeManager(options = {}) {
 
   function setEnd(state, bestContext, error) {
     if (!job) return
-    job = { ...job, state, bestContext, currentContext: null, error, finishedAt: now().toISOString() }
+    const envWarning = state === 'done' && envLowFreeContexts.size > 0 ? ENV_LOW_FREE_WARNING : null
+    job = { ...job, state, bestContext, currentContext: null, error, envWarning, finishedAt: now().toISOString() }
     // 收尾兜底停掉可能残留的探测进程。
     if (job.modelId) { try { void stopModel(job.modelId) } catch { /* ignore */ } }
   }
