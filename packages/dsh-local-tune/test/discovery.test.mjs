@@ -54,13 +54,10 @@ function mount(tuner) {
   return tools
 }
 
-test('在线模型工具：search 结果附带下载器检查、ask 要求与默认目录', async () => {
+test('在线模型工具：只注册 local_model_search，结果附带下载器检查、ask 要求与默认目录', async () => {
   const { tuner, calls } = makeTuner()
   const tools = mount(tuner)
-  assert.deepEqual(tools.map((tool) => tool.name), [
-    ...plugin.TOOL_NAMES,
-    ...plugin.DISCOVERY_TOOL_NAMES,
-  ])
+  assert.deepEqual(tools.map((tool) => tool.name), [...plugin.TOOL_NAMES, 'local_model_search'])
   const searchTool = tools.find((tool) => tool.name === 'local_model_search')
   assert.ok(searchTool.description.includes('ask'))
   const result = await searchTool.execute({ query: 'Qwen3 4B', source: 'modelscope' })
@@ -77,33 +74,4 @@ test('在线模型工具：search 结果附带下载器检查、ask 要求与默
   const rendered = searchTool.output.render({}, result)[0].text
   assert.match(rendered, /必须.*检查.*下载器类能力/)
   assert.match(rendered, /默认下载目录：D:\/models\/qwen3-4b-gguf\//)
-})
-
-test('在线模型工具：download 必须 confirmed:true；状态与取消转发到服务', async () => {
-  const { tuner, calls } = makeTuner()
-  const tools = mount(tuner)
-  const downloadTool = tools.find((tool) => tool.name === 'local_model_download')
-  await assert.rejects(
-    () => downloadTool.execute({ source: 'modelscope', repo: 'Qwen/Qwen3-4B-GGUF', files: ['m.gguf'] }),
-    /confirmed:true/,
-  )
-  assert.equal(calls.length, 0)
-  const result = await downloadTool.execute({
-    source: 'modelscope',
-    repo: 'Qwen/Qwen3-4B-GGUF',
-    files: ['Qwen3-4B-Q4_K_M.gguf'],
-    mmproj: 'mmproj-F16.gguf',
-    confirmed: true,
-  })
-  assert.equal(result.data.job.id, 'dl-1')
-  assert.equal(calls[0][0], 'download')
-  assert.equal(calls[0][1].confirmed, true)
-  assert.equal(calls[0][1].mmproj, 'mmproj-F16.gguf')
-
-  const statusTool = tools.find((tool) => tool.name === 'local_model_download_status')
-  const status = await statusTool.execute({ jobId: 'dl-1' })
-  assert.equal(status.data.job.state, 'downloading')
-  const cancelTool = tools.find((tool) => tool.name === 'local_model_download_cancel')
-  const canceled = await cancelTool.execute({ jobId: 'dl-1' })
-  assert.equal(canceled.data.job.state, 'canceled')
 })

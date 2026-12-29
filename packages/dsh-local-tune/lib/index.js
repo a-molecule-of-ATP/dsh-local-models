@@ -35,9 +35,6 @@ export const TOOL_NAMES = [
 
 export const DISCOVERY_TOOL_NAMES = [
   'local_model_search',
-  'local_model_download',
-  'local_model_download_status',
-  'local_model_download_cancel',
 ]
 
 const TUNE_PARAM_PROPERTIES = {
@@ -308,66 +305,6 @@ const SEARCH_PARAMETERS = {
   required: ['query'],
 }
 
-const DOWNLOAD_PARAMETERS = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    source: {
-      type: 'string',
-      enum: ['modelscope', 'huggingface'],
-      description: '下载来源，来自 local_model_search 的候选 source。',
-    },
-    repo: {
-      type: 'string',
-      description: '模型仓库，例如 "Qwen/Qwen3-4B-GGUF"。',
-    },
-    files: {
-      type: 'array',
-      items: { type: 'string' },
-      description: '要下载的主模型文件路径列表（分片要把所有分片路径都传入）；通常直接取 local_model_search 候选 options[].files。',
-    },
-    mmproj: {
-      type: 'string',
-      description: '可选：mmproj 文件路径（来自候选 mmprojFiles），会存为 mmproj.gguf。',
-    },
-    modelId: {
-      type: 'string',
-      description: '可选：模型 id / 默认子目录名；不填按仓库名生成。',
-    },
-    dest: {
-      type: 'string',
-      description: '可选：下载目标目录绝对路径；用户未指定时留空，使用 destination.directory（模型库 models/<id>/）。',
-    },
-    confirmed: {
-      type: 'boolean',
-      description: '必须由用户通过 ask 工具确认后才传 true；未确认（false/省略）会拒绝下载。',
-    },
-  },
-  required: ['source', 'repo', 'files', 'confirmed'],
-}
-
-const DOWNLOAD_STATUS_PARAMETERS = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    jobId: {
-      type: 'string',
-      description: '可选：下载任务 id；不填返回最近任务与全部任务列表。',
-    },
-  },
-}
-
-const DOWNLOAD_CANCEL_PARAMETERS = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    jobId: {
-      type: 'string',
-      description: '可选：要取消的下载任务 id；不填取消最近进行中的任务。',
-    },
-  },
-}
-
 export const TOOL_OUTPUT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -386,9 +323,6 @@ export const TOOL_DESCRIPTIONS = {
   history: '查看本地模型的运行性能历史（可按 modelId 过滤）：每次运行的状态、停止/退出原因与错误、启动参数快照、用时、TTFT、生成速度 tokens/s、显存峰值、输入/输出 tokens 与最近请求错误，用于对比不同参数的效果。只读。',
   tune: '按显存预算预览或应用本地模型参数：不传 preset/params 时对比三个预设；传 preset 和/或 params 且 dryRun:true 时只预览预算、改动与可行性；不设 dryRun（或 false）时保存配置并按需试启动（start:true）。params 可自定义 contextWindow（2048–1048576）、maxTokens（256–32768）、kvType（q8_0/f16）、flashAttention（on/off/auto）、parallel（1–8）、ngl（0–999）、fit（布尔）、extraArgs（字符串数组，首项 -- 开头，最多 32 项），以及语义化高级参数：MoE 专家放置/缓存（cpuMoe / nCpuMoe / moeCacheMiB / moeCacheCpuShare）、投机解码 MTP/DFlash/DSpark/ngram（specType / specDraftModel / specDraftMax / specDraftMin / specDraftNgl / specDraftUbatch / specDraftCpuMoe）、主机提示缓存（cacheRamMiB / ctxCheckpoints）；preset 只是起点，可被 params 覆盖。apply 会写入 ~/.dsh/local-models/config.json 并在需要时先停止运行中的模型；仅在用户要求调参或你正在按诊断结果自主调优时调用；feasible=false 会拒绝写入。',
   search: '搜索在线 GGUF 模型仓库（ModelScope 优先、HuggingFace 兼容），返回候选仓库与可选量化档位、文件路径、大小和默认下载目录。只读搜索，不会自动下载。重要：返回结果会附带 preDownloadCheck 与 ask 选项；你必须先检查当前可用工具/插件里是否已有下载器类能力：有则按该下载器规范调用并把文件放入 destination.directory；没有则必须先调用 ask 工具让用户确认要下载的仓库、量化档位、是否含 mmproj 以及存放目录，用户未确认前不得下载。',
-  download: '调用本地下载器开始后台下载模型文件，支持 .part 断点续传、取消和进度查询。调用前必须已完成：1）用 local_model_search 选候选；2）确认当前有可用的下载器工具/插件（本工具即本地下载器）；3）通过 ask 工具让用户确认仓库、文件、是否含 mmproj 和目录；4）作为工具参数传 confirmed:true。默认写入 <stateDir>/models/<modelId>/，主模型存 model.gguf、分片保留原名、mmproj 存 mmproj.gguf；用户指定其他目录时传 dest 绝对路径。',
-  downloadStatus: '查询本地模型下载任务的状态与进度（可按 jobId 查询，或不传返回最近任务和列表）。下载是后台任务；下载完成后可继续导入/校验模型或启动试运行。',
-  downloadCancel: '取消进行中的本地模型下载任务（可按 jobId，不传取消最近进行中的任务）。已下载的 .part 文件会保留以支持断点续传。',
 }
 
 export const TOOL_PARAMETERS = {
@@ -398,9 +332,6 @@ export const TOOL_PARAMETERS = {
   history: HISTORY_PARAMETERS,
   tune: TUNE_PARAMETERS,
   search: SEARCH_PARAMETERS,
-  download: DOWNLOAD_PARAMETERS,
-  downloadStatus: DOWNLOAD_STATUS_PARAMETERS,
-  downloadCancel: DOWNLOAD_CANCEL_PARAMETERS,
 }
 
 function isFiniteNumber(value) {
@@ -700,9 +631,6 @@ function presentCallTitle(toolKey, args) {
     history: '运行性能历史',
     tune: args?.dryRun === true || (!args?.preset && !hasCustomParams(args || {})) ? '本地模型调优预览' : '本地模型调优',
     search: '在线模型搜索',
-    download: '下载本地模型',
-    downloadStatus: '模型下载进度',
-    downloadCancel: '取消模型下载',
   }
   return `${titles[toolKey]}${model}${toolKey === 'tune' ? preset : ''}`
 }
@@ -809,8 +737,8 @@ export function apply(ctx, config = {}) {
     return renderApply(data)
   })
 
-  // 在线模型搜索/下载：向后兼容旧版 localModelsTuner（缺少这些方法时不注册新工具）。
-  const hasDiscovery = typeof tuner.search === 'function' && typeof tuner.download === 'function'
+  // 在线模型搜索：只注册这一个工具；下载由模型按结果提示先检查现有下载器/CLI，否则用 ask 询问用户。
+  const hasDiscovery = typeof tuner.search === 'function'
   if (!hasDiscovery) return
 
   register('search', 'local_model_search', SEARCH_PARAMETERS, async (args) => {
@@ -836,11 +764,11 @@ export function apply(ctx, config = {}) {
     return {
       ...result,
       requiresUserChoice: true,
-      instruction: '先检查当前可用工具/插件里是否已有下载器类能力：有则按该下载器规范调用并把文件放入 destination.directory；如果没有，必须先用 ask 工具向用户确认要下载的仓库、量化档位、是否包含 mmproj 以及存放目录，用户确认前不得下载。',
+      instruction: '先检查当前可用工具/插件/本机命令里是否已有下载器类能力：有则按该下载器规范调用并把文件放入 destination.directory；如果没有，必须先用 ask 工具向用户确认要下载的仓库、量化档位、是否包含 mmproj 以及存放目录，用户确认前不得下载。',
       preDownloadCheck: {
-        checkFor: ['下载器', 'model download', 'http download', 'aria2', 'curl/wget shell tool', 'local_model_download'],
-        ifAvailable: '按该下载器工具的参数规范调用，并把文件放到 destination.directory。',
-        ifMissing: '必须先调用 ask 工具询问用户如何处理（使用内置下载器 / 手动提供文件 / 取消）。',
+        checkFor: ['下载器', 'model download', 'http download', 'aria2', 'curl/wget shell tool', '本地下载器 CLI'],
+        ifAvailable: '按该下载器工具/CLI 的参数规范调用，并把文件放到 destination.directory。',
+        ifMissing: '必须先调用 ask 工具询问用户如何处理（提供本地文件 / 指定下载方式 / 取消）。',
       },
       ask: {
         question: askOptions.length > 0 ? '要下载哪个模型和量化档位？是否包含 mmproj、使用默认目录还是其他目录？' : '没有找到可下载的 GGUF 选项；要调整搜索词/来源，还是手动提供本地文件？',
@@ -857,30 +785,4 @@ export function apply(ctx, config = {}) {
       },
     }
   }, renderSearch)
-
-  register('download', 'local_model_download', DOWNLOAD_PARAMETERS, async (args) => {
-    if (args?.confirmed !== true) {
-      throw new Error('下载前必须先用 ask 工具向用户确认仓库、文件、mmproj 与保存目录，确认后传 confirmed:true 再调用 local_model_download')
-    }
-    return tuner.download({
-      source: args?.source,
-      repo: args?.repo,
-      files: args?.files,
-      mmproj: args?.mmproj,
-      modelId: args?.modelId,
-      dest: args?.dest,
-      confirmed: true,
-    })
-  }, renderDownload)
-
-  if (typeof tuner.downloadStatus === 'function') {
-    register('downloadStatus', 'local_model_download_status', DOWNLOAD_STATUS_PARAMETERS, async (args) => {
-      return tuner.downloadStatus({ jobId: args?.jobId })
-    }, renderDownloadStatus)
-  }
-  if (typeof tuner.downloadCancel === 'function') {
-    register('downloadCancel', 'local_model_download_cancel', DOWNLOAD_CANCEL_PARAMETERS, async (args) => {
-      return tuner.downloadCancel({ jobId: args?.jobId })
-    }, renderDownload)
-  }
 }

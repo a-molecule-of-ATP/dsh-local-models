@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../../LICENSE)
 
-把本地模型的「状态 / 诊断 / 日志 / 历史 / 调参」以及「在线搜索 / 下载」按用途拆成专注的 DSH Agent 工具：5 个调优工具 + 4 个在线模型工具。它不直接读写配置，也不重复实现显存预算：通过 Cordis 服务 `localModelsTuner` 调用 `dsh-local-models` 的后端能力（实时 GPU 探测 + 实测校准 + 实测曲线 + 日志/运行历史 + 本地下载器），让对话里的 Agent 完成 **搜索 → ask 确认 → 下载 → 诊断 → 自定义调参 → 试启动 → 再诊断** 的闭环，预设只作为起点。
+把本地模型的「状态 / 诊断 / 日志 / 历史 / 调参」以及「在线模型搜索」按用途拆成专注的 DSH Agent 工具：5 个调优工具 + 1 个在线搜索工具。它不直接读写配置，也不重复实现显存预算：通过 Cordis 服务 `localModelsTuner` 调用 `dsh-local-models` 的后端能力，让对话里的 Agent 完成 **搜索 → 检查下载器 / ask 确认 → 诊断 → 自定义调参 → 试启动 → 再诊断** 的闭环，预设只作为起点。
 
 ## 依赖与安装
 
@@ -20,18 +20,14 @@
 | `local_model_history` | 运行历史 | — | `modelId`、`historyLimit`、`requestLimit` | 返回运行性能历史：状态/停止原因/错误、参数快照、用时、TTFT/速度 tokens/s、显存峰值、输入输出 tokens、最近请求错误。只读 |
 | `local_model_tune` | 调参 | `modelId` | `preset`、`params`、`contextWindow`、`maxTokens`、`dryRun`、`start` | 不传 `preset`/`params` 时对比全部三个预设；传 `preset` 和/或 `params` + `dryRun:true` 只预览预算与改动；不设 `dryRun` 则保存配置（运行中会先停），`start:true` 保存后试启动并返回结果/启动日志尾部；`feasible=false` 拒绝写入 |
 | `local_model_search` | 在线搜索模型 | `query` | `source`（all/modelscope/huggingface）、`limit` | 搜索 ModelScope/HuggingFace GGUF 仓库，返回候选、量化档位、分片、mmproj 与默认下载目录；结果要求模型先检查当前可用工具/插件是否有下载器，没有必须先调用 `ask` 询问用户 |
-| `local_model_download` | 下载模型 | `source`、`repo`、`files`、`confirmed` | `mmproj`、`modelId`、`dest` | 在用户通过 `ask` 确认后传 `confirmed:true`，调用本地后台下载器；默认落 `<stateDir>/models/<modelId>/`，主模型 `model.gguf`、分片保留原名、mmproj 存 `mmproj.gguf`；支持 `.part` 断点续传 |
-| `local_model_download_status` | 下载进度 | — | `jobId` | 查看指定或最近下载任务状态、进度与错误 |
-| `local_model_download_cancel` | 取消下载 | — | `jobId` | 取消进行中的下载任务，保留 `.part` 以便续传 |
 
 工具输出同时有结构化 `data` 与中文渲染文本（诊断信号、日志行、历史指标、参数改动、预算、试启动结果、搜索结果与下载进度），便于 Agent 直接引用。
 
-### 在线模型搜索与下载流程
+### 在线模型搜索流程
 
 1. `local_model_search` 只搜索不下载，返回 `candidates`（仓库、量化选项、文件列表、mmproj）和 `destination.directory`（默认 `<stateDir>/models/<id>/`）。
-2. 返回结果附带 `preDownloadCheck` 与 `instruction`：模型必须先检查当前可用工具/插件里有没有下载器类能力；**有则按该下载器规范调用，没有则必须先调用 `ask` 工具询问用户**如何处理。返回的 `ask.options` 直接给出可选仓库/量化档位。
-3. 用户通过 `ask` 确认仓库、文件、是否包含 mmproj 和目录后，调用 `local_model_download` 并传 `confirmed:true`；未确认会直接拒绝。
-4. 用 `local_model_download_status` 查看进度；取消用 `local_model_download_cancel`。下载器支持 `.part` 断点续传与文件大小校验。
+2. 返回结果附带 `preDownloadCheck` 与 `instruction`：模型必须先检查当前可用工具/插件/本机命令里有没有下载器类能力；**有则按该下载器规范调用**，没有则**必须先调用 `ask` 工具询问用户**如何处理。返回的 `ask.options` 直接给出可选仓库/量化档位。
+3. 下载器核心（支持 `.part` 断点续传、取消与大小校验）在 `dsh-local-models` 的 `lib/model-download.js` 中提供给内部/后续 CLI 或面板使用；当前不额外注册下载类 Agent 工具，避免绕过“先检查已有下载器”的规则。
 
 ### 自定义参数 `params`（`local_model_tune`）
 
