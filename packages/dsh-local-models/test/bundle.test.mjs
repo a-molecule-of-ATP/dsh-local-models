@@ -17,10 +17,28 @@ test('单包三组件：package.json 暴露 ./profile 与 ./tune 子路径入口
   assert.equal(pkg.exports['.'], './lib/index.js')
   assert.equal(pkg.exports['./profile'], './lib/profile/index.js')
   assert.equal(pkg.exports['./tune'], './lib/tune/index.js')
+  assert.equal(pkg.exports['./profile/locale/*.json'], './locale/profile/*.json')
+  assert.equal(pkg.exports['./tune/locale/*.json'], './locale/tune/*.json')
   assert.ok(pkg.files.includes('presets/'))
   assert.ok(fs.existsSync(path.join(PKG_DIR, 'lib', 'profile', 'index.js')))
   assert.ok(fs.existsSync(path.join(PKG_DIR, 'lib', 'profile', 'owner-discovery.js')))
   assert.ok(fs.existsSync(path.join(PKG_DIR, 'lib', 'tune', 'index.js')))
+})
+
+test('子路径组件自带中英文 locale 标题与描述（插件管理页组件行读取 ./<subpath>/locale/*.json）', () => {
+  for (const subpath of ['profile', 'tune']) {
+    for (const lang of ['zh', 'en']) {
+      const file = path.join(PKG_DIR, 'locale', subpath, `${lang}.json`)
+      assert.ok(fs.existsSync(file), `${subpath}/${lang}.json 应存在`)
+      const json = JSON.parse(fs.readFileSync(file, 'utf8'))
+      assert.ok(typeof json.meta?.title === 'string' && json.meta.title.trim().length > 0, `${subpath}/${lang} 缺少 meta.title`)
+      assert.ok(typeof json.meta?.description === 'string' && json.meta.description.trim().length > 0, `${subpath}/${lang} 缺少 meta.description`)
+    }
+  }
+  const zhTune = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'locale', 'tune', 'zh.json'), 'utf8'))
+  assert.equal(zhTune.meta.title, '本地模型调优工具')
+  const zhProfile = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'locale', 'profile', 'zh.json'), 'utf8'))
+  assert.equal(zhProfile.meta.title, '本地模型精简层')
 })
 
 test('三个组件各自带自有图标：根 / profile / tune 的 icon 导出都指向包内 SVG', () => {

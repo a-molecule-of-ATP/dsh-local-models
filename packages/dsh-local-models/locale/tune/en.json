@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Local model tuner",
+    "description": "Seven focused tools for local GGUF models: status, diagnose, logs, run history, tuning, online search and auto evaluation; presets are just starting points."
+  }
+}
