@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { discoverDeclaredTools, discoverToolOwners, findProfileDirs, listPluginPackages, parseDeclaredTools } from '../lib/profile/owner-discovery.js'
+import { discoverDeclaredTools, discoverPluginLabels, discoverToolOwners, findProfileDirs, listPluginPackages, parseDeclaredTools, parseInventorySnapshot } from '../lib/profile/owner-discovery.js'
 
 function makeProfile() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-owner-scan-'))
@@ -100,6 +100,44 @@ test('parseDeclaredTools / discoverDeclaredTools：manifest 显式声明优先�
   assert.equal(result.owners.local_model_status, 'locale-pkg')
   assert.equal(result.tools.declared_tool.displayName, '声明工具')
   assert.equal(result.tools.declared_tool.displayNameEn, 'Declared')
+})
+
+test('parseInventorySnapshot / Loader 清单：解析模块包名、双语标题，并用于标签覆盖与归属过滤', () => {
+  const inventory = parseInventorySnapshot({
+    entries: [
+      { entryId: 'e1', moduleName: '@scope/dsh-demo/subpath', meta: { title: { zh: '演示插件', en: 'Demo Plugin' } }, enabled: true },
+      { entryId: 'e2', moduleName: 'dsh-world-core', meta: { title: '世界核心' }, enabled: true },
+      { entryId: 'e3', moduleName: './relative/ignored', meta: { title: '忽略' }, enabled: true },
+    ],
+    agentPresets: [
+      { id: 'p1', rows: [{ entryId: 'r1', moduleName: 'dsh-local-tune', meta: { title: { en: 'Local Tune', zh: '本地调优' } }, enabled: 'conditional' }] },
+    ],
+  })
+  const byName = Object.fromEntries(inventory.map((item) => [item.name, item]))
+  assert.deepEqual(Object.keys(byName).sort(), ['@scope/dsh-demo', 'dsh-local-tune', 'dsh-world-core'])
+  assert.equal(byName['@scope/dsh-demo'].displayName, '演示插件')
+  assert.equal(byName['@scope/dsh-demo'].displayNameEn, 'Demo Plugin')
+  assert.equal(byName['dsh-local-tune'].displayName, '本地调优')
+
+  const { home, profile } = makeProfile()
+  const patchPkg = (name, dsh) => {
+    const pj = path.join(profile, 'node_modules', ...name.split('/'), 'package.json')
+    const pkg = JSON.parse(fs.readFileSync(pj, 'utf8'))
+    pkg.dsh = { ...pkg.dsh, ...dsh }
+    fs.writeFileSync(pj, JSON.stringify(pkg))
+  }
+  patchPkg('dsh-world-core', { tools: ['declared_tool'] })
+  fs.mkdirSync(path.join(profile, 'node_modules', 'unused-plugin'), { recursive: true })
+  fs.writeFileSync(path.join(profile, 'node_modules', 'unused-plugin', 'package.json'), JSON.stringify({
+    name: 'unused-plugin', dsh: { tools: ['unused_only'] },
+  }))
+  const roots = [path.join(home, 'profiles')]
+  // Loader 只列出 dsh-world-core：unused-plugin 的声明应被过滤掉
+  const declared = discoverDeclaredTools({ roots, inventory })
+  assert.equal(declared.owners.declared_tool, 'dsh-world-core')
+  assert.equal(declared.owners.unused_only, undefined, '未加载插件不参与声明归属')
+  const labels = discoverPluginLabels({ roots, inventory })
+  assert.equal(labels['dsh-world-core'], '世界核心')
 })
 
 test('listPluginPackages 忽略非插件包（无 dsh/cordis 字段）', () => {

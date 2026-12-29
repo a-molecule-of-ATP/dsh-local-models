@@ -5,7 +5,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 7 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune` / `local_model_search` / `local_model_eval`），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 38/38 测试文件（371 例）通过。**
+> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 7 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune` / `local_model_search` / `local_model_eval`），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 38/38 测试文件（372 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）；
 > 全部文档的职责边界、阅读顺序与同步约定见 [`docs/README.md`](docs/README.md)（文档索引）。
@@ -86,7 +86,6 @@ dsh-local-models/
 │  ├─ archive/                     历史文档（Phase 1 契约与报告，只读）
 │  ├─ ui-preview-horizontal.html   2026-12-29 面板视觉基准（静态 HTML，含运行中示例切换/实测控件/上下文滑轨）
 │  └─ ui-preview-v2.html / ui-preview-v3.html  早期界面视觉稿
-├─ shared/                         预留：Node/浏览器共用纯函数（Phase 1 未使用，暂为空）
 ├─ THIRD_PARTY_NOTICES.md          第三方声明（vendored schemastery / cosmokit / sharp 及其依赖）
 ├─ CONTRIBUTING.md                 贡献指南（开发约定、提交前检查、文档同步）
 ├─ LICENSE                         MIT 许可证全文
@@ -121,7 +120,7 @@ dsh-local-models/
 - **运行性能历史**：每次启动（`manual` / `request` 触发，上下文探测不记录）到停止/异常退出/启动失败记录一条：
   启动参数快照（`contextWindow` / `maxTokens` / `kvType` / `parallel` / `flashAttention` / `fit` / `ngl` / `vision` / `extraArgs`）、
   上下文档位、请求数、TTFT（最近/平均）、生成速度 tokens/s（优先 llama-server 响应 `timings.predicted_per_second`，否则按首字后耗时估算）、显存峰值（校准值与请求结束按 PID 实测取最大）、输入/输出 tokens、用时、停止原因与异常退出原因；
-  按时间倒序展示最近 50 条（磁盘最多保留 200 条），并按参数组合分组对比平均速度、平均 TTFT、显存峰值与最近运行。落盘 `<stateDir>/run-history.json`（临时文件 + 原子替换，损坏文件容错为空）。
+  按时间倒序展示全部保留记录（磁盘最多保留 1000 条），并按参数组合分组对比平均速度、平均 TTFT、显存峰值与最近运行。落盘 `<stateDir>/run-history.json`（临时文件 + 原子替换，损坏文件容错为空）。
 - **Agent 工具（独立包 `dsh-local-tune`）**：按用途拆成 5 个专注工具，避免单工具堆多个 action：
   - `local_model_status`（状态总览）、`local_model_diagnose`（诊断信号 + 最近运行 + 日志尾部）、`local_model_logs`（读取/过滤日志尾部并探测 OOM）、`local_model_history`（运行性能历史）、`local_model_tune`（不传 `preset`/`params` 时对比三个预设；传 `preset` 和/或 `params` + `dryRun:true` 只预览；正式调用保存配置并按需 `start:true` 试启动，失败返回 `startError` 与启动日志尾部且保留已保存配置，便于再诊断调参）。
   - `params` 可调 `contextWindow`（2048–1048576）、`maxTokens`（256–32768）、`kvType`（`q8_0`/`f16`）、`flashAttention`（`on`/`off`/`auto`）、`parallel`（1–8）、`ngl`（0–999）、`fit`（boolean）、`extraArgs`（`--` 开头的字符串数组，≤32 项），以及一等语义化高级参数：MoE 专家放置/缓存（`cpuMoe` / `nCpuMoe` / `moeCacheMiB` / `moeCacheCpuShare`）、投机解码 MTP/DFlash/DSpark/ngram（`specType` / `specDraftModel` / `specDraftMax` / `specDraftMin` / `specDraftNgl` / `specDraftUbatch` / `specDraftCpuMoe`）、主机提示缓存（`cacheRamMiB` / `ctxCheckpoints`）；可同时传 `preset` + `params`（`params` 覆盖预设）。
@@ -322,14 +321,13 @@ WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp
 - **仅本机可用**：bridge 只接受回环地址请求；无鉴权、无远程访问、无多用户隔离。
 - **进程生命周期简单**：运行时状态在内存里，重启 DSH 默认不恢复上次运行的模型（有任务发消息会按 `autoStartOnRequest` 自动拉起；`prewarmEngine` 默认开启，启动时仅预热 llama-server 可执行文件与 GPU 后端，不加载模型、不占显存）；
   同一模型只保留一个运行实例，但显存允许时可同时运行多个模型（不同模型各自独立进程/端口）；配置 `baseUrl` 的外部模型直接路由到已有 OpenAI 兼容服务（如 llama-server / Ollama / LM Studio），插件不启动/不结束外部进程、不校验其显存预算；删除模型默认只删配置、不动磁盘上的 GGUF，仅当模型位于模型库内并勾选「同时删除模型库内文件」时才清理 `models/<id>/`，外部 GGUF 永不删除；模型库里的孤儿目录需在磁盘管理卡片中单独确认清理。
-- **运行历史边界**：最多保留 200 条（面板展示最近 50 条），每次运行仅保留最近 30 条请求明细、其余按累计值聚合；显存峰值依赖启动校准与请求结束时的按 PID 实测采样，
+- **运行历史边界**：最多保留 1000 条（面板与 `/api/dsh-local-models/run-history` 默认返回全部保留记录），每次运行仅保留最近 30 条请求明细、其余按累计值聚合；显存峰值依赖启动校准与请求结束时的按 PID 实测采样，
   取不到 GPU 进程显存时只显示已拿到校准值的峰值；上下文探测（`origin=probe`）不写入历史。
 - **调优工具边界**：`local_model_tune` 的推荐上下文是预算口径（静态 GGUF 估算 / 实测校准 / 实测曲线），已计入草稿模型、MoE 卸载/缓存估算与主机内存提示；MoE 省显存按保守比例估算，真机启动仍以 llama-server 实测为准；对比全部预设时会按当前空闲显存计算，显存被其它程序占用时推荐档会相应变低；正式应用会停止正在运行的目标模型，`start: true` 时会按新参数试启动，`start` 失败会保留已保存配置并返回启动日志尾部；诊断信号基于日志关键词与历史统计，不会自动改参数，也不提供后台自动调优，参数选择与迭代由 Agent 在对话中决定。
-- **日志轮转**：`<stateDir>/plugin.log` 超 2 MiB、`<stateDir>/logs/<id>.log` 在下次启动前超 5 MiB 时改名为 `.1` 备份；不是按天/按大小实时切分，长时间运行仍建议定期清理 `.1`。
-- **白名单限制**：`tools.restrict()` 只过滤 inherited tools，宿主 agent scope 自注册的工具（如 `cua_run_code`）去不掉，面板只能标注「不可移除」并撤回其说明段；白名单至少保留一个工具。工具中文释义/来源采用静态词典 + 自动学习词典：`catalog.json` 刷新时，未命中的工具会立刻用宿主 description 首句和 `owner-discovery` 发现的插件包补入 `<stateDir>/tool-dictionary.auto.json`，面板下次读取即生效；新插件若没有中文 description 仍只能展示原文。
+- **日志轮转**：`<stateDir>/plugin.log` 超 2 MiB、`<stateDir>/logs/<id>.log` 或 profile 日志在下次启动前超 5 MiB 时按 `.1` → `.2` → `.3` 轮转，最多保留 3 份备份；不是按天/按大小实时切分，长期运行可定期清理旧备份。
+- **白名单限制**：`tools.restrict()` 只过滤 inherited tools，宿主 agent scope 自注册的工具（如 `cua_run_code`）由宿主直接注册、当前 DSH API 无移除入口，面板只能标注「不可移除」并撤回其说明段；白名单至少保留一个工具。工具归属与中文名优先使用宿主 Loader `pluginInventory.list()` 的已加载模块与解析后的标题，其次使用插件 `package.json` 的 `dsh.tools` 声明、`locale/zh.json`、源码 `name` 字面量扫描和静态/自动学习词典，归属来源会标为「声明 / MCP / 推断 / 词典」。
 - **平台**：GPU/显存探测已按平台接入 provider：Windows/Linux NVIDIA（`nvidia-smi`）、Linux AMD（`rocm-smi` → DRM sysfs）、macOS Apple Silicon 统一内存（`vm_stat` + 系统内存，预算安全余量提高到 12% / 2048–8192 MiB）；Windows 非 NVIDIA 仅当安装 `rocm-smi` 时可探测，否则返回未探测。POSIX 停止进程走独立进程组 `SIGTERM` → 8 秒超时 `SIGKILL`，Windows 仍走 `taskkill /T /F`。当前真机验证仍在 Windows + NVIDIA；其他平台已有解析 fixture 与进程信号单测，未做真机端到端验证。
 - **精简层组件 `local-profile` 行为边界**：只控制工具集与说明段白名单、屏蔽 skill 目录与工作区指令注入，不注入自写提示词，也不改写 DSH 的工具 schema。
-- **`shared/` 为空**：Phase 1 的共享纯函数都放在 `packages/dsh-local-models/lib/` 内。
 
 ## 贡献
 

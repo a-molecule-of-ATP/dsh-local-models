@@ -182,7 +182,7 @@ test('createRunHistory：无文件路径时纯内存工作；非法参数安全�
   const rec = env.history.list({ limit: 1 })[0]
   assert.equal(rec.avgTtftMs, 50)
   assert.equal(rec.tokensPerSec, null)
-  assert.equal(RUN_HISTORY_LIMIT, 200)
+  assert.equal(RUN_HISTORY_LIMIT, 1000)
 })
 
 test('runParamsOf：抽取启动参数快照并补默认值；无效输入返回默认快照', () => {

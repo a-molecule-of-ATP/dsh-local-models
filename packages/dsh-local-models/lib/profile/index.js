@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { discoverDeclaredTools, discoverPluginLabels, discoverToolOwners } from './owner-discovery.js'
+import { rotateIfLarge } from '../logrotate.js'
+import { discoverDeclaredTools, discoverPluginLabels, discoverToolOwners, parseInventorySnapshot } from './owner-discovery.js'
 import {
   DEFAULT_DROP_CONTEXTS,
   DEFAULT_PROFILES,
@@ -42,14 +43,7 @@ function expandHome(value) {
 }
 
 function rotateIfNeeded(file) {
-  try {
-    if (fs.statSync(file).size < LOG_MAX_BYTES) return
-    const backup = `${file}.1`
-    try { fs.rmSync(backup, { force: true }) } catch { /* ignore */ }
-    fs.renameSync(file, backup)
-  } catch {
-    /* ignore */
-  }
+  return rotateIfLarge(file, LOG_MAX_BYTES, 3)
 }
 
 export function apply(ctx, config = {}) {
@@ -103,6 +97,40 @@ export function apply(ctx, config = {}) {
   let catalogTimer = null
   let lastCatalogSignature = ''
   let catalogWarned = false
+  let loaderInventory = null
+  let loaderInventorySignature = ''
+  let loaderInventoryWarned = false
+
+  // Loader 是插件是否真正加载、以及宿主解析后显示名的权威来源；宿主未提供 service 或被禁用时退回 node_modules 扫描。
+  const refreshLoaderInventory = async () => {
+    let service = null
+    try {
+      service = typeof ctx.get === 'function' ? ctx.get('pluginInventory') : null
+    } catch {
+      service = null
+    }
+    if (!service || typeof service.list !== 'function') {
+      loaderInventory = null
+      loaderInventorySignature = ''
+      return
+    }
+    try {
+      const snapshot = await service.list()
+      const next = parseInventorySnapshot(snapshot)
+      const signature = JSON.stringify(next)
+      if (signature !== loaderInventorySignature) {
+        loaderInventorySignature = signature
+        loaderInventory = next
+      }
+    } catch (error) {
+      if (!loaderInventoryWarned) {
+        loaderInventoryWarned = true
+        log(`pluginInventory read failed, falling back to node_modules scan: ${error?.message ?? error}`)
+      }
+      loaderInventory = null
+      loaderInventorySignature = ''
+    }
+  }
 
   // DSH 重启后先把上一次采集到的说明段清单 / 可见工具读回来作为基线：
   // 说明段只能由 system-prompt/assemble 重新采集，若起点是空数组，
@@ -144,17 +172,19 @@ export function apply(ctx, config = {}) {
       const toolNames = [...new Set([...catalogInstalled, ...catalogVisible, ...catalogLocked])]
         .filter((name) => name && name !== 'run_code')
       const roots = profileRoots()
-      const declared = discoverDeclaredTools({ roots })
+      const inventory = loaderInventory
+      const declared = discoverDeclaredTools({ roots, inventory })
       const scannedOwners = discoverToolOwners({
         toolNames,
         roots,
+        inventory,
         cacheFile: path.join(stateDir(), 'owner-cache.json'),
       })
       const owners = { ...scannedOwners, ...declared.owners }
       const ownerSources = {}
       for (const name of Object.keys(declared.owners)) ownerSources[name] = 'declared'
       for (const name of Object.keys(scannedOwners)) if (!ownerSources[name]) ownerSources[name] = 'inferred'
-      const pluginLabels = discoverPluginLabels({ roots })
+      const pluginLabels = discoverPluginLabels({ roots, inventory })
       const signature = JSON.stringify([
         catalogInstalled,
         catalogVisible,
@@ -165,6 +195,7 @@ export function apply(ctx, config = {}) {
         ownerSources,
         declared.tools,
         pluginLabels,
+        inventory?.map((item) => [item.name, item.displayName, item.enabled]) ?? null,
       ])
       if (signature === lastCatalogSignature) return
       const payload = buildCatalog({
@@ -195,7 +226,12 @@ export function apply(ctx, config = {}) {
   const scheduleCatalogWrite = () => {
     if (stopped) return
     if (catalogTimer) return
-    catalogTimer = setTimeout(writeCatalogNow, 120)
+    catalogTimer = setTimeout(() => {
+      catalogTimer = null
+      void refreshLoaderInventory().then(() => {
+        if (!stopped) writeCatalogNow()
+      })
+    }, 120)
     if (typeof catalogTimer.unref === 'function') catalogTimer.unref()
   }
 

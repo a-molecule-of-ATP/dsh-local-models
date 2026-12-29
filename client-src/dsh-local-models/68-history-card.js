@@ -148,7 +148,7 @@
           'div',
           { className: 'dsh-lm-card-head' },
           h('div', { className: 'dsh-lm-card-title' }, '运行性能历史记录'),
-          pill('最近 ' + runs.length + ' 次', 'neutral', '最多保留 200 条，本面板展示最近 50 条'),
+          pill('最近 ' + runs.length + ' 次', 'neutral', '最多保留 1000 条，本面板展示全部保留记录'),
           h('span', { className: 'dsh-lm-grow' }),
         ),
         h(

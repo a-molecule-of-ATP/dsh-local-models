@@ -51,6 +51,6 @@
 - 仓库：`dsh-local-models`（npm workspaces），两个可发布包：`packages/dsh-local-models`、`packages/dsh-local-tune`。
 - 运行时包对外提供组件：`local-models`（运行时 + 面板 + bridge + 引擎/模型库/显存预算/运行历史）与 `local-profile`（精简层）。
 - 调优包提供 7 个 Agent 工具：`local_model_status`、`local_model_diagnose`、`local_model_logs`、`local_model_history`、`local_model_tune`、`local_model_search`、`local_model_eval`。
-- 验证：`npm run verify` 通过 38/38 测试文件、371 例（`dsh-local-models` 35 文件 364 例 + `dsh-local-tune` 3 文件 7 例）。
+- 验证：`npm run verify` 通过 38/38 测试文件、372 例（`dsh-local-models` 35 文件 365 例 + `dsh-local-tune` 3 文件 7 例）。
 - 工具归属交接单：`docs/handoff-dsh-tool-ownership-issue.md`，可直接交给另一个 AI 整理并提交 DSH 官方 Issue。
-- 主要文档缺口（后续可补）：在线模型下载（当前只有搜索工具）、跨平台真机验收记录、正式发布流程；当前仅记录在根 README 的「当前限制」。
+- 功能边界：在线模型下载明确不做（只保留 `local_model_search`）；仅本机回环访问、无多用户隔离，其余已知限制以根 README「当前限制」为准。

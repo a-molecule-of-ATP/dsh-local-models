@@ -622,7 +622,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         },
         importJob: importManager ? importManager.snapshot() : null,
         probeJob: probeManager.snapshot(),
-        runHistory: runHistory.list({ limit: 50 }),
+        runHistory: runHistory.list({ limit: runHistory.limit }),
         libraryDisk,
         gpu,
         preset: presetView(),
@@ -925,7 +925,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
     getRunHistory(payload = {}) {
       const modelId = typeof payload?.modelId === 'string' && payload.modelId.trim().length > 0 ? payload.modelId.trim() : null
       const limitNum = Number(payload?.limit)
-      const limit = Number.isFinite(limitNum) && limitNum > 0 ? Math.min(200, Math.trunc(limitNum)) : 50
+      const limit = Number.isFinite(limitNum) && limitNum > 0 ? Math.min(runHistory.limit, Math.trunc(limitNum)) : runHistory.limit
       return { runs: runHistory.list({ modelId, limit }) }
     },
 
@@ -934,7 +934,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       const modelId = typeof payload?.modelId === 'string' && payload.modelId.trim().length > 0 ? payload.modelId.trim() : null
       const removed = runHistory.clear(modelId)
       log(`run history cleared: model=${modelId ?? 'all'} removed=${removed}`)
-      return { runs: runHistory.list({ limit: 50 }) }
+      return { runs: runHistory.list({ limit: runHistory.limit }) }
     },
 
     // 参数预设 / 一键调优：列出模型与预设、按显存预算预览、应用预设（供 agent 工具调用）。

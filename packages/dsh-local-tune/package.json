@@ -1,7 +1,7 @@
 {
   "name": "dsh-local-tune",
   "version": "0.1.0",
-  "description": "面向 Agent 的本地模型诊断与调参工具：按用途拆分为 local_model_status / local_model_diagnose / local_model_logs / local_model_history / local_model_tune 五个工具，支持查看日志与运行历史、自定义调整参数并试启动验证。",
+  "description": "面向 Agent 的本地模型诊断与调参工具包：提供 local_model_status / local_model_diagnose / local_model_logs / local_model_history / local_model_tune / local_model_search / local_model_eval 共 7 个工具，支持状态、日志、运行历史、在线搜索、自定义调参、试启动验证与自动评测闭环。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

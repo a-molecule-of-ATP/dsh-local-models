@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-export const RUN_HISTORY_LIMIT = 200
+export const RUN_HISTORY_LIMIT = 1000
 const REQUESTS_PER_RUN_LIMIT = 30
 
 function round1(value) {
