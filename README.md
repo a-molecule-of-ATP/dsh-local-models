@@ -7,7 +7,8 @@
 
 > **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 5 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，覆盖诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 35/35 测试文件（363 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
-> 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）。
+> 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）；
+> 全部文档的职责边界、阅读顺序与同步约定见 [`docs/README.md`](docs/README.md)（文档索引）。
 
 **目录**
 
@@ -19,6 +20,7 @@
 - [当前限制](#当前限制)
 - [贡献](#贡献)
 - [许可证](#许可证)
+- [文档索引](docs/README.md)
 
 ## 单包双组件
 
@@ -79,6 +81,7 @@ dsh-local-models/
 │  └─ release.mjs                  verify + 打包两个包的 tgz 到 dist/ 并校验内容（默认 dry-run）
 ├─ dist/                           发布产物（*.tgz + SHA256SUMS，已 gitignore）
 ├─ docs/
+│  ├─ README.md                    文档索引（各文档职责、阅读顺序、同步约定与当前快照）
 │  ├─ archive/                     历史文档（Phase 1 契约与报告，只读）
 │  ├─ ui-preview-horizontal.html   2026-12-29 面板视觉基准（静态 HTML，含运行中示例切换/实测控件/上下文滑轨）
 │  └─ ui-preview-v2.html / ui-preview-v3.html  早期界面视觉稿

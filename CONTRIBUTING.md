@@ -33,6 +33,7 @@
 
 - 改插件行为、配置字段、bridge 路由或启动参数时，同步更新根 [README.md](README.md) 与 [packages/dsh-local-models/README.md](packages/dsh-local-models/README.md)。
 - 调整 `lib/` 或 `client-src/` 的文件结构时，同步更新根 README 的「仓库结构」。
+- 增删文档或调整文档职责时，同步更新 [`docs/README.md`](docs/README.md) 的文档地图与当前快照。
 - 增删 vendored 依赖或升级版本时，同步更新 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、[packages/dsh-local-models/THIRD_PARTY_NOTICES.md](packages/dsh-local-models/THIRD_PARTY_NOTICES.md)（两份保持一致）以及 `.gitignore` 的放行规则。
 - 面板行为变化时更新 README 的面板说明；历史归档 `docs/archive/` 只读，不改写。
 
