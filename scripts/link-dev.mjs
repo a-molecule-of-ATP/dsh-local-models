@@ -33,8 +33,8 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
 
-/** 需要登记到 profile dependencies 的插件包（本地模型与精简层已合并为一个包、两个组件）。 */
-const PLUGIN_PACKAGES = ['dsh-local-models']
+/** 需要登记到 profile dependencies 的插件包（本地模型与精简层已合并为一个包、两个组件；local-tune 为独立工具包）。 */
+const PLUGIN_PACKAGES = ['dsh-local-models', 'dsh-local-tune']
 
 function defaultProfileDir() {
   const dshHome = String(process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh')

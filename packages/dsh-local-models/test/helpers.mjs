@@ -197,12 +197,19 @@ export function makeStubHost({ llm = {}, get = () => undefined } = {}) {
   const routes = []
   const listeners = new Map()
   const cleanups = []
+  const provides = {}
   const registerEffect = (fn) => {
     const dispose = fn()
     if (typeof dispose === 'function') cleanups.push(dispose)
   }
   const ctx = {
     llm: { registerAdapter() { return () => {} }, ...llm },
+    provide(name, value) {
+      provides[name] = value
+      return () => {
+        if (provides[name] === value) delete provides[name]
+      }
+    },
     inject(deps, callback) {
       callback({
         webServer: { register(route) { routes.push(route) } },
@@ -256,7 +263,7 @@ export function makeStubHost({ llm = {}, get = () => undefined } = {}) {
       }
     }
   }
-  return { ctx, routes, route, post, emit: ctx.emit, listeners, cleanups, dispose }
+  return { ctx, routes, route, post, emit: ctx.emit, listeners, cleanups, provides, dispose }
 }
 
 /** Reserve then release an ephemeral loopback port, so nothing listens on it. */

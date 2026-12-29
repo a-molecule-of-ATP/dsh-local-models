@@ -195,6 +195,22 @@ export function apply(ctx, config) {
     notifyModelsUpdated,
   })
 
+  // 参数预设/一键调优服务：供独立插件包 dsh-local-tune 的 agent 工具注入调用。
+  // 使用 ctx.provide 注册为 Cordis 服务，dsh-local-models 停用/卸载时自动回收。
+  let releaseTunerService = null
+  try {
+    if (typeof ctx.provide === 'function') {
+      releaseTunerService = ctx.provide('localModelsTuner', {
+        list: (payload) => manager.tuneList(payload),
+        preview: (payload) => manager.tunePreview(payload),
+        apply: (payload) => manager.tuneApply(payload),
+      })
+      log('localModelsTuner service provided')
+    }
+  } catch (error) {
+    log(`localModelsTuner provide failed: ${error?.message ?? error}`)
+  }
+
   function notifyModelsUpdated() {
     try {
       if (typeof ctx.emit === 'function') ctx.emit('llm/models-updated', PROVIDER_ID)
@@ -361,6 +377,11 @@ export function apply(ctx, config) {
     disposed = true
     log('dispose start')
     clearInterval(idleTimer)
+    try {
+      if (typeof releaseTunerService === 'function') releaseTunerService()
+    } catch {
+      /* ignore */
+    }
     engineManager.dispose()
     importManager.dispose()
     void supervisor.stopAll('shutdown').catch(() => {})

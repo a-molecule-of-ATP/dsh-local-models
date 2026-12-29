@@ -46,6 +46,7 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
 /** 插件包（本地模型 + 精简层已合并为一个包、两个组件）。 */
 const PACKAGES = [
   { name: 'dsh-local-models', dir: 'packages/dsh-local-models' },
+  { name: 'dsh-local-tune', dir: 'packages/dsh-local-tune' },
 ]
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
@@ -150,6 +151,8 @@ function runVerify() {
   process.stdout.write('[release] 运行 verify…\n')
   const r = run(process.execPath, [path.join(REPO_ROOT, 'packages', 'dsh-local-models', 'test', 'verify.mjs')], { stdio: 'inherit' })
   if (r.status !== 0) fail('dsh-local-models 的 verify 失败，已中止')
+  const tune = run(process.execPath, [path.join(REPO_ROOT, 'packages', 'dsh-local-tune', 'test', 'verify.mjs')], { stdio: 'inherit' })
+  if (tune.status !== 0) fail('dsh-local-tune 的 verify 失败，已中止')
 }
 
 /** 解压 .tgz 并返回文件条目列表（相对 `package/`）。 */
@@ -236,16 +239,18 @@ function updateShaSums(outDir, tgzPaths) {
 
 function printNextSteps(outDir, tgzs, versionOf) {
   const models = tgzs.get('dsh-local-models')
+  const tune = tgzs.get('dsh-local-tune')
   const profileDir = path.join(process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh'), 'profiles', 'desktop')
+  const addArgs = [models, tune].filter(Boolean).map((file) => `"file:${file}"`).join(' ')
   process.stdout.write([
     '',
     '[release] 下一步：',
     `  · 以发布快照安装到 profile（会把 link: 切成 file:，装的是 tgz 解包副本）：`,
-    `      cd "${profileDir}" && pnpm add "file:${models}"`,
+    `      cd "${profileDir}" && pnpm add ${addArgs}`,
     `  · 切回开发 link（改仓库即生效）：`,
     `      node scripts/link-dev.mjs --apply && cd "${profileDir}" && pnpm install`,
     `  · 发布到 npm（包名未加 scope，发布前确认归属）：`,
-    `      npm publish "${models}"`,
+    `      npm publish "${models}"${tune ? ` && npm publish "${tune}"` : ''}`,
     `  · 或把 tgz 作为 GitHub Release 附件上传。`,
     '',
   ].join('\n'))

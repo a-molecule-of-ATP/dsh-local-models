@@ -19,6 +19,7 @@ import {
   scanOllamaModels as scanOllamaLibrary,
 } from './model-library.js'
 import { createRunHistory, runParamsOf } from './run-history.js'
+import { resolveTunePlan, tunePresetCatalog, pickTuneParams, TUNE_PRESET_IDS } from './tuner.js'
 import { createImportManager } from './import-manager.js'
 import { createProbeManager } from './probe-manager.js'
 import { logPath, MODEL_ID_RE, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, validateModel } from './store.js'
@@ -169,8 +170,10 @@ export function probeBudgetOverlay(model, probeResults, caps, basis, base) {
   return overlay
 }
 
-export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration, readProbeResults, saveProbeResult, runHistory: providedRunHistory }) {
+export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration, readProbeResults, saveProbeResult, runHistory: providedRunHistory, detectGpu: providedDetectGpu, processMemory: providedProcessMemory }) {
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
+  const tuneDetectGpu = typeof providedDetectGpu === 'function' ? providedDetectGpu : detectGpu
+  const tuneProcessMemory = typeof providedProcessMemory === 'function' ? providedProcessMemory : processMemoryMiBForPid
   const runHistory = providedRunHistory || createRunHistory()
   const lastUsed = new Map()
   let importManager = providedImportManager || null
@@ -210,6 +213,98 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       log(`context probe saved: ${id} ctx=${model.contextWindow}`)
     },
   })
+
+  // ---- 参数预设 / 一键调优（agent 工具 local_model_tune 的后端能力） ----
+  const tuneBudgetFor = (env, candidate, caps) => {
+    const base = estimateModelVram(candidate, env.gpu, { calibration: env.calibration })
+    const basis = budgetBasis(env.gpu)
+    return {
+      ...base,
+      ...probeBudgetOverlay(candidate, env.probeResults, caps, basis, base),
+      basisFreeMiB: basis.basisFreeMiB,
+      liveFreeMiB: basis.liveFreeMiB,
+    }
+  }
+  // 运行中的模型：apply/saveModel 会先停掉它；推荐预算按「停掉后能回收自身占用」的口径计算。
+  const tuneEnvironment = async (model, baseGpu) => {
+    let gpu = baseGpu
+    const runtime = model ? supervisor.snapshot(model.id) : null
+    if (model && runtime && (runtime.state === 'running' || runtime.state === 'starting')) {
+      const free = Number(gpu?.freeMiB)
+      const pid = runtime.pid
+      if (gpu && Number.isFinite(free) && pid !== null && pid !== undefined) {
+        try {
+          const mib = await tuneProcessMemory(pid, gpu?.processes, { force: true })
+          const used = Number(mib)
+          if (Number.isFinite(used) && used > 0) gpu = { ...gpu, freeMiB: Math.round((free + used) * 10) / 10 }
+        } catch { /* 取不到实测占用时退回实时空闲 */ }
+      }
+    }
+    const calibration = (readCalibration ? readCalibration() : null) || {}
+    const probeResults = (readProbeResults ? readProbeResults() : null) || {}
+    return { gpu: gpu ?? null, runtime, calibration, probeResults }
+  }
+  const tuneGpuSummary = (gpu) => (gpu && typeof gpu === 'object'
+    ? {
+        name: gpu.name ?? null,
+        backend: gpu.backend ?? null,
+        totalMiB: Number.isFinite(Number(gpu.totalMiB)) ? Number(gpu.totalMiB) : null,
+        freeMiB: Number.isFinite(Number(gpu.freeMiB)) ? Number(gpu.freeMiB) : null,
+        stale: gpu.stale === true,
+      }
+    : { name: null, backend: null, totalMiB: null, freeMiB: null, stale: false })
+  const tuneModelSummary = (model, env, caps) => {
+    const runtime = env.runtime
+    const active = runtime?.state === 'running' || runtime?.state === 'starting'
+    const raw = tuneBudgetFor(env, model, caps)
+    const fitRaw = Number.isFinite(Number(raw.fitContextWindow)) ? Math.trunc(Number(raw.fitContextWindow)) : null
+    const native = caps?.nativeContextLength ?? null
+    const fit = fitRaw !== null && native !== null ? Math.min(fitRaw, native) : fitRaw
+    return {
+      id: model.id,
+      name: model.name,
+      gguf: model.gguf,
+      running: active,
+      runtimeState: runtime?.state ?? 'stopped',
+      nativeContextLength: native,
+      params: pickTuneParams(model),
+      budget: {
+        estimatedMiB: Number.isFinite(Number(raw.estimatedMiB)) ? Number(raw.estimatedMiB) : null,
+        freeMiB: Number.isFinite(Number(raw.freeMiB)) ? Number(raw.freeMiB) : null,
+        totalMiB: Number.isFinite(Number(raw.totalMiB)) ? Number(raw.totalMiB) : null,
+        fits: raw.fits === null || raw.fits === undefined ? null : Boolean(raw.fits),
+        headroomMiB: Number.isFinite(Number(raw.headroomMiB)) ? Number(raw.headroomMiB) : null,
+        fitContextWindow: fit,
+        suggestedContextWindow: Number.isFinite(Number(raw.suggestedContextWindow)) ? Math.trunc(Number(raw.suggestedContextWindow)) : null,
+        predictedMaxContext: Number.isFinite(Number(raw.predictedMaxContext)) ? Math.trunc(Number(raw.predictedMaxContext)) : null,
+        calibrated: raw.calibrated === true,
+        confidence: raw.confidence ?? null,
+        note: raw.note ?? null,
+      },
+    }
+  }
+  const tuneTarget = (payload) => {
+    const input = payload && typeof payload === 'object' ? payload : {}
+    const id = String(input.modelId ?? input.id ?? '').trim()
+    if (!id) {
+      const available = getConfig().models.map((model) => model.id)
+      throw new Error(`缺少 modelId（可用模型：${available.length > 0 ? available.join(', ') : '(无)'}）`)
+    }
+    const model = findModel(id)
+    if (!model) {
+      const available = getConfig().models.map((item) => item.id)
+      throw new Error(`没有这个模型：${id}（可用模型：${available.length > 0 ? available.join(', ') : '(无)'}）`)
+    }
+    return { input, model, id }
+  }
+  const tuneGpuOnce = async () => {
+    try {
+      return await tuneDetectGpu({ force: true })
+    } catch {
+      return null
+    }
+  }
+
   const manager = {
     lastUsed,
     touch: (id) => lastUsed.set(id, Date.now()),
@@ -518,6 +613,90 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       const removed = runHistory.clear(modelId)
       log(`run history cleared: model=${modelId ?? 'all'} removed=${removed}`)
       return { runs: runHistory.list({ limit: 50 }) }
+    },
+
+    // 参数预设 / 一键调优：列出模型与预设、按显存预算预览、应用预设（供 agent 工具调用）。
+    async tuneList(payload = {}) {
+      const input = payload && typeof payload === 'object' ? payload : {}
+      const filterId = String(input.modelId ?? input.id ?? '').trim()
+      const cfg = getConfig()
+      if (filterId && !cfg.models.some((model) => model.id === filterId)) {
+        const available = cfg.models.map((model) => model.id)
+        throw new Error(`没有这个模型：${filterId}（可用模型：${available.length > 0 ? available.join(', ') : '(无)'}）`)
+      }
+      const selected = filterId ? cfg.models.filter((model) => model.id === filterId) : cfg.models
+      const baseGpu = await tuneGpuOnce()
+      const models = []
+      for (const model of selected) {
+        const env = await tuneEnvironment(model, baseGpu)
+        const caps = readNativeContextCaps(model)
+        models.push(tuneModelSummary(model, env, caps))
+      }
+      return { gpu: tuneGpuSummary(baseGpu), presets: tunePresetCatalog(), models }
+    },
+
+    async tunePreview(payload = {}) {
+      const { input, model } = tuneTarget(payload)
+      const gpu = await tuneGpuOnce()
+      const env = await tuneEnvironment(model, gpu)
+      const caps = readNativeContextCaps(model)
+      const evaluate = (candidate) => tuneBudgetFor(env, candidate, caps)
+      const requested = input.preset === undefined || input.preset === null || String(input.preset).trim() === ''
+        ? null
+        : String(input.preset).trim()
+      const presetIds = requested ? [requested] : [...TUNE_PRESET_IDS]
+      const plans = presetIds.map((presetId) => resolveTunePlan({
+        model,
+        presetId,
+        contextWindow: input.contextWindow,
+        maxTokens: input.maxTokens,
+        nativeContextLength: caps?.nativeContextLength ?? null,
+        evaluate,
+      }))
+      return {
+        model: tuneModelSummary(model, env, caps),
+        gpu: tuneGpuSummary(env.gpu),
+        plan: plans[0],
+        presets: plans,
+      }
+    },
+
+    async tuneApply(payload = {}) {
+      const { input, model, id } = tuneTarget(payload)
+      if (input.preset === undefined || input.preset === null || String(input.preset).trim() === '') {
+        throw new Error(`缺少 preset（可用：${TUNE_PRESET_IDS.join(' / ')}）`)
+      }
+      const gpu = await tuneGpuOnce()
+      const env = await tuneEnvironment(model, gpu)
+      const caps = readNativeContextCaps(model)
+      const evaluate = (candidate) => tuneBudgetFor(env, candidate, caps)
+      const plan = resolveTunePlan({
+        model,
+        presetId: String(input.preset).trim(),
+        contextWindow: input.contextWindow,
+        maxTokens: input.maxTokens,
+        nativeContextLength: caps?.nativeContextLength ?? null,
+        evaluate,
+      })
+      const modelSummary = tuneModelSummary(model, env, caps)
+      const result = { model: modelSummary, gpu: tuneGpuSummary(env.gpu), ...plan }
+      if (input.dryRun === true) {
+        return { applied: false, dryRun: true, wasRunning: modelSummary.running, ...result }
+      }
+      if (!plan.feasible) {
+        throw new Error(`无法应用预设「${plan.presetName}」：${plan.reason || '显存预算不足'}。请先用 action:"preview" 查看其它预设，或释放显存后重试。`)
+      }
+      const wasRunning = modelSummary.running
+      await this.saveModel({ ...model, ...plan.params })
+      log(`tune applied: ${id} preset=${plan.preset} ctx=${plan.params.contextWindow} maxTokens=${plan.params.maxTokens}`)
+      return {
+        applied: true,
+        dryRun: false,
+        wasRunning,
+        model: { id: model.id, name: model.name, running: false, runtimeState: 'stopped' },
+        gpu: tuneGpuSummary(env.gpu),
+        ...plan,
+      }
     },
 
     async adoptModelToLibrary(payload = {}) {

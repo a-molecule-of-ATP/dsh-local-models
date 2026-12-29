@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "本地模型调优工具",
+    "description": "为 Agent 提供 local_model_tune 工具：按显存预算预览并应用本地模型参数预设（省显存 / 均衡 / 长上下文优先）。"
+  }
+}
