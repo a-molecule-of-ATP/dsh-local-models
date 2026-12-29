@@ -194,6 +194,8 @@ export function apply(ctx, config) {
     saveProbeResult,
     runHistory,
     notifyModelsUpdated,
+    modelsRoot: path.join(stateDir(), 'models'),
+    fetchImpl: ctx?.fetch ?? undefined,
   })
 
   // 参数预设/一键调优服务：供独立插件包 dsh-local-tune 的 agent 工具注入调用。
@@ -208,6 +210,11 @@ export function apply(ctx, config) {
         history: (payload) => manager.tuneHistory(payload),
         preview: (payload) => manager.tunePreview(payload),
         apply: (payload) => manager.tuneApply(payload),
+        search: (payload) => manager.modelSearch(payload),
+        download: (payload) => manager.modelDownload(payload),
+        downloadStatus: (payload) => manager.modelDownloadStatus(payload),
+        downloadCancel: (payload) => manager.modelDownloadCancel(payload),
+        defaultModelsDir: path.join(stateDir(), 'models'),
       })
       log('localModelsTuner service provided')
     }

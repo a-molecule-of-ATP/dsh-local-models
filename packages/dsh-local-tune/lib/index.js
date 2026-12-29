@@ -33,6 +33,13 @@ export const TOOL_NAMES = [
   'local_model_tune',
 ]
 
+export const DISCOVERY_TOOL_NAMES = [
+  'local_model_search',
+  'local_model_download',
+  'local_model_download_status',
+  'local_model_download_cancel',
+]
+
 const TUNE_PARAM_PROPERTIES = {
   contextWindow: {
     type: 'integer',
@@ -278,6 +285,89 @@ const TUNE_PARAMETERS = {
   required: ['modelId'],
 }
 
+const SEARCH_PARAMETERS = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    query: {
+      type: 'string',
+      description: '搜索关键词，例如 "Qwen3 4B GGUF" 或仓库名。',
+    },
+    source: {
+      type: 'string',
+      enum: ['all', 'modelscope', 'huggingface'],
+      description: '搜索来源：all（默认，ModelScope 优先 + HuggingFace）/ modelscope / huggingface。',
+    },
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 10,
+      description: '最多返回多少个候选仓库（默认 5，最多 10）。',
+    },
+  },
+  required: ['query'],
+}
+
+const DOWNLOAD_PARAMETERS = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    source: {
+      type: 'string',
+      enum: ['modelscope', 'huggingface'],
+      description: '下载来源，来自 local_model_search 的候选 source。',
+    },
+    repo: {
+      type: 'string',
+      description: '模型仓库，例如 "Qwen/Qwen3-4B-GGUF"。',
+    },
+    files: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '要下载的主模型文件路径列表（分片要把所有分片路径都传入）；通常直接取 local_model_search 候选 options[].files。',
+    },
+    mmproj: {
+      type: 'string',
+      description: '可选：mmproj 文件路径（来自候选 mmprojFiles），会存为 mmproj.gguf。',
+    },
+    modelId: {
+      type: 'string',
+      description: '可选：模型 id / 默认子目录名；不填按仓库名生成。',
+    },
+    dest: {
+      type: 'string',
+      description: '可选：下载目标目录绝对路径；用户未指定时留空，使用 destination.directory（模型库 models/<id>/）。',
+    },
+    confirmed: {
+      type: 'boolean',
+      description: '必须由用户通过 ask 工具确认后才传 true；未确认（false/省略）会拒绝下载。',
+    },
+  },
+  required: ['source', 'repo', 'files', 'confirmed'],
+}
+
+const DOWNLOAD_STATUS_PARAMETERS = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    jobId: {
+      type: 'string',
+      description: '可选：下载任务 id；不填返回最近任务与全部任务列表。',
+    },
+  },
+}
+
+const DOWNLOAD_CANCEL_PARAMETERS = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    jobId: {
+      type: 'string',
+      description: '可选：要取消的下载任务 id；不填取消最近进行中的任务。',
+    },
+  },
+}
+
 export const TOOL_OUTPUT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -295,6 +385,10 @@ export const TOOL_DESCRIPTIONS = {
   logs: '读取并过滤指定本地模型的 llama-server 日志尾部：支持字节数、正则过滤与最近 N 行，返回错误/警告关键词行与 OOM/显存分配失败探测结果。只读，适合排查启动失败、CUDA 错误、显存不足。',
   history: '查看本地模型的运行性能历史（可按 modelId 过滤）：每次运行的状态、停止/退出原因与错误、启动参数快照、用时、TTFT、生成速度 tokens/s、显存峰值、输入/输出 tokens 与最近请求错误，用于对比不同参数的效果。只读。',
   tune: '按显存预算预览或应用本地模型参数：不传 preset/params 时对比三个预设；传 preset 和/或 params 且 dryRun:true 时只预览预算、改动与可行性；不设 dryRun（或 false）时保存配置并按需试启动（start:true）。params 可自定义 contextWindow（2048–1048576）、maxTokens（256–32768）、kvType（q8_0/f16）、flashAttention（on/off/auto）、parallel（1–8）、ngl（0–999）、fit（布尔）、extraArgs（字符串数组，首项 -- 开头，最多 32 项），以及语义化高级参数：MoE 专家放置/缓存（cpuMoe / nCpuMoe / moeCacheMiB / moeCacheCpuShare）、投机解码 MTP/DFlash/DSpark/ngram（specType / specDraftModel / specDraftMax / specDraftMin / specDraftNgl / specDraftUbatch / specDraftCpuMoe）、主机提示缓存（cacheRamMiB / ctxCheckpoints）；preset 只是起点，可被 params 覆盖。apply 会写入 ~/.dsh/local-models/config.json 并在需要时先停止运行中的模型；仅在用户要求调参或你正在按诊断结果自主调优时调用；feasible=false 会拒绝写入。',
+  search: '搜索在线 GGUF 模型仓库（ModelScope 优先、HuggingFace 兼容），返回候选仓库与可选量化档位、文件路径、大小和默认下载目录。只读搜索，不会自动下载。重要：返回结果会附带 preDownloadCheck 与 ask 选项；你必须先检查当前可用工具/插件里是否已有下载器类能力：有则按该下载器规范调用并把文件放入 destination.directory；没有则必须先调用 ask 工具让用户确认要下载的仓库、量化档位、是否含 mmproj 以及存放目录，用户未确认前不得下载。',
+  download: '调用本地下载器开始后台下载模型文件，支持 .part 断点续传、取消和进度查询。调用前必须已完成：1）用 local_model_search 选候选；2）确认当前有可用的下载器工具/插件（本工具即本地下载器）；3）通过 ask 工具让用户确认仓库、文件、是否含 mmproj 和目录；4）作为工具参数传 confirmed:true。默认写入 <stateDir>/models/<modelId>/，主模型存 model.gguf、分片保留原名、mmproj 存 mmproj.gguf；用户指定其他目录时传 dest 绝对路径。',
+  downloadStatus: '查询本地模型下载任务的状态与进度（可按 jobId 查询，或不传返回最近任务和列表）。下载是后台任务；下载完成后可继续导入/校验模型或启动试运行。',
+  downloadCancel: '取消进行中的本地模型下载任务（可按 jobId，不传取消最近进行中的任务）。已下载的 .part 文件会保留以支持断点续传。',
 }
 
 export const TOOL_PARAMETERS = {
@@ -303,6 +397,10 @@ export const TOOL_PARAMETERS = {
   logs: LOGS_PARAMETERS,
   history: HISTORY_PARAMETERS,
   tune: TUNE_PARAMETERS,
+  search: SEARCH_PARAMETERS,
+  download: DOWNLOAD_PARAMETERS,
+  downloadStatus: DOWNLOAD_STATUS_PARAMETERS,
+  downloadCancel: DOWNLOAD_CANCEL_PARAMETERS,
 }
 
 function isFiniteNumber(value) {
@@ -542,6 +640,52 @@ function renderHistory(data) {
   return lines.join('\n')
 }
 
+function renderSearch(data) {
+  const lines = [`在线 GGUF 模型搜索：${data?.query || ''}（来源 ${Array.isArray(data?.sources) ? data.sources.join(' / ') : '未知'}，候选 ${data?.count ?? 0}）`]
+  lines.push(`必须先检查当前可用工具/插件是否有下载器类能力：有则按该下载器规范调用；没有则必须先调用 ask 询问用户，不能直接下载。`)
+  lines.push(`默认下载目录：${data?.destination?.directory || '未知'}（${data?.destination?.hint || '主模型 model.gguf / mmproj.gguf'}）`)
+  const candidates = Array.isArray(data?.candidates) ? data.candidates : []
+  if (candidates.length === 0) lines.push('（没有找到候选；可调整 query 或 source 后重试）')
+  candidates.forEach((candidate, i) => {
+    lines.push(`${i + 1}. [${candidate.source}] ${candidate.repo} — 下载 ${candidate.downloads ?? 0} / 赞 ${candidate.likes ?? 0}`)
+    const options = Array.isArray(candidate.options) ? candidate.options : []
+    if (options.length === 0) lines.push('   （未找到 .gguf 文件列表或仓库文件接口失败）')
+    for (const option of options) {
+      lines.push(`   - ${option.quant}${option.sharded ? '（分片）' : ''}：${option.sizeMiB !== null ? option.sizeMiB + ' MiB' : '大小未知'}；files=${JSON.stringify(option.files)}`)
+    }
+    if (Array.isArray(candidate.mmprojFiles) && candidate.mmprojFiles.length > 0) {
+      lines.push(`   mmproj：${candidate.mmprojFiles.join(', ')}`)
+    }
+  })
+  if (Array.isArray(data?.ask?.options) && data.ask.options.length > 0) {
+    lines.push('调用 ask 时可使用的选项：')
+    for (const option of data.ask.options) lines.push(`- ${option.label}`)
+  }
+  if (Array.isArray(data?.warnings) && data.warnings.length > 0) lines.push(`警告：${data.warnings.join('；')}`)
+  lines.push('下一步：按 preDownloadCheck 检查下载器；用 ask 确认后调用 local_model_download（传 confirmed:true），再用 local_model_download_status 查看进度。')
+  return lines.join('\n')
+}
+
+function renderDownload(data) {
+  const job = data?.job || data?.data?.job || {}
+  const lines = [`本地模型下载任务 ${job.id || ''}：${job.state || '未知状态'}`]
+  lines.push(`来源/仓库：${job.source || '?'} / ${job.repo || '?'}`)
+  lines.push(`目录：${job.dest || data?.destination?.directory || '?'}`)
+  if (job.percent !== null && job.percent !== undefined) lines.push(`进度：${job.percent}%（${job.received ?? 0} / ${job.total ?? '?'} 字节）`)
+  for (const file of Array.isArray(job.files) ? job.files : []) {
+    lines.push(`- ${file.fileName || file.path}：${file.state}${file.error ? ' — ' + file.error : ''}`)
+  }
+  if (job.error) lines.push(`错误：${job.error}`)
+  lines.push('下一步：用 local_model_download_status 查询进度；完成后可导入/校验 GGUF 并启动。')
+  return lines.join('\n')
+}
+
+function renderDownloadStatus(data) {
+  const job = data?.job
+  if (!job) return `本地模型下载任务：暂无任务（共 ${Array.isArray(data?.jobs) ? data.jobs.length : 0} 条）`
+  return renderDownload({ job })
+}
+
 function hasCustomParams(args) {
   return args?.params !== undefined || args?.contextWindow !== undefined || args?.maxTokens !== undefined
 }
@@ -555,6 +699,10 @@ function presentCallTitle(toolKey, args) {
     logs: '本地模型日志',
     history: '运行性能历史',
     tune: args?.dryRun === true || (!args?.preset && !hasCustomParams(args || {})) ? '本地模型调优预览' : '本地模型调优',
+    search: '在线模型搜索',
+    download: '下载本地模型',
+    downloadStatus: '模型下载进度',
+    downloadCancel: '取消模型下载',
   }
   return `${titles[toolKey]}${model}${toolKey === 'tune' ? preset : ''}`
 }
@@ -660,4 +808,79 @@ export function apply(ctx, config = {}) {
     if (Array.isArray(data?.presets)) return renderPreview(data)
     return renderApply(data)
   })
+
+  // 在线模型搜索/下载：向后兼容旧版 localModelsTuner（缺少这些方法时不注册新工具）。
+  const hasDiscovery = typeof tuner.search === 'function' && typeof tuner.download === 'function'
+  if (!hasDiscovery) return
+
+  register('search', 'local_model_search', SEARCH_PARAMETERS, async (args) => {
+    const result = await tuner.search({ query: args?.query, source: args?.source, limit: args?.limit })
+    const candidates = Array.isArray(result?.candidates) ? result.candidates : []
+    const askOptions = []
+    for (const candidate of candidates) {
+      const options = Array.isArray(candidate.options) ? candidate.options : []
+      for (const option of options) {
+        askOptions.push({
+          label: `${candidate.repo} · ${option.quant}${option.sharded ? '（分片）' : ''} · ${option.sizeMiB !== null ? option.sizeMiB + ' MiB' : '大小未知'}`,
+          source: candidate.source,
+          repo: candidate.repo,
+          files: option.files,
+          mmproj: Array.isArray(candidate.mmprojFiles) && candidate.mmprojFiles.length > 0 ? candidate.mmprojFiles[0] : null,
+          sizeMiB: option.sizeMiB,
+        })
+      }
+    }
+    const rootDir = typeof tuner.defaultModelsDir === 'function' ? tuner.defaultModelsDir() : tuner.defaultModelsDir
+    const firstRepo = candidates[0]?.repo || ''
+    const suggestedId = (String(firstRepo).split('/').pop() || 'model').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '') || 'model'
+    return {
+      ...result,
+      requiresUserChoice: true,
+      instruction: '先检查当前可用工具/插件里是否已有下载器类能力：有则按该下载器规范调用并把文件放入 destination.directory；如果没有，必须先用 ask 工具向用户确认要下载的仓库、量化档位、是否包含 mmproj 以及存放目录，用户确认前不得下载。',
+      preDownloadCheck: {
+        checkFor: ['下载器', 'model download', 'http download', 'aria2', 'curl/wget shell tool', 'local_model_download'],
+        ifAvailable: '按该下载器工具的参数规范调用，并把文件放到 destination.directory。',
+        ifMissing: '必须先调用 ask 工具询问用户如何处理（使用内置下载器 / 手动提供文件 / 取消）。',
+      },
+      ask: {
+        question: askOptions.length > 0 ? '要下载哪个模型和量化档位？是否包含 mmproj、使用默认目录还是其他目录？' : '没有找到可下载的 GGUF 选项；要调整搜索词/来源，还是手动提供本地文件？',
+        options: askOptions.slice(0, 12),
+        extraQuestions: [
+          '是否同时下载视觉投影文件 mmproj？',
+          '确认下载到默认目录，还是指定其他绝对路径？',
+        ],
+      },
+      destination: {
+        directory: rootDir ? `${rootDir}/${suggestedId}/` : '<stateDir>/models/<model-id>/',
+        defaultModelId: suggestedId || 'model',
+        hint: '主模型放 model.gguf，分片保留原名，mmproj 放 mmproj.gguf；用户指定其他目录时使用其绝对路径。',
+      },
+    }
+  }, renderSearch)
+
+  register('download', 'local_model_download', DOWNLOAD_PARAMETERS, async (args) => {
+    if (args?.confirmed !== true) {
+      throw new Error('下载前必须先用 ask 工具向用户确认仓库、文件、mmproj 与保存目录，确认后传 confirmed:true 再调用 local_model_download')
+    }
+    return tuner.download({
+      source: args?.source,
+      repo: args?.repo,
+      files: args?.files,
+      mmproj: args?.mmproj,
+      modelId: args?.modelId,
+      dest: args?.dest,
+      confirmed: true,
+    })
+  }, renderDownload)
+
+  if (typeof tuner.downloadStatus === 'function') {
+    register('downloadStatus', 'local_model_download_status', DOWNLOAD_STATUS_PARAMETERS, async (args) => {
+      return tuner.downloadStatus({ jobId: args?.jobId })
+    }, renderDownloadStatus)
+  }
+  if (typeof tuner.downloadCancel === 'function') {
+    register('downloadCancel', 'local_model_download_cancel', DOWNLOAD_CANCEL_PARAMETERS, async (args) => {
+      return tuner.downloadCancel({ jobId: args?.jobId })
+    }, renderDownload)
+  }
 }

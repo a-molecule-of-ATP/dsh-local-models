@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | 根 README | [`../README.md`](../README.md) | 新用户、评估者 | 项目定位、单包双组件（`local-models` + `local-profile`）、配套 `dsh-local-tune`、仓库结构、当前能力、安装/开发/发布/自测步骤、vendored 依赖、当前限制 | 主入口，随功能同步 |
 | 本地模型包 README | [`../packages/dsh-local-models/README.md`](../packages/dsh-local-models/README.md) | 使用者、二次开发者 | 安装、数据目录与配置字段、显存预算（含语义化参数估算）、一键实测曲线、外部 `baseUrl` 模型、默认启动参数、DSH 适配器、preset/长会话压缩、面板与白名单、`local-profile`、引擎托管下载、模型库/导入、bridge 路由表、故障排查、测试 | 配置/路由/启动参数的单一来源 |
-| 调优工具包 README | [`../packages/dsh-local-tune/README.md`](../packages/dsh-local-tune/README.md) | Agent 工具使用者、调优开发者 | 5 个工具（status / diagnose / logs / history / tune）、`params` 全部字段范围、三个预设、可行性判定、Agent 调用示例、文件与测试 | 工具 schema 与调优行为说明 |
+| 调优工具包 README | [`../packages/dsh-local-tune/README.md`](../packages/dsh-local-tune/README.md) | Agent 工具使用者、调优开发者 | 5 个调优工具（status / diagnose / logs / history / tune）、4 个在线模型搜索/下载工具、`params` 全部字段范围、三个预设、可行性判定、Agent 调用示例、文件与测试 | 工具 schema 与调优/下载行为说明 |
 | 贡献指南 | [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | 贡献者 | 环境要求、禁止重建 vendored `node_modules`、开发与 `npm run verify`、文档同步规则、提交/PR 规范、许可证 | 流程规范 |
 | 第三方声明 | [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | 贡献者、发布者 | vendored 组件版本/来源/许可证、`sharp` 仅内嵌 win32-x64、与 `.gitignore` 放行规则的关系 | 与包内同名文件保持同步 |
 | 包内第三方声明 | [`../packages/dsh-local-models/THIRD_PARTY_NOTICES.md`](../packages/dsh-local-models/THIRD_PARTY_NOTICES.md) | npm 包使用者 | 同根 THIRD_PARTY_NOTICES.md，随 npm 包发布 | 必须与根副本一致 |
@@ -50,6 +50,6 @@
 
 - 仓库：`dsh-local-models`（npm workspaces），两个可发布包：`packages/dsh-local-models`、`packages/dsh-local-tune`。
 - 运行时包对外提供组件：`local-models`（运行时 + 面板 + bridge + 引擎/模型库/显存预算/运行历史）与 `local-profile`（精简层）。
-- 调优包提供 5 个 Agent 工具：`local_model_status`、`local_model_diagnose`、`local_model_logs`、`local_model_history`、`local_model_tune`。
-- 验证：`npm run verify` 通过 35/35 测试文件、363 例（`dsh-local-models` 33 文件 357 例 + `dsh-local-tune` 2 文件 6 例）。
-- 主要文档缺口（后续可补）：在线模型下载、跨平台真机验收记录、正式发布流程；当前仅记录在根 README 的「当前限制」。
+- 调优包提供 9 个 Agent 工具：`local_model_status`、`local_model_diagnose`、`local_model_logs`、`local_model_history`、`local_model_tune`，以及 `local_model_search`、`local_model_download`、`local_model_download_status`、`local_model_download_cancel`。
+- 验证：`npm run verify` 通过 37/37 测试文件、370 例（`dsh-local-models` 34 文件 362 例 + `dsh-local-tune` 3 文件 8 例）。
+- 主要文档缺口（后续可补）：面板在线下载入口、跨平台真机验收记录、正式发布流程；当前仅记录在根 README 的「当前限制」。

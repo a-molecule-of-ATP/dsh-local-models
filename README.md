@@ -5,7 +5,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 5 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，覆盖诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 35/35 测试文件（363 例）通过。**
+> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 9 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，以及在线模型搜索/下载：`local_model_search` / `local_model_download` / `local_model_download_status` / `local_model_download_cancel`），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 37/37 测试文件（370 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）；
 > 全部文档的职责边界、阅读顺序与同步约定见 [`docs/README.md`](docs/README.md)（文档索引）。
@@ -55,6 +55,7 @@ dsh-local-models/
 │  │  │                            run-history.js（运行性能历史：启动参数/请求聚合/显存峰值，落盘 run-history.json）/
 │  │  │                            tuner.js（预设定义 + 自定义 params 校验、预算重算；manager 提供 tuneDiagnose/tuneLogs/tuneHistory/tuneList/tunePreview/tuneApply）/
 │  │  │                            model-inspect.js（GGUF 检视：根目录/分片/mmproj 探测）/ model-import.js（Ollama 清单扫描、硬链接/复制、入库与移入模型库）/
+│  │  │                            model-search.js（ModelScope/HuggingFace 在线搜索与文件列表解析）/ model-download.js（本地后台下载器：断点续传/取消/进度）/
 │  │  │                            model-library.js（模型库门面、目录管理、磁盘占用盘点/孤儿清理）/ engine-*.js（引擎托管下载安装）
 │  │  ├─ lib/profile/              精简层组件（`exports["./profile"]`）：index.js（apply 装配、工具集/说明段白名单与消息过滤）/
 │  │  │                            collector.js（采集、映射、默认配置与白名单选择）/ owner-discovery.js（从已安装插件源码 name 声明发现工具归属，缓存 owner-cache.json）
@@ -314,8 +315,8 @@ WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp
 
 ## 当前限制
 
-- **不提供在线模型下载**：新增模型通过面板导入向导（本机 GGUF 或本机 Ollama）、手改 `config.json` 或用
-  `scripts/seed-dev-state.mjs` 生成；没有从 HuggingFace 等在线仓库直接下载模型的入口。界面支持修改 GGUF/mmproj 路径、上下文、输出上限、GPU 层数、
+- **不提供在线模型下载**：当前在线搜索/下载已以 Agent 工具形式提供（`local_model_search` 搜索 ModelScope/HuggingFace，结果要求先检查下载器并调用 `ask` 让用户确认；`local_model_download` 调用本地后台下载器，默认落 `<stateDir>/models/<id>/`），尚未做成面板按钮；新增模型仍可通过面板导入向导（本机 GGUF 或本机 Ollama）、手改 `config.json` 或用
+  `scripts/seed-dev-state.mjs` 生成。界面支持修改 GGUF/mmproj 路径、上下文、输出上限、GPU 层数、
   Flash Attention、KV 类型、并行槽数、图片 token、思考模式与额外参数。
 - **元数据以导入探测与保存配置为准**：导入向导会先调用 `models-inspect` 读取 GGUF / Ollama 元数据并给出上下文、`thinking`、`vision` 等建议；保存后运行时按模型卡字段工作，不会在每次启动时重新读取 GGUF 头覆盖配置。
 - **仅本机可用**：bridge 只接受回环地址请求；无鉴权、无远程访问、无多用户隔离。
