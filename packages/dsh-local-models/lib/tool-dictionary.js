@@ -850,6 +850,20 @@ const TOOL_SOURCES = [
         "通过 QQ 机器人发送文件"
       ]
     ]
+  },
+  {
+    "id": "dsh-local-tune",
+    "kind": "plugin",
+    "label": "本地模型工具 · 调优/搜索/评测",
+    "tools": [
+      ["local_model_status", "查看本地模型状态与预算"],
+      ["local_model_diagnose", "诊断本地模型（信号/日志/历史）"],
+      ["local_model_logs", "读取并过滤本地模型日志"],
+      ["local_model_history", "查看本地模型运行性能历史"],
+      ["local_model_tune", "预览/应用本地模型参数调优"],
+      ["local_model_search", "在线搜索本地 GGUF 模型"],
+      ["local_model_eval", "自动调参评测与对比报告"]
+    ]
   }
 ]
 
