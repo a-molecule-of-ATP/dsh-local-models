@@ -997,6 +997,16 @@
         if (result) setMessage({ tone: 'success', text: '已导入模型：' + (result.name || result.id) })
       }
 
+      const onSwitchEngine = (item) => {
+        if (!item || !item.exePath) return
+        runTask('engine-switch', async () => {
+          await call('save-settings', { enginePath: item.exePath })
+          engineDirtyRef.current = false
+          if (mountedRef.current) setEngineDraft(item.exePath)
+          return { message: '已切换到托管引擎：' + (item.label || item.backend) }
+        })
+      }
+
       const onSaveSettings = () => {
         runTask('settings', async () => {
           const text = String(idleDraft === undefined || idleDraft === null ? '' : idleDraft).trim()
@@ -1212,7 +1222,7 @@
         data, engine, engineDraft, engineJobActive, engineSettingsOpen, autoStartDraft, prewarmDraft, idleDraft,
         busy, busyAny, engineDirtyRef, autoStartDirtyRef, prewarmDirtyRef, idleDirtyRef,
         setEngineDraft, setAutoStartDraft, setPrewarmDraft, setIdleDraft, setEngineSettingsOpen,
-        onSaveSettings, openDownload,
+        onSaveSettings, onSwitchEngine, openDownload,
       })
 
       const presetInfo = data && data.preset ? data.preset : null

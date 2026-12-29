@@ -4,7 +4,7 @@
         data, engine, engineDraft, engineJobActive, engineSettingsOpen, autoStartDraft, prewarmDraft, idleDraft,
         busy, busyAny, engineDirtyRef, autoStartDirtyRef, prewarmDirtyRef, idleDirtyRef,
         setEngineDraft, setAutoStartDraft, setPrewarmDraft, setIdleDraft, setEngineSettingsOpen,
-        onSaveSettings, openDownload,
+        onSaveSettings, onSwitchEngine, openDownload,
       } = props
       return engine === null
         ? null
@@ -77,6 +77,15 @@
                     h('span', { className: 'dsh-lm-path dsh-lm-grow' }, item.dir || ''),
                     pill(item.valid ? '可用' : '不完整', item.valid ? 'success' : 'warning'),
                     item.installedAt ? h('span', { className: 'dsh-lm-muted' }, formatDateTime(item.installedAt)) : null,
+                    activeManaged && normPath(activeManaged.exePath) === normPath(item.exePath)
+                      ? pill('使用中', 'info')
+                      : item.valid && typeof onSwitchEngine === 'function'
+                        ? uiButton('使用此引擎', () => onSwitchEngine(item), {
+                            small: true,
+                            disabled: busyAny,
+                            title: '把当前实际生效引擎切换为该托管引擎并保存 enginePath',
+                          })
+                        : null,
                   ))
                 : h('div', { className: 'dsh-lm-muted' }, '还没有托管引擎；当前使用上方「引擎路径」的 llama.cpp'),
             ),

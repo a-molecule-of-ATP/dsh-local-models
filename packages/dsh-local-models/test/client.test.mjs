@@ -2949,6 +2949,27 @@ test('引擎卡标出当前实际生效引擎；自定义路径弱化；刷新 t
   assert.match(managed.text(), /托管 · CUDA 13\.5/)
   assert.match(managed.text(), /可用/)
 
+  const switcher = await bootClient({
+    beforeLoad({ controls }) {
+      controls.db.engine.path = 'D:/custom/llama-server.exe'
+      controls.db.engine.exists = true
+      controls.db.engine.managed = [{
+        version: 'b13526', backend: 'cuda13.5', label: 'CUDA 13.5',
+        dirName: 'b13526-cuda13.5-x64', dir: 'C:/managed',
+        exePath: 'C:/managed/llama-server.exe', valid: true, installedAt: '2026-12-24T10:00:00.000Z',
+      }]
+    },
+  })
+  const switchBtn = findAll(switcher.tree(), (n) => n.type === 'button' && String(n.props.title || '').includes('切换为该托管引擎'))[0]
+  assert.ok(switchBtn, '托管引擎行应有一键切换按钮')
+  switchBtn.props.onClick()
+  await flush()
+  const switchReq = switcher.controls.requests.filter((req) => req.route === 'save-settings')[0]
+  assert.ok(switchReq, '一键切换应保存 enginePath')
+  assert.equal(switchReq.body.enginePath, 'C:/managed/llama-server.exe')
+  assert.equal(inputById(switcher.tree(), 'local-models-engine-path').props.value, 'C:/managed/llama-server.exe')
+  assert.match(switcher.text(), /托管 · CUDA 13\.5/)
+
   const noGpu = await bootClient({
     beforeLoad({ controls }) { controls.db.gpu = null },
   })

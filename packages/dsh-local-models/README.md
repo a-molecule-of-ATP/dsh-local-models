@@ -191,7 +191,7 @@ node scripts/seed-dev-state.mjs --apply
 - **状态与任务** `lib/engine-manager.js`：单任务互斥，`state.engine` 增加
   `managed: [{version, backend, dirName, dir, exePath, valid, installedAt}]`、`job: null | {id, state, version, backend, asset, received, total, completedBytes, totalBytes, percent, resumed, direct, via, dir, exePath, enginePath, error:{code,message}|null, startedAt, finishedAt}`、`backends: [...摘要]`。
   `state` 为 `checking / downloading / extracting / done / error / canceled`。安装成功仅当当前 `enginePath` 为空或文件不存在时自动写入托管 `llama-server.exe`（不覆盖用户已有有效引擎）；错误 code 如 `ENGINE_DISK_FULL / ENGINE_DOWNLOAD_FAILED / ENGINE_DOWNLOAD_CANCELED / ENGINE_ARCHIVE_HASH_MISMATCH / ENGINE_ARCHIVE_SIZE_MISMATCH / ENGINE_ARCHIVE_UNSAFE / ENGINE_INSTALL_INCOMPLETE`。
-- **面板入口**：引擎卡已提供「下载引擎 / 查看下载进度」按钮与下载弹窗（后端选择、确认下载、进度、取消 / 重试、错误码提示）；安装完成后更新 `state.engine` 与引擎卡。
+- **面板入口**：引擎卡已提供「下载引擎 / 查看下载进度」按钮与下载弹窗（后端选择、确认下载、进度、取消 / 重试、错误码提示）；安装完成后更新 `state.engine` 与引擎卡。托管引擎列表里每个完整可用的引擎行都有「使用此引擎」按钮，点击直接把 `enginePath` 切换为该托管引擎并保存（当前生效的行显示「使用中」），无需手动复制路径。
 
 ## 模型库与导入（P0-2 后端）
 
