@@ -145,7 +145,7 @@ export function mapToolSections(toolDefs = [], sections = []) {
   return map
 }
 
-export function buildCatalog({ installed = [], visible = [], locked = [], sections = [], toolMeta = {}, owners = {}, pluginLabels = {}, updatedAt = new Date().toISOString() } = {}) {
+export function buildCatalog({ installed = [], visible = [], locked = [], sections = [], toolMeta = {}, owners = {}, ownerSources = {}, declaredTools = {}, pluginLabels = {}, updatedAt = new Date().toISOString() } = {}) {
   const installedSet = new Set(installed.map((name) => String(name ?? '').trim()).filter(Boolean))
   const visibleSet = new Set(visible.map((name) => String(name ?? '').trim()).filter(Boolean))
   const lockedSet = new Set(locked.map((name) => String(name ?? '').trim()).filter(Boolean))
@@ -155,10 +155,17 @@ export function buildCatalog({ installed = [], visible = [], locked = [], sectio
     const description = typeof entry.description === 'string' ? entry.description.slice(0, 1000) : ''
     const owner = owners && typeof owners[name] === 'string' ? owners[name] : ''
     const ownerLabel = owner && pluginLabels && typeof pluginLabels[owner] === 'string' ? pluginLabels[owner] : ''
+    const declared = declaredTools && typeof declaredTools[name] === 'object' && declaredTools[name] ? declaredTools[name] : null
+    const ownerSource = ownerSources && typeof ownerSources[name] === 'string' ? ownerSources[name] : ''
     return {
       ...(description ? { description } : {}),
       ...(owner ? { ownerPackage: owner } : {}),
       ...(ownerLabel ? { ownerLabel } : {}),
+      ...(ownerSource ? { ownerSource } : {}),
+      ...(declared?.displayName ? { displayName: declared.displayName } : {}),
+      ...(declared?.displayNameEn ? { displayNameEn: declared.displayNameEn } : {}),
+      ...(declared?.userDescription ? { userDescription: declared.userDescription } : {}),
+      ...(declared?.modelDescription ? { modelDescription: declared.modelDescription } : {}),
     }
   }
   // run_code 是 PTC 根保留的程序入口（restrict 也禁止点名），不作为可选工具写入清单。

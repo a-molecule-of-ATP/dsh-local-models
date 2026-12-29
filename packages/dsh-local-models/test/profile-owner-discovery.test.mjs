@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { discoverToolOwners, findProfileDirs, listPluginPackages } from '../lib/profile/owner-discovery.js'
+import { discoverDeclaredTools, discoverToolOwners, findProfileDirs, listPluginPackages, parseDeclaredTools } from '../lib/profile/owner-discovery.js'
 
 function makeProfile() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-owner-scan-'))
@@ -69,6 +69,37 @@ test('discoverToolOwners：签名不变时复用缓存，包变化后重扫', ()
   pkg.version = '1.0.1'
   fs.writeFileSync(pj, JSON.stringify(pkg))
   assert.equal(discoverToolOwners({ toolNames: ['cancel_alarm'], roots, cacheFile }).cancel_alarm, 'dsh-world-core')
+})
+
+test('parseDeclaredTools / discoverDeclaredTools：manifest 显式声明优先，冲突不归属', () => {
+  assert.deepEqual(parseDeclaredTools([
+    'simple_tool',
+    { name: 'rich_tool', title: { zh: '富工具', en: 'Rich Tool' }, userDescription: '给用户', modelDescription: '给模型' },
+  ]), [
+    { name: 'simple_tool' },
+    { name: 'rich_tool', displayName: '富工具', displayNameEn: 'Rich Tool', userDescription: '给用户', modelDescription: '给模型' },
+  ])
+  assert.deepEqual(parseDeclaredTools('bad'), [])
+
+  const { home, profile } = makeProfile()
+  const nm = path.join(profile, 'node_modules')
+  const patchPkg = (name, dsh) => {
+    const pj = path.join(nm, ...name.split('/'), 'package.json')
+    const pkg = JSON.parse(fs.readFileSync(pj, 'utf8'))
+    pkg.dsh = { ...pkg.dsh, ...dsh }
+    fs.writeFileSync(pj, JSON.stringify(pkg))
+  }
+  patchPkg('dsh-world-core', { tools: [{ name: 'declared_tool', title: { zh: '声明工具', en: 'Declared' } }] })
+  fs.mkdirSync(path.join(nm, 'locale-pkg'), { recursive: true })
+  fs.writeFileSync(path.join(nm, 'locale-pkg', 'package.json'), JSON.stringify({
+    name: 'locale-pkg',
+    dsh: { tools: [{ name: 'local_model_status', title: { zh: '本地模型状态', en: 'Status' } }] },
+  }))
+  const result = discoverDeclaredTools({ roots: [path.join(home, 'profiles')] })
+  assert.equal(result.owners.declared_tool, 'dsh-world-core')
+  assert.equal(result.owners.local_model_status, 'locale-pkg')
+  assert.equal(result.tools.declared_tool.displayName, '声明工具')
+  assert.equal(result.tools.declared_tool.displayNameEn, 'Declared')
 })
 
 test('listPluginPackages 忽略非插件包（无 dsh/cordis 字段）', () => {

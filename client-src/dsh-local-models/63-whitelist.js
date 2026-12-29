@@ -52,6 +52,26 @@
         } catch { return true }
       }
       const EN_GROUP_TITLES = { 'DSH 核心': 'DSH Core', '其他': 'Other', '其他已装插件': 'Other Plugins', '已选': 'Selected', '已失效（当前环境没有）': 'Unavailable' }
+      const ownerSourceLabel = (group) => {
+        const source = group.ownerSource || ''
+        if (!source || group.kind === 'native') return null
+        const zh = isChineseLocale()
+        const map = {
+          declared: zh ? '声明' : 'declared',
+          mcp: 'MCP',
+          inferred: zh ? '推断' : 'inferred',
+          static: zh ? '词典' : 'static',
+        }
+        const text = map[source]
+        if (!text) return null
+        const tip = {
+          declared: '来自插件 package.json 的 dsh.tools 显式声明',
+          mcp: '来自 MCP 工具命名 mcp__<server>__<tool>',
+          inferred: '根据插件源码里的 name 字面量推断',
+          static: '来自内置静态/自动学习词典',
+        }[source] || ''
+        return h('span', { className: 'dsh-lm-pill', title: tip }, text)
+      }
       const groupTitleOf = (group) => {
         const id = group.sourceId || ''
         const hasCjk = /[\u4e00-\u9fff]/.test(id)
@@ -208,6 +228,7 @@
               h('span', { className: 'dsh-lm-chevron' }, '▸'),
               h('span', { className: dotClass, 'aria-hidden': 'true' }),
               h('span', { className: 'dsh-lm-group-title' + (group.kind === 'native' ? ' native' : '') }, groupTitleOf(group)),
+              ownerSourceLabel(group),
             ),
             h(
               'label',

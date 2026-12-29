@@ -54,7 +54,7 @@ export function listPluginPackages(profileDir) {
       if (!displayName && typeof pkg.description === 'string' && /[\u4e00-\u9fff]/.test(pkg.description)) {
         displayName = pkg.description.split(/[。.!！?？\n]/)[0].slice(0, 40)
       }
-      out.push({ name, dir, version: String(pkg.version ?? ''), mtime: Math.trunc(stat.mtimeMs), displayName })
+      out.push({ name, dir, version: String(pkg.version ?? ''), mtime: Math.trunc(stat.mtimeMs), displayName, declaredTools: parseDeclaredTools(pkg?.dsh?.tools ?? pkg?.cordis?.tools) })
     } catch {
       /* 无 package.json 或损坏：忽略 */
     }
@@ -82,6 +82,69 @@ export function listPluginPackages(profileDir) {
     }
   }
   return out
+}
+
+const DECLARED_TOOL_NAME_RE = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/
+
+/** 解析 package.json 的 `dsh.tools` / `cordis.tools` 声明（支持字符串或对象列表）。 */
+export function parseDeclaredTools(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  const seen = new Set()
+  for (const item of raw) {
+    let name = ''
+    let displayName = ''
+    let displayNameEn = ''
+    let userDescription = ''
+    let modelDescription = ''
+    if (typeof item === 'string') {
+      name = item.trim()
+    } else if (item && typeof item === 'object') {
+      name = String(item.name ?? '').trim()
+      const title = item.title
+      displayName = String(item.displayName ?? item.zh ?? (title && typeof title === 'object' ? title.zh : title) ?? '').trim()
+      displayNameEn = String(item.displayNameEn ?? item.en ?? (title && typeof title === 'object' ? title.en : '') ?? '').trim()
+      userDescription = String(item.userDescription ?? '').trim()
+      modelDescription = String(item.modelDescription ?? item.description ?? '').trim()
+    }
+    if (!DECLARED_TOOL_NAME_RE.test(name) || seen.has(name)) continue
+    seen.add(name)
+    out.push({
+      name,
+      ...(displayName ? { displayName } : {}),
+      ...(displayNameEn ? { displayNameEn } : {}),
+      ...(userDescription ? { userDescription } : {}),
+      ...(modelDescription ? { modelDescription } : {}),
+    })
+  }
+  return out
+}
+
+/** 读取已安装插件包 manifest 里显式声明的工具（dsh.tools）；冲突声明不归属。 */
+export function discoverDeclaredTools({ roots = [] } = {}) {
+  const tools = {}
+  const candidates = new Map()
+  if (!Array.isArray(roots) || roots.length === 0) return { tools, owners: {} }
+  for (const root of roots) {
+    for (const profileDir of findProfileDirs(root)) {
+      for (const pkg of listPluginPackages(profileDir)) {
+        for (const tool of Array.isArray(pkg.declaredTools) ? pkg.declaredTools : []) {
+          const set = candidates.get(tool.name) || new Set()
+          set.add(pkg.name)
+          candidates.set(tool.name, set)
+          if (!tools[tool.name]) tools[tool.name] = { ...tool, owners: [] }
+          if (!tools[tool.name].owners.includes(pkg.name)) tools[tool.name].owners.push(pkg.name)
+        }
+      }
+    }
+  }
+  const owners = {}
+  for (const [name, entry] of Object.entries(tools)) {
+    const list = candidates.get(name) || new Set()
+    if (list.size === 1) owners[name] = [...list][0]
+    else entry.ambiguous = true
+  }
+  return { tools, owners }
 }
 
 /** 扫描插件包源码里的 `name: '<tool>'` 声明，返回 tool → Set<packageName>。 */

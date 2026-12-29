@@ -113,18 +113,34 @@ export function annotateCatalog(raw, options = {}) {
     // 词典命中的用词典；未命中时优先用自动学习词典，其次 profile 端从已安装插件源码发现的
     // ownerPackage（精确 name 声明且唯一命中），再其次诚实标「未归类」。
     const meta = classifyTool(name)
-    const owner = ownerPackageOf(item) || (typeof autoDict.tools[name]?.ownerPackage === 'string' ? autoDict.tools[name].ownerPackage : '')
-    const ownerTitle = (typeof item?.ownerLabel === 'string' ? item.ownerLabel.trim() : '') || (typeof autoDict.tools[name]?.ownerLabel === 'string' ? autoDict.tools[name].ownerLabel : '')
+    const mcpMatch = /^mcp__([^_][^]*?)__(.+)$/.exec(name)
+    const mcpServer = mcpMatch && mcpMatch[1] && !mcpMatch[1].includes('__') ? mcpMatch[1] : ''
+    const owner = mcpServer
+      ? `mcp:${mcpServer}`
+      : (ownerPackageOf(item) || (typeof autoDict.tools[name]?.ownerPackage === 'string' ? autoDict.tools[name].ownerPackage : ''))
+    const ownerTitle = mcpServer
+      ? mcpServer
+      : ((typeof item?.ownerLabel === 'string' ? item.ownerLabel.trim() : '') || (typeof autoDict.tools[name]?.ownerLabel === 'string' ? autoDict.tools[name].ownerLabel : ''))
     const ownerLabel = owner ? `${ownerTitle || owner}（${owner}）` : ownerTitle
-    const source = meta.sourceId !== '其他' || !owner
-      ? meta
-      : { sourceId: owner, sourceLabel: `插件 · ${ownerTitle || owner}`, kind: 'plugin', zh: meta.zh }
+    const source = mcpServer
+      ? { sourceId: `mcp:${mcpServer}`, sourceLabel: `MCP · ${mcpServer}`, kind: 'plugin', zh: meta.zh }
+      : (meta.sourceId !== '其他' || !owner
+        ? meta
+        : { sourceId: owner, sourceLabel: `插件 · ${ownerTitle || owner}`, kind: 'plugin', zh: meta.zh })
+    const declaredName = typeof item?.displayName === 'string' ? item.displayName.trim() : ''
     const learnedZh = autoDict.tools[name]?.zh || ''
-    const zh = meta.zh || source.zh || learnedZh || shortDescription(item?.description)
-    if (!meta.zh && zh && (autoDict.tools[name]?.zh !== zh || (owner && autoDict.tools[name]?.ownerPackage !== owner) || (ownerTitle && autoDict.tools[name]?.ownerLabel !== ownerTitle))) {
+    const zh = meta.zh || declaredName || source.zh || learnedZh || shortDescription(item?.description)
+    const rawOwnerSource = typeof item?.ownerSource === 'string' ? item.ownerSource : ''
+    const ownerSource = mcpServer
+      ? 'mcp'
+      : (['declared', 'inferred'].includes(rawOwnerSource)
+        ? rawOwnerSource
+        : (meta.sourceId !== '其他' || owner ? (meta.sourceId !== '其他' ? 'static' : 'inferred') : ''))
+    if (!meta.zh && zh && (autoDict.tools[name]?.zh !== zh || (owner && autoDict.tools[name]?.ownerPackage !== owner) || (ownerTitle && autoDict.tools[name]?.ownerLabel !== ownerTitle) || (ownerSource && autoDict.tools[name]?.ownerSource !== ownerSource))) {
       autoDict.tools[name] = {
         zh,
         ...(owner ? { ownerPackage: owner, ownerLabel } : {}),
+        ...(ownerSource ? { ownerSource } : {}),
         updatedAt: new Date().toISOString(),
       }
       autoChanged = true
@@ -139,6 +155,8 @@ export function annotateCatalog(raw, options = {}) {
       sourceId: source.sourceId,
       sourceLabel: source.sourceLabel,
       kind: source.kind,
+      ownerSource,
+      ownerPackage: owner || '',
       installed,
       visible,
       locked,

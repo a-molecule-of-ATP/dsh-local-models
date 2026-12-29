@@ -89,7 +89,8 @@ test('annotateCatalog：来源只认显式词典，不按工具名/guidanceSecti
   const byName = Object.fromEntries(out.tools.map((tool) => [tool.name, tool]))
   assert.equal(byName.mystery_post.sourceId, '其他', '非 plugin: 的 guidanceSection 不猜测归属')
   assert.equal(byName.mystery_post.zh, 'Post a message to a mystery thread.')
-  assert.equal(byName.mcp__github__search.sourceId, '其他', '不按 mcp__ 前缀猜测归属')
+  assert.equal(byName.mcp__github__search.sourceId, 'mcp:github', 'MCP 命名 mcp__server__tool 归属到对应 server')
+  assert.equal(byName.mcp__github__search.sourceLabel, 'MCP · github')
   assert.equal(byName.mcp__github__search.zh, 'Search GitHub repos.')
   assert.equal(byName.plugin_like.sourceId, '其他', '宿主 guidanceSection 不参与来源判定（无真实产出）')
   assert.equal(byName.mystery_read.sourceId, '其他', '不按同前缀聚组伪造插件名')
@@ -127,6 +128,27 @@ test('自动学习词典：未收录工具在 catalog 刷新时立刻补中文�
     else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
     removeDir(dir)
   }
+})
+
+test('归属来源分级：MCP 命名、manifest 声明、源码推断与词典静态命中', () => {
+  const out = annotateCatalog({
+    updatedAt: '2026-12-29T12:00:00.000Z',
+    tools: [
+      { name: 'mcp__weather__forecast', installed: true, visible: true },
+      { name: 'declared_widget', installed: true, visible: true, ownerPackage: 'dsh-widget', ownerLabel: '小组件', ownerSource: 'declared', displayName: '声明工具' },
+      { name: 'scanned_widget', installed: true, visible: true, ownerPackage: 'dsh-other', ownerLabel: '其他插件', ownerSource: 'inferred', description: '扫描归因工具。更多说明' },
+      { name: 'read', installed: true, visible: true },
+    ],
+  })
+  const byName = Object.fromEntries(out.tools.map((tool) => [tool.name, tool]))
+  assert.equal(byName.mcp__weather__forecast.sourceId, 'mcp:weather')
+  assert.equal(byName.mcp__weather__forecast.sourceLabel, 'MCP · weather')
+  assert.equal(byName.mcp__weather__forecast.ownerSource, 'mcp')
+  assert.equal(byName.declared_widget.ownerSource, 'declared')
+  assert.equal(byName.declared_widget.zh, '声明工具')
+  assert.equal(byName.scanned_widget.ownerSource, 'inferred')
+  assert.equal(byName.scanned_widget.zh, '扫描归因工具。')
+  assert.equal(byName.read.ownerSource, 'static')
 })
 
 test('readCatalog：读取 stateDir/catalog.json，文件缺失/损坏返回空清单，变化后重新加载', () => {

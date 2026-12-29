@@ -6,11 +6,15 @@
         const key = item.sourceId + '\u0000' + item.kind
         let group = byKey.get(key)
         if (!group) {
-          group = { sourceId: item.sourceId, sourceLabel: item.sourceLabel, kind: item.kind, items: [] }
+          group = { sourceId: item.sourceId, sourceLabel: item.sourceLabel, kind: item.kind, ownerSource: item.ownerSource || '', items: [] }
           byKey.set(key, group)
           groups.push(group)
-        } else if (typeof item.sourceLabel === 'string' && item.sourceLabel && (!group.sourceLabel || (group.sourceLabel.startsWith('插件 · ') && !item.sourceLabel.startsWith('插件 · ')))) {
-          group.sourceLabel = item.sourceLabel
+        } else {
+          if (typeof item.sourceLabel === 'string' && item.sourceLabel && (!group.sourceLabel || (group.sourceLabel.startsWith('插件 · ') && !item.sourceLabel.startsWith('插件 · ')))) {
+            group.sourceLabel = item.sourceLabel
+          }
+          const rank = { declared: 4, mcp: 3, inferred: 2, static: 1 }
+          if (item.ownerSource && (rank[item.ownerSource] || 0) > (rank[group.ownerSource] || 0)) group.ownerSource = item.ownerSource
         }
         group.items.push(item)
       }

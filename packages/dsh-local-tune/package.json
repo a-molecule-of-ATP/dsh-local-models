@@ -18,7 +18,51 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
-    }
+    },
+    "tools": [
+      {
+        "name": "local_model_status",
+        "title": { "zh": "本地模型状态", "en": "Local Model Status" },
+        "userDescription": "查看本地 GGUF 模型列表、运行状态、显存预算与建议上下文",
+        "modelDescription": "查看本地模型列表与状态：每个模型的当前参数、显存预算、健康信号；先调用它获取 modelId 再做诊断或调参。"
+      },
+      {
+        "name": "local_model_diagnose",
+        "title": { "zh": "本地模型诊断", "en": "Local Model Diagnose" },
+        "userDescription": "汇总显存预算、实测曲线、参数与运行日志尾部，给出中文诊断信号",
+        "modelDescription": "诊断指定本地模型：汇总当前参数、显存预算、实测曲线、中文诊断信号、最近运行历史与日志尾部，用于决定下一步调参。"
+      },
+      {
+        "name": "local_model_logs",
+        "title": { "zh": "本地模型日志", "en": "Local Model Logs" },
+        "userDescription": "读取并过滤指定本地模型的 llama-server 日志尾部",
+        "modelDescription": "读取并过滤指定本地模型的 llama-server 日志尾部，支持字节数与正则过滤，用于排查启动失败或运行异常。"
+      },
+      {
+        "name": "local_model_history",
+        "title": { "zh": "运行性能历史", "en": "Run History" },
+        "userDescription": "查看本地模型每次运行的 TTFT、生成速度、显存峰值与异常退出原因",
+        "modelDescription": "查看本地模型的运行性能历史（可按 modelId 过滤）：每次运行的状态、启动参数、TTFT、tokens/s、显存峰值与异常原因。"
+      },
+      {
+        "name": "local_model_tune",
+        "title": { "zh": "本地模型调参", "en": "Tune Local Model" },
+        "userDescription": "按显存预算预览或应用参数预设与自定义参数，并可按需试启动验证",
+        "modelDescription": "按显存预算预览或应用本地模型参数：支持三个预设与自定义参数（上下文、KV 缓存类型、jit、MoE offload/cache、投机解码、cache-ram 等）；dryRun 预览，start 试启动并返回日志尾部。"
+      },
+      {
+        "name": "local_model_search",
+        "title": { "zh": "在线搜索模型", "en": "Search Online Models" },
+        "userDescription": "搜索 ModelScope / HuggingFace 上的 GGUF 仓库、量化档位和文件",
+        "modelDescription": "搜索在线 GGUF 模型仓库（ModelScope/HuggingFace），返回候选仓库、量化档位、文件列表、mmproj 与默认目录；结果要求先检查现有下载器，否则调用 ask 询问用户。"
+      },
+      {
+        "name": "local_model_eval",
+        "title": { "zh": "自动调参评测", "en": "Auto Tune Evaluation" },
+        "userDescription": "批量试跑候选参数组合，对比速度、TTFT、显存峰值并给出最佳推荐",
+        "modelDescription": "自动调参评测循环：对候选参数组合逐个预算校验、应用、启动、发送固定基准请求，收集平均速度、TTFT、显存峰值与成功率并排序推荐；结束后恢复原参数。"
+      }
+    ]
   },
   "engines": {
     "node": ">=20",

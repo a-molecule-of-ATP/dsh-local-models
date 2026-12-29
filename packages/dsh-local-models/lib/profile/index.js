@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { discoverPluginLabels, discoverToolOwners } from './owner-discovery.js'
+import { discoverDeclaredTools, discoverPluginLabels, discoverToolOwners } from './owner-discovery.js'
 import {
   DEFAULT_DROP_CONTEXTS,
   DEFAULT_PROFILES,
@@ -144,11 +144,16 @@ export function apply(ctx, config = {}) {
       const toolNames = [...new Set([...catalogInstalled, ...catalogVisible, ...catalogLocked])]
         .filter((name) => name && name !== 'run_code')
       const roots = profileRoots()
-      const owners = discoverToolOwners({
+      const declared = discoverDeclaredTools({ roots })
+      const scannedOwners = discoverToolOwners({
         toolNames,
         roots,
         cacheFile: path.join(stateDir(), 'owner-cache.json'),
       })
+      const owners = { ...scannedOwners, ...declared.owners }
+      const ownerSources = {}
+      for (const name of Object.keys(declared.owners)) ownerSources[name] = 'declared'
+      for (const name of Object.keys(scannedOwners)) if (!ownerSources[name]) ownerSources[name] = 'inferred'
       const pluginLabels = discoverPluginLabels({ roots })
       const signature = JSON.stringify([
         catalogInstalled,
@@ -157,6 +162,8 @@ export function apply(ctx, config = {}) {
         catalogSections,
         toolMeta,
         owners,
+        ownerSources,
+        declared.tools,
         pluginLabels,
       ])
       if (signature === lastCatalogSignature) return
@@ -167,6 +174,8 @@ export function apply(ctx, config = {}) {
         sections: catalogSections,
         toolMeta,
         owners,
+        ownerSources,
+        declaredTools: declared.tools,
         pluginLabels,
       })
       const file = catalogPath()
