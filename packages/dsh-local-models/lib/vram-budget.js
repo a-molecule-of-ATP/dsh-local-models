@@ -265,7 +265,9 @@ export function estimateModelVram(model, gpu = null, options = {}) {
   const safetyMiB = overhead.safetyMiB
   const fixedMiB = weightsMiB + runtimeMiB + safetyMiB
   const estimatedMiB = fixedMiB + kvMiB
-  const freeMiB = Number.isFinite(Number(gpu?.freeMiB)) ? Number(gpu.freeMiB) : null
+  const rawFree = gpu?.freeMiB
+  const freeNum = rawFree === null || rawFree === undefined || rawFree === '' ? NaN : Number(rawFree)
+  const freeMiB = Number.isFinite(freeNum) ? freeNum : null
   const tolerance = toleranceMiB(gpu, calibrated)
   const strictFits = freeMiB === null ? null : estimatedMiB <= freeMiB
   const fits = freeMiB === null ? null : estimatedMiB <= freeMiB + tolerance

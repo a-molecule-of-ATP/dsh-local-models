@@ -19,7 +19,8 @@ export const PROBE_TIERS = [
 
 /**
  * 生成候选档位序列：仅保留不超过 nativeContext 的档位（nativeContext 为空/0 视为不限），
- * 至少保留一档；若最低档都超过原生上限，则退化为原生上限本身。
+ * 至少保留一档；若最低档超过原生上限，则兜底为 [2048]（配置文件对 contextWindow 的下限是 2048，
+ * 低于它的 native 即使探测成功也无法保存，因此以 2048 作为最低探测档）。
  */
 export function candidateTiers(nativeContext) {
   const native = Number.isFinite(Number(nativeContext)) && Number(nativeContext) > 0 ? Number(nativeContext) : Infinity

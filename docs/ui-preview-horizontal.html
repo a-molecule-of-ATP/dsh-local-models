@@ -1040,8 +1040,8 @@
         </div>
         ${visionExtra}
         <label class="lm-field">
-          <span class="dsh-lm-muted">额外 llama-server 参数（每行一个，须以 -- 开头）</span>
-          <textarea class="dsh-lm-input lm-textarea" placeholder="例如 --threads 8"></textarea>
+          <span class="dsh-lm-muted">额外 llama-server 参数（每行一组，如 --flag value 或 --flag=value；含空格的值可用引号）</span>
+          <textarea class="dsh-lm-input lm-textarea" placeholder="例如：&#10;--cache-type-k q8_0&#10;--no-mmap"></textarea>
         </label>
         <div class="dsh-lm-row" style="margin-top:10px">
           <button class="dsh-lm-btn primary" type="button">保存高级设置</button>

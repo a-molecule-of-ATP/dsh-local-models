@@ -153,7 +153,7 @@
           h(
             'label',
             { key: prefix + 'extraArgs', className: 'dsh-lm-field wide' },
-            h('span', { className: 'dsh-lm-muted' }, '额外 llama-server 参数（每行一个，须以 -- 开头）'),
+            h('span', { className: 'dsh-lm-muted' }, '额外 llama-server 参数（每行一组，如 --flag value 或 --flag=value；含空格的值可用引号）'),
             h('textarea', {
               id: prefix + 'extraArgs',
               placeholder: '例如：\n--cache-type-k q8_0\n--no-mmap',

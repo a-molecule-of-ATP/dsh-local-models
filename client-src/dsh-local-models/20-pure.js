@@ -613,6 +613,36 @@
       }
     }
 
+    /** 把额外参数文本切成 argv：每行可写 `--flag value` 或 `--flag=value`，支持引号包裹含空格的值。 */
+    function splitExtraArgsText(text) {
+      const out = []
+      for (const line of String(text || '').split(/\r?\n/)) {
+        let cur = ''
+        let quote = null
+        let has = false
+        for (let i = 0; i < line.length; i += 1) {
+          const ch = line[i]
+          if (quote !== null) {
+            if (ch === quote) quote = null
+            else if (ch === '\\' && quote === '"' && i + 1 < line.length) { cur += line[i + 1]; i += 1 }
+            else cur += ch
+            has = true
+          } else if (ch === '"' || ch === "'") {
+            quote = ch
+            has = true
+          } else if (/\s/.test(ch)) {
+            if (has) { out.push(cur); cur = ''; has = false }
+          } else if (ch === '\\' && i + 1 < line.length) {
+            cur += line[i + 1]; i += 1; has = true
+          } else {
+            cur += ch; has = true
+          }
+        }
+        if (has) out.push(cur)
+      }
+      return out.filter((item) => item.length > 0)
+    }
+
     /** 把高级设置草稿转成 save-model 需要的补丁（路径与未改字段由外层模型对象保留）。 */
     function advancedPatchFromForm(form) {
       return {
@@ -629,7 +659,7 @@
         parallel: Number(form.parallel),
         imageMinTokens: form.imageMinTokens === '' ? null : Number(form.imageMinTokens),
         imageMaxTokens: form.imageMaxTokens === '' ? null : Number(form.imageMaxTokens),
-        extraArgs: String(form.extraArgs || '').split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0),
+        extraArgs: splitExtraArgsText(form.extraArgs),
       }
     }
 

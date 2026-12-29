@@ -360,3 +360,34 @@ test('mergeStaleGpu：探测成功用新值，瞬时失败沿用上次并标 sta
   assert.equal(mergeStaleGpu(null, null), null, '无任何历史才回落 null（真无卡机器）')
   assert.equal(mergeStaleGpu(lastGood, fresh).stale, false, '成功帧不应带 stale 标记')
 })
+
+test('estimateModelVram：空闲显存为 null/空串时视为未知，不 coercion 成 0 MiB 误报超限', (t) => {
+  const dir = tempDir(t)
+  const gguf = path.join(dir, 'qwen35.gguf')
+  writeGguf(gguf, [
+    metaString('general.architecture', 'qwen35'),
+    metaU32('qwen35.block_count', 32),
+    metaU32('qwen35.attention.head_count', 16),
+    metaU32('qwen35.attention.head_count_kv', 4),
+    metaU32('qwen35.attention.key_length', 256),
+    metaU32('qwen35.attention.value_length', 256),
+    metaU32('qwen35.embedding_length', 2560),
+    metaU32('qwen35.context_length', 262144),
+    metaU32('qwen35.full_attention_interval', 4),
+  ], 64)
+  const model = {
+    id: 'qwen35', gguf, mmproj: null, contextWindow: 8192, maxTokens: 2048,
+    kvType: 'q8_0', parallel: 1, flashAttention: 'on', fit: false, ngl: 99, extraArgs: [],
+  }
+  for (const gpu of [{ freeMiB: null, totalMiB: null }, { freeMiB: '', totalMiB: 8188 }]) {
+    const est = estimateModelVram(model, gpu, {})
+    assert.equal(est.freeMiB, null)
+    assert.equal(est.fits, null, '空闲未知不能判为超限')
+    assert.equal(est.strictFits, null)
+    assert.equal(est.headroomMiB, null)
+    assert.equal(est.note, undefined)
+  }
+  const zero = estimateModelVram(model, { freeMiB: 0, totalMiB: 8188 }, {})
+  assert.equal(zero.freeMiB, 0, '真正为 0 的空闲仍按 0 正常判定')
+  assert.equal(zero.fits, false)
+})

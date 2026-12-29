@@ -258,6 +258,22 @@ test('probeBudgetOverlay：无曲线记录时返回空覆盖，预算完全走�
   assert.deepEqual(overlay, {})
 })
 
+test('probeBudgetOverlay：空闲未知（null/空串）不预测上下文，也不误判超出空闲显存', () => {
+  const model = { id: 'm1', gguf: 'C:/fake/m1.gguf', contextWindow: 32768, kvType: 'q8_0', parallel: 1, flashAttention: 'on', fit: false, ngl: 99, extraArgs: [] }
+  const curve = { kind: 'linear', pointCount: 4, maxFeasibleContext: 32768, anchorContext: 32768, anchorMiB: 7240, interceptMiB: 5000, slopeMiBPer1k: 70, r2: 0.99, points: [] }
+  const record = { curve, nativeContext: null, maxFeasibleContext: 32768, updatedAt: '2026-12-29T00:00:00.000Z' }
+  const probeResults = { [probeResultsKey(model)]: record }
+  const base = { weightsMiB: 4315, runtimeMiB: 709, safetyMiB: 652, kvMiB: 2304, estimatedMiB: 7980, fits: null, suggestedContextWindow: null }
+  for (const basis of [{ basisFreeMiB: null }, { basisFreeMiB: '' }, { basisFreeMiB: undefined }, null]) {
+    const overlay = probeBudgetOverlay(model, probeResults, { nativeContextLength: 131072 }, basis, base)
+    assert.equal(overlay.predictedMaxContext, null)
+    assert.equal(overlay.fitContextWindow, undefined)
+    assert.equal(overlay.estimatedMiB, undefined, '空闲未知时不覆盖静态预算结论')
+    assert.equal(overlay.fits, undefined, '空闲未知时不能判成超预算')
+    assert.equal(overlay.suggestedContextWindow, undefined)
+  }
+})
+
 test('probeBudgetOverlay：曲线口径下空闲连截距都不够时不沿用静态 2048 假建议，预测出的可行档才作建议', () => {
   const model = { id: 'm1', gguf: 'C:/fake/m1.gguf', contextWindow: 24576, kvType: 'q8_0', parallel: 1, flashAttention: 'on', fit: false, ngl: 99, extraArgs: [] }
   const curve = { kind: 'linear', pointCount: 4, maxFeasibleContext: 24576, anchorContext: 24576, anchorMiB: 6753, interceptMiB: 5073, slopeMiBPer1k: 70, r2: 0.99, points: [] }

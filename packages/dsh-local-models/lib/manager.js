@@ -105,8 +105,10 @@ export function probeBudgetOverlay(model, probeResults, caps, basis, base) {
   if (!record || !record.curve) return {}
   const rawNative = caps?.nativeContextLength ?? model.nativeContextLength
   const native = Number.isFinite(Number(rawNative)) && Number(rawNative) > 0 ? Number(rawNative) : null
-  const free = Number(basis?.basisFreeMiB)
-  const predicted = predictForModel(record, { nativeContext: native, freeMiB: Number.isFinite(free) ? free : null })
+  const rawFree = basis?.basisFreeMiB
+  const freeNum = rawFree === null || rawFree === undefined || rawFree === '' ? NaN : Number(rawFree)
+  const free = Number.isFinite(freeNum) ? freeNum : null
+  const predicted = predictForModel(record, { nativeContext: native, freeMiB: free })
   const overlay = {
     probeCurve: {
       kind: record.curve.kind || null,
@@ -129,7 +131,7 @@ export function probeBudgetOverlay(model, probeResults, caps, basis, base) {
     // 预算条改用实测曲线口径：静态估算的固定开销与每 token KV 成本都是近似，
     // 曲线直接采自 llama-server 真实起停，用它判定「装不装得下」才与「推荐最大」自洽，
     // 不再出现「实测推荐能用、预算条却报超预算」的自相矛盾。
-    if (Number.isFinite(free) && base && Number.isFinite(Number(base.weightsMiB))) {
+    if (free !== null && base && Number.isFinite(Number(base.weightsMiB))) {
       const weights = Math.round(Number(base.weightsMiB))
       const runtime = Math.round(Number(base.runtimeMiB) || 0)
       const safety = Math.round(Number(base.safetyMiB) || 0)
