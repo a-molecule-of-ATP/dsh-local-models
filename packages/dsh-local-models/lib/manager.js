@@ -442,7 +442,8 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
     }
   }
   const compactTuneRun = (run, requestLimit = 3) => {
-    const requests = Array.isArray(run?.requests) ? run.requests.slice(-requestLimit) : []
+    const limit = Math.max(0, Math.trunc(Number(requestLimit) || 0))
+    const requests = Array.isArray(run?.requests) ? (limit > 0 ? run.requests.slice(-limit) : []) : []
     return {
       id: run?.id ?? null,
       status: run?.status ?? null,
@@ -1214,7 +1215,8 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         throw new Error(`没有这个模型：${filterId}（可用模型：${available.length > 0 ? available.join(', ') : '(无)'}）`)
       }
       const limit = Math.min(100, Math.max(1, Math.trunc(Number(input.limit ?? input.historyLimit) || 20)))
-      const requestLimit = Math.min(20, Math.max(0, Math.trunc(Number(input.requestLimit) || 3)))
+      const requestRaw = input.requestLimit === undefined || input.requestLimit === null || input.requestLimit === '' ? NaN : Number(input.requestLimit)
+      const requestLimit = Number.isFinite(requestRaw) ? Math.min(20, Math.max(0, Math.trunc(requestRaw))) : 3
       const runs = runHistory.list({ modelId: filterId || null, limit }).map((run) => compactTuneRun(run, requestLimit))
       return { modelId: filterId || null, limit, runs }
     },

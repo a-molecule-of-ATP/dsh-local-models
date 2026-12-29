@@ -1,14 +1,16 @@
 /**
- * local-tune 组件（dsh-local-models/tune）：把本地模型的「状态 / 诊断 / 日志 / 历史 / 调参」按用途拆成 5 个专注的 Agent 工具：
- * - local_model_status   查看已配置模型、当前参数与显存预算
+ * local-tune 组件（dsh-local-models/tune）：把本地模型的「状态 / 诊断 / 日志 / 历史 / 调参 / 搜索 / 评测」按用途拆成 7 个专注的 Agent 工具：
+ * - local_model_status   查看已配置模型、当前参数、显存预算与可用预设
  * - local_model_diagnose 诊断指定模型（信号 / 最近运行 / 日志尾部 / 实测曲线）
  * - local_model_logs     读取和过滤模型日志尾部
  * - local_model_history  查看运行性能历史
- * - local_model_tune     预览预算或应用 preset / 自定义 params（可试启动）
+ * - local_model_tune     对比预设，或预览 / 应用 preset / 自定义 params（可试启动）
+ * - local_model_search   搜索 ModelScope / HuggingFace 的 GGUF 仓库与量化文件
+ * - local_model_eval     批量试跑候选参数组合并对比速度 / TTFT / 显存
  *
  * 本包不直接读写模型配置，也不重复实现显存预算：
  * - 注入 dsh-local-models 提供的 Cordis 服务 localModelsTuner
- *   （list / diagnose / logs / history / preview / apply）；
+ *   （list / diagnose / logs / history / preview / apply / search / evaluate / defaultModelsDir）；
  * - 只负责工具 schema、调用转发、结果格式化。
  *
  * 依赖方向：local-tune → localModelsTuner 服务（local-models 运行时组件）。本地模型运行时组件被停用时，
@@ -622,19 +624,6 @@ function renderSearch(data) {
   }
   if (Array.isArray(data?.warnings) && data.warnings.length > 0) lines.push(`警告：${data.warnings.join('；')}`)
   lines.push('下一步：按 preDownloadCheck 先检查是否有下载器类工具/插件；有则按其规范下载到默认目录；没有则先调用 ask 询问用户如何处理。')
-  return lines.join('\n')
-}
-
-function renderDownload(data) {
-  const job = data?.job || data?.data?.job || {}
-  const lines = [`本地模型下载任务 ${job.id || ''}：${job.state || '未知状态'}`]
-  lines.push(`来源/仓库：${job.source || '?'} / ${job.repo || '?'}`)
-  lines.push(`目录：${job.dest || data?.destination?.directory || '?'}`)
-  if (job.percent !== null && job.percent !== undefined) lines.push(`进度：${job.percent}%（${job.received ?? 0} / ${job.total ?? '?'} 字节）`)
-  for (const file of Array.isArray(job.files) ? job.files : []) {
-    lines.push(`- ${file.fileName || file.path}：${file.state}${file.error ? ' — ' + file.error : ''}`)
-  }
-  if (job.error) lines.push(`错误：${job.error}`)
   return lines.join('\n')
 }
 
