@@ -145,7 +145,7 @@ export function mapToolSections(toolDefs = [], sections = []) {
   return map
 }
 
-export function buildCatalog({ installed = [], visible = [], locked = [], sections = [], toolMeta = {}, owners = {}, updatedAt = new Date().toISOString() } = {}) {
+export function buildCatalog({ installed = [], visible = [], locked = [], sections = [], toolMeta = {}, owners = {}, pluginLabels = {}, updatedAt = new Date().toISOString() } = {}) {
   const installedSet = new Set(installed.map((name) => String(name ?? '').trim()).filter(Boolean))
   const visibleSet = new Set(visible.map((name) => String(name ?? '').trim()).filter(Boolean))
   const lockedSet = new Set(locked.map((name) => String(name ?? '').trim()).filter(Boolean))
@@ -154,9 +154,11 @@ export function buildCatalog({ installed = [], visible = [], locked = [], sectio
     if (!entry || typeof entry !== 'object') return {}
     const description = typeof entry.description === 'string' ? entry.description.slice(0, 1000) : ''
     const owner = owners && typeof owners[name] === 'string' ? owners[name] : ''
+    const ownerLabel = owner && pluginLabels && typeof pluginLabels[owner] === 'string' ? pluginLabels[owner] : ''
     return {
       ...(description ? { description } : {}),
       ...(owner ? { ownerPackage: owner } : {}),
+      ...(ownerLabel ? { ownerLabel } : {}),
     }
   }
   // run_code 是 PTC 根保留的程序入口（restrict 也禁止点名），不作为可选工具写入清单。

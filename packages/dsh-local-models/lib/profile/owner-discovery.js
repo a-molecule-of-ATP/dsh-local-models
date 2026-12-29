@@ -40,7 +40,21 @@ export function listPluginPackages(profileDir) {
       if (!pkg || (!pkg.dsh && !pkg.cordis)) return
       const name = typeof pkg.name === 'string' && PACKAGE_NAME_RE.test(pkg.name) ? pkg.name : ''
       if (!name) return
-      out.push({ name, dir, version: String(pkg.version ?? ''), mtime: Math.trunc(stat.mtimeMs) })
+      let displayName = ''
+      try {
+        const locale = JSON.parse(fs.readFileSync(path.join(dir, 'locale', 'zh.json'), 'utf8'))
+        if (typeof locale?.meta?.title === 'string' && locale.meta.title.trim()) displayName = locale.meta.title.trim()
+      } catch {
+        /* 没有中文 locale */
+      }
+      if (!displayName) {
+        const direct = pkg?.dsh?.title ?? pkg?.cordis?.title ?? pkg?.displayName
+        if (typeof direct === 'string' && direct.trim()) displayName = direct.trim()
+      }
+      if (!displayName && typeof pkg.description === 'string' && /[\u4e00-\u9fff]/.test(pkg.description)) {
+        displayName = pkg.description.split(/[。.!！?？\n]/)[0].slice(0, 40)
+      }
+      out.push({ name, dir, version: String(pkg.version ?? ''), mtime: Math.trunc(stat.mtimeMs), displayName })
     } catch {
       /* 无 package.json 或损坏：忽略 */
     }
@@ -120,6 +134,20 @@ export function scanNameDeclarations(packages) {
     }
   }
   return byTool
+}
+
+/** 发现已安装插件的中文显示名（locale/zh.json meta.title → dsh.title → 含中文的 package.description 首句）。 */
+export function discoverPluginLabels({ roots = [] } = {}) {
+  const labels = {}
+  if (!Array.isArray(roots) || roots.length === 0) return labels
+  for (const root of roots) {
+    for (const profileDir of findProfileDirs(root)) {
+      for (const pkg of listPluginPackages(profileDir)) {
+        if (!labels[pkg.name] && pkg.displayName) labels[pkg.name] = pkg.displayName
+      }
+    }
+  }
+  return labels
 }
 
 /**

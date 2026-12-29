@@ -114,15 +114,17 @@ export function annotateCatalog(raw, options = {}) {
     // ownerPackage（精确 name 声明且唯一命中），再其次诚实标「未归类」。
     const meta = classifyTool(name)
     const owner = ownerPackageOf(item) || (typeof autoDict.tools[name]?.ownerPackage === 'string' ? autoDict.tools[name].ownerPackage : '')
+    const ownerTitle = (typeof item?.ownerLabel === 'string' ? item.ownerLabel.trim() : '') || (typeof autoDict.tools[name]?.ownerLabel === 'string' ? autoDict.tools[name].ownerLabel : '')
+    const ownerLabel = owner ? `${ownerTitle || owner}（${owner}）` : ownerTitle
     const source = meta.sourceId !== '其他' || !owner
       ? meta
-      : { sourceId: owner, sourceLabel: `插件 · ${owner}`, kind: 'plugin', zh: meta.zh }
+      : { sourceId: owner, sourceLabel: `插件 · ${ownerTitle || owner}`, kind: 'plugin', zh: meta.zh }
     const learnedZh = autoDict.tools[name]?.zh || ''
     const zh = meta.zh || source.zh || learnedZh || shortDescription(item?.description)
-    if (!meta.zh && zh && (autoDict.tools[name]?.zh !== zh || (owner && autoDict.tools[name]?.ownerPackage !== owner))) {
+    if (!meta.zh && zh && (autoDict.tools[name]?.zh !== zh || (owner && autoDict.tools[name]?.ownerPackage !== owner) || (ownerTitle && autoDict.tools[name]?.ownerLabel !== ownerTitle))) {
       autoDict.tools[name] = {
         zh,
-        ...(owner ? { ownerPackage: owner } : {}),
+        ...(owner ? { ownerPackage: owner, ownerLabel } : {}),
         updatedAt: new Date().toISOString(),
       }
       autoChanged = true

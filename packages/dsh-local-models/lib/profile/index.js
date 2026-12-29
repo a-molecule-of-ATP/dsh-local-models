@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { discoverToolOwners } from './owner-discovery.js'
+import { discoverPluginLabels, discoverToolOwners } from './owner-discovery.js'
 import {
   DEFAULT_DROP_CONTEXTS,
   DEFAULT_PROFILES,
@@ -143,11 +143,13 @@ export function apply(ctx, config = {}) {
       const toolMeta = Object.fromEntries(catalogInstalledDefs.map((tool) => [tool.name, tool]))
       const toolNames = [...new Set([...catalogInstalled, ...catalogVisible, ...catalogLocked])]
         .filter((name) => name && name !== 'run_code')
+      const roots = profileRoots()
       const owners = discoverToolOwners({
         toolNames,
-        roots: profileRoots(),
+        roots,
         cacheFile: path.join(stateDir(), 'owner-cache.json'),
       })
+      const pluginLabels = discoverPluginLabels({ roots })
       const signature = JSON.stringify([
         catalogInstalled,
         catalogVisible,
@@ -155,6 +157,7 @@ export function apply(ctx, config = {}) {
         catalogSections,
         toolMeta,
         owners,
+        pluginLabels,
       ])
       if (signature === lastCatalogSignature) return
       const payload = buildCatalog({
@@ -164,6 +167,7 @@ export function apply(ctx, config = {}) {
         sections: catalogSections,
         toolMeta,
         owners,
+        pluginLabels,
       })
       const file = catalogPath()
       fs.mkdirSync(path.dirname(file), { recursive: true })
