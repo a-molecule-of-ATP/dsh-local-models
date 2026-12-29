@@ -38,6 +38,10 @@
       const [ctxConfirmKey, setCtxConfirmKey] = React.useState(null)
       const [ctxHotKey, setCtxHotKey] = React.useState(null)
       const [deleteFiles, setDeleteFiles] = React.useState(false)
+      const [adoptTarget, setAdoptTarget] = React.useState(null)
+      const [adoptTransfer, setAdoptTransfer] = React.useState('auto')
+      const [adoptRemoveSource, setAdoptRemoveSource] = React.useState(false)
+      const [orphanTarget, setOrphanTarget] = React.useState(null)
       const [advForms, setAdvForms] = React.useState({})
       const [unsavedPrompt, setUnsavedPrompt] = React.useState(null)
       // 一键实测可用吞吐下限（token/s），面板可填，默认 30；实测起服后测速低于此值即判不可行。
@@ -556,6 +560,7 @@
       }
 
       const isLibraryModel = (model) => {
+        if (model && model.inLibrary === true) return true
         const id = model && model.id ? String(model.id) : ''
         const gguf = model && model.gguf ? String(model.gguf).replace(/\\/g, '/') : ''
         if (!id || !gguf) return false
@@ -617,6 +622,63 @@
             })
           }
           return { message: '已删除：' + model.name }
+        })
+      }
+
+      // ---- 模型库磁盘管理：移入外部模型 / 清理孤儿目录 ----
+      const openAdopt = (model) => {
+        if (busyRef.current !== null || !model) return
+        setAdoptTransfer('auto')
+        setAdoptRemoveSource(false)
+        setAdoptTarget(model)
+      }
+
+      const confirmAdopt = () => {
+        const model = adoptTarget
+        if (!model) return
+        const id = model.id ? String(model.id) : ''
+        if (!id) {
+          setMessage({ tone: 'error', text: '模型缺少 id，无法移入模型库' })
+          setAdoptTarget(null)
+          return
+        }
+        const transfer = adoptTransfer === 'copy' || adoptTransfer === 'link' ? adoptTransfer : 'auto'
+        const removeSource = adoptRemoveSource === true
+        runTask('adopt:' + id, async () => {
+          const result = await call('library-adopt-model', { id, transfer, removeSource })
+          if (mountedRef.current) {
+            setAdoptTarget(null)
+            setAdoptTransfer('auto')
+            setAdoptRemoveSource(false)
+          }
+          const removedCount = result && result.adopted && Number(result.adopted.removedSourceFiles)
+          const sourceNote = !removeSource
+            ? ''
+            : Number.isFinite(removedCount) && removedCount > 0
+              ? '（外部原文件已删除）'
+              : '（未能删除外部原文件，请手动清理）'
+          return { message: '已移入模型库：' + model.name + sourceNote }
+        })
+      }
+
+      const openRemoveOrphan = (entry) => {
+        if (busyRef.current !== null || !entry) return
+        setOrphanTarget(entry)
+      }
+
+      const confirmRemoveOrphan = () => {
+        const entry = orphanTarget
+        if (!entry) return
+        const id = entry.id ? String(entry.id) : ''
+        if (!id) {
+          setMessage({ tone: 'error', text: '孤儿目录缺少 id，无法删除' })
+          setOrphanTarget(null)
+          return
+        }
+        runTask('orphan:' + id, async () => {
+          await call('library-remove-orphan', { id, confirm: true })
+          if (mountedRef.current) setOrphanTarget(null)
+          return { message: '已删除孤儿目录：' + id + '（释放 ' + formatBytes(entry.totalBytes) + '）' }
         })
       }
 
@@ -1267,6 +1329,22 @@
 
       const unsavedModal = renderUnsavedModal({ busy, busyAny, onUnsavedChoice, unsavedPrompt })
 
+      const libraryCard = renderLibraryCard({
+        busy, busyAny, data, openAdopt, openRemoveOrphan,
+      })
+
+      const historyCard = renderHistoryCard({ data })
+
+      const adoptModal = renderAdoptModal({
+        adoptRemoveSource, adoptTarget, adoptTransfer, busy, busyAny, confirmAdopt,
+        libraryDisk: data === null ? null : data.libraryDisk,
+        setAdoptRemoveSource, setAdoptTarget, setAdoptTransfer,
+      })
+
+      const orphanModal = renderOrphanModal({
+        busy, busyAny, confirmRemoveOrphan, orphanTarget, setOrphanTarget,
+      })
+
       return h(
         'div',
         { className: 'dsh-lm-page' },
@@ -1281,10 +1359,14 @@
         detailBlock,
         ...whitelistCards,
         actionBar,
+        libraryCard,
+        historyCard,
         previewModal,
         downloadModal,
         importModal,
         deleteModal,
+        adoptModal,
+        orphanModal,
         unsavedModal,
       )
     }

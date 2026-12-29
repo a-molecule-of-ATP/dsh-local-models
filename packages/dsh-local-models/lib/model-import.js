@@ -462,3 +462,111 @@ export async function importLocalGguf(input, options = {}) {
     throw error
   }
 }
+
+function isPathInside(parentDir, targetPath) {
+  const rel = path.relative(path.resolve(parentDir), path.resolve(targetPath))
+  return rel.length > 0 && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
+/**
+ * 把已配置但位于模型库外的 GGUF（含分片/mmproj）收编进 `models/<id>/`。
+ * 保持模型 id 不变，因此工具白名单/preset 引用不受影响；目标目录已存在时拒绝（避免覆盖孤儿/其他模型）。
+ * 返回新路径与 cleanupSource；删除外部原文件由调用方在配置保存成功后自行决定是否调用。
+ */
+export async function adoptModelToLibrary(model, options = {}) {
+  if (!model || typeof model !== 'object') throw new Error('缺少模型配置')
+  const id = String(model.id ?? '').trim()
+  if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
+  const sourceGguf = path.resolve(String(model.gguf ?? '').trim())
+  if (!String(model.gguf ?? '').trim()) throw new Error('模型缺少 GGUF 路径')
+  const destRoot = modelsRoot(options.destRoot)
+  if (isPathInside(destRoot, sourceGguf)) throw new Error('模型文件已在模型库内，无需移入')
+  const finalDir = path.join(destRoot, id)
+  if (fs.existsSync(finalDir)) throw new Error(`模型库目录已存在：${finalDir}（可能是孤儿目录，请先在磁盘占用里清理）`)
+  const mmprojSource = typeof model.mmproj === 'string' && model.mmproj.trim().length > 0 ? path.resolve(model.mmproj.trim()) : null
+  const inspection = inspectGgufFile(sourceGguf, { mmprojPath: mmprojSource, autoDetectMmproj: false })
+  const mode = normalizeTransferMode(options.transfer)
+  const temp = await makeTempDir(destRoot, id)
+  try {
+    const plan = []
+    let modelName
+    if (inspection.shard.sharded) {
+      for (const source of inspection.files.modelFiles) {
+        const name = path.basename(source)
+        plan.push({ source, name })
+      }
+      modelName = plan[0].name
+    } else {
+      modelName = 'model.gguf'
+      plan.push({ source: inspection.files.model, name: modelName })
+    }
+    const mmName = inspection.mmproj ? 'mmproj.gguf' : null
+    if (inspection.mmproj) plan.push({ source: inspection.mmproj.path, name: mmName })
+    let copied = false
+    for (const item of plan) {
+      if (options.signal?.aborted) throw canceledError(options.signal)
+      const result = await transferFile(item.source, path.join(temp, item.name), {
+        mode,
+        linkImpl: options.linkImpl,
+        copyImpl: options.copyImpl,
+        onProgress: options.onProgress,
+        signal: options.signal,
+      })
+      if (result.copied) copied = true
+    }
+    const tempModel = path.join(temp, modelName)
+    const tempMmproj = mmName ? path.join(temp, mmName) : null
+    // 重新从模型库临时目录读取一次，确认搬运后的文件仍可解析。
+    inspectGgufFile(tempModel, { mmprojPath: tempMmproj, autoDetectMmproj: false })
+    const metadata = {
+      version: 1,
+      id,
+      name: String(model.name ?? '').trim() || id,
+      source: {
+        kind: 'adopted',
+        modelPath: inspection.files.model,
+        mmprojPath: inspection.mmproj ? inspection.mmproj.path : null,
+      },
+      files: {
+        model: modelName,
+        modelFiles: plan.filter((item) => item.name !== mmName).map((item) => item.name),
+        mmproj: mmName,
+      },
+      shard: {
+        sharded: inspection.shard.sharded,
+        count: inspection.shard.count,
+        index: inspection.shard.index,
+      },
+      capabilities: inspection.capabilities,
+      metadata: inspection.metadata,
+      copied,
+      adoptedAt: new Date().toISOString(),
+    }
+    await writeJson(path.join(temp, 'model.json'), metadata)
+    await renameIntoPlace(temp, finalDir)
+    const sourceFiles = [...inspection.files.modelFiles, ...(inspection.mmproj ? [inspection.mmproj.path] : [])]
+    return {
+      id,
+      dir: finalDir,
+      gguf: path.join(finalDir, modelName),
+      mmproj: mmName ? path.join(finalDir, mmName) : null,
+      copied,
+      metadata,
+      cleanupSource: async () => {
+        const removed = []
+        for (const file of sourceFiles) {
+          try {
+            await fsp.rm(path.resolve(file), { force: true })
+            removed.push(file)
+          } catch {
+            /* 删除外部原文件失败不阻断已完成的入库 */
+          }
+        }
+        return removed
+      },
+    }
+  } catch (error) {
+    try { await fsp.rm(temp, { recursive: true, force: true }) } catch { /* ignore */ }
+    throw error
+  }
+}

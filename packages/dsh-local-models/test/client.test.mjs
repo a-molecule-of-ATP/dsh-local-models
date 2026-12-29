@@ -443,6 +443,8 @@ function serializeState(db) {
     engine: db.engine,
     importJob: db.importJob ?? null,
     probeJob: db.probeJob ?? null,
+    runHistory: db.runHistory ?? [],
+    libraryDisk: db.libraryDisk ?? null,
     gpu: db.gpu,
     preset: db.preset || null,
     idleMinutes: db.idleMinutes,
@@ -773,6 +775,54 @@ function makeSandbox() {
       if (route === 'models-probe-cancel') {
         if (db.probeJob) db.probeJob = { ...db.probeJob, state: 'canceled', currentContext: null }
         return respond({ ok: true, state: clone(serializeState(db)) })
+      }
+      if (route === 'library-adopt-model') {
+        const model = db.models.find((m) => m.id === body.id)
+        if (!model) return respond({ ok: false, error: '没有这个模型：' + body.id })
+        const dir = 'C:/Users/a_mol/.dsh/local-models/models/' + body.id
+        model.gguf = dir + '/model.gguf'
+        model.inLibrary = true
+        if (db.libraryDisk) {
+          const external = db.libraryDisk.externalModels || []
+          const target = external.find((item) => item.id === body.id)
+          db.libraryDisk = {
+            ...db.libraryDisk,
+            externalModels: external.filter((item) => item.id !== body.id),
+            configuredCount: (db.libraryDisk.configuredCount || 0) + 1,
+            entries: [
+              ...(db.libraryDisk.entries || []),
+              {
+                id: body.id, dir, totalBytes: 2 * 1024 * 1024, fileCount: 1,
+                files: [{ name: 'model.gguf', role: 'model', sizeBytes: 2 * 1024 * 1024 }],
+                configured: true, orphan: false, modelIds: [body.id], modelNames: [model.name],
+                metaId: body.id, metaName: model.name, brokenMeta: false, hasGguf: true, hasMmproj: false,
+                shardCount: 0, modelFileCount: 1, symlinkCount: 0,
+              },
+            ],
+          }
+          if (!target) db.libraryDisk.externalModels = external
+        }
+        return respond({
+          ok: true,
+          state: clone(serializeState(db)),
+          adopted: { id: body.id, dir, gguf: model.gguf, mmproj: null, copied: body.transfer === 'copy', removedSourceFiles: body.removeSource === true ? 1 : 0 },
+        })
+      }
+      if (route === 'library-remove-orphan') {
+        if (body.confirm !== true) return respond({ ok: false, error: '删除孤儿目录需要用户确认（confirm: true）' })
+        if (!db.libraryDisk) return respond({ ok: false, error: '模型库不存在' })
+        const entries = db.libraryDisk.entries || []
+        const target = entries.find((item) => item.id === body.id)
+        if (!target) return respond({ ok: false, error: '模型库中没有目录：' + body.id })
+        if (target.configured) return respond({ ok: false, error: '目录仍被模型配置引用，拒绝删除：' + body.id })
+        db.libraryDisk = {
+          ...db.libraryDisk,
+          entries: entries.filter((item) => item.id !== body.id),
+          orphanCount: Math.max(0, (db.libraryDisk.orphanCount || 0) - 1),
+          orphanBytes: Math.max(0, (db.libraryDisk.orphanBytes || 0) - (target.totalBytes || 0)),
+          totalBytes: Math.max(0, (db.libraryDisk.totalBytes || 0) - (target.totalBytes || 0)),
+        }
+        return respond({ ok: true, state: clone(serializeState(db)), removed: true })
       }
       if (route === 'save-settings') {
         if (typeof body.idleMinutes === 'number') db.idleMinutes = body.idleMinutes
@@ -3388,4 +3438,220 @@ test('一键实测回填：干净草稿跟随新保存值、编辑中草稿不�
   poll()
   await flush()
   assert.equal(ctxTokens(tree()), 28672, '编辑中的草稿保留')
+})
+
+test('运行性能历史卡片：空态提示；有记录时展示时间列表与按参数分组对比', async () => {
+  const empty = await bootClient()
+  const emptyCard = findAll(empty.tree(), (n) => n.props && n.props['data-role'] === 'history-card')[0]
+  assert.ok(emptyCard, '应渲染运行性能历史卡片')
+  assert.match(textOf(emptyCard), /运行性能历史记录/)
+  assert.match(textOf(emptyCard), /暂无运行记录/)
+
+  const sharedParams = {
+    contextWindow: 32768, maxTokens: 4096, kvType: 'q8_0', parallel: 1,
+    flashAttention: 'on', fit: true, ngl: 99, vision: true, extraArgs: [],
+  }
+  const records = [
+    {
+      id: 'run-1', modelId: 'qwen3.5-4b', modelName: 'Qwen3.5 4B 视觉', origin: 'manual', status: 'stopped',
+      stopReason: 'user', error: null, startedAt: '2026-12-29T08:00:00.000Z', endedAt: '2026-12-29T08:01:00.000Z',
+      durationMs: 60000, params: sharedParams, peakVramMiB: 6200.4, requestCount: 2,
+      ttftMs: 120, avgTtftMs: 150, tokensPerSec: 46, avgTokensPerSec: 45.2, inputTokens: 300, outputTokens: 50, totalTokens: 350,
+    },
+    {
+      id: 'run-2', modelId: 'qwen3.5-4b', modelName: 'Qwen3.5 4B 视觉', origin: 'manual', status: 'stopped',
+      stopReason: 'idle', error: null, startedAt: '2026-12-29T09:00:00.000Z', endedAt: '2026-12-29T09:02:00.000Z',
+      durationMs: 120000, params: sharedParams, peakVramMiB: 6000, requestCount: 4,
+      ttftMs: 180, avgTtftMs: 200, tokensPerSec: 38, avgTokensPerSec: 40, inputTokens: 800, outputTokens: 120, totalTokens: 920,
+    },
+    {
+      id: 'run-3', modelId: 'deepseek-r1-8b', modelName: 'DeepSeek R1 8B 推理', origin: 'request', status: 'crashed',
+      stopReason: 'crashed', error: 'llama-server 意外退出（code=137, signal=null）', startedAt: '2026-12-29T07:00:00.000Z',
+      endedAt: '2026-12-29T07:00:30.000Z', durationMs: 30000,
+      params: { contextWindow: 16384, maxTokens: 2048, kvType: 'f16', parallel: 1, flashAttention: 'on', fit: false, ngl: 99, vision: false, extraArgs: [] },
+      peakVramMiB: 5100.2, requestCount: 1, ttftMs: 300, avgTtftMs: 300, tokensPerSec: 20, avgTokensPerSec: 20, inputTokens: 10, outputTokens: 5, totalTokens: 15,
+    },
+  ]
+  const client = await bootClient({ beforeLoad: ({ controls }) => { controls.db.runHistory = records } })
+  const card = () => findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'history-card')[0]
+  const text = textOf(card())
+  assert.match(text, /最近 3 次/)
+  assert.match(text, /Qwen3\.5 4B 视觉/)
+  assert.match(text, /DeepSeek R1 8B 推理/)
+
+  const rows = findAll(card(), (n) => n.props && n.props['data-role'] === 'history-row')
+  assert.equal(rows.length, 3)
+  assert.equal(rows[0].props['data-run-id'], 'run-2', '按时间倒序：最新在前')
+  assert.equal(rows[1].props['data-run-id'], 'run-1')
+  assert.equal(rows[2].props['data-run-id'], 'run-3')
+  const latestText = textOf(rows[0])
+  assert.match(latestText, /已停止/)
+  assert.match(latestText, /空闲自动停止/)
+  assert.match(latestText, /ctx 32K · max 4096 · kv q8_0 · np 1 · fa on · fit 开 · ngl 99 · vision/)
+  assert.match(latestText, /200 ms/)
+  assert.match(latestText, /40 tok\/s/)
+  assert.match(latestText, /6000 MiB/)
+  assert.match(latestText, /800 \/ 120/)
+  assert.match(latestText, /2 分 00 秒/)
+  const crashedText = textOf(rows[2])
+  assert.match(crashedText, /异常退出/)
+  assert.match(crashedText, /llama-server 意外退出（code=137/)
+  assert.match(crashedText, /ctx 16K · max 2048 · kv f16/)
+
+  const compare = findAll(card(), (n) => n.props && n.props['data-role'] === 'history-compare')[0]
+  const compareRows = findAll(compare, (n) => n.props && n.props['data-role'] === 'history-compare-row')
+  assert.equal(compareRows.length, 2, '同模型同参数合并，不同参数分开')
+  const qwenGroup = compareRows.find((row) => textOf(row).includes('Qwen3.5 4B 视觉'))
+  const qwenText = textOf(qwenGroup)
+  assert.match(qwenText, /ctx 32K/)
+  assert.match(qwenText, /次次数|2/, 'qwen 参数组次数应为 2')
+  assert.match(qwenText, /42\.6 tok\/s/, '平均速度 = (45.2 + 40) / 2')
+  assert.match(qwenText, /175 ms/, '平均 TTFT = (150 + 200) / 2')
+  assert.match(qwenText, /6200\.4 MiB/, '峰值显存取组内最大')
+  const compareCells = findAll(qwenGroup, (n) => n.type === 'td').map((n) => textOf(n).trim())
+  assert.deepEqual(compareCells.slice(2, 7), ['2', '6', '42.6 tok/s', '175 ms', '6200.4 MiB'])
+})
+
+test('模型库磁盘管理：盘点展示、外部模型移入弹窗与参数、孤儿目录删除确认', async () => {
+  const libraryDisk = {
+    root: 'C:/Users/a_mol/.dsh/local-models/models',
+    exists: true,
+    totalBytes: 3 * 1024 * 1024 * 1024,
+    configuredCount: 1,
+    orphanCount: 1,
+    orphanBytes: 100 * 1024 * 1024,
+    entries: [
+      {
+        id: 'qwen3.5-4b', dir: 'C:/Users/a_mol/.dsh/local-models/models/qwen3.5-4b',
+        totalBytes: 2900 * 1024 * 1024, fileCount: 3,
+        files: [
+          { name: 'mmproj.gguf', role: 'mmproj', sizeBytes: 300 * 1024 * 1024 },
+          { name: 'model.gguf', role: 'model', sizeBytes: 2600 * 1024 * 1024 },
+          { name: 'model.json', role: 'meta', sizeBytes: 1200 },
+        ],
+        configured: true, orphan: false, modelIds: ['qwen3.5-4b'], modelNames: ['Qwen3.5 4B 视觉'],
+        metaId: 'qwen3.5-4b', metaName: 'Qwen3.5 4B 视觉', brokenMeta: false, hasGguf: true, hasMmproj: true,
+        shardCount: 0, modelFileCount: 1, symlinkCount: 0,
+      },
+      {
+        id: 'orphan-old', dir: 'C:/Users/a_mol/.dsh/local-models/models/orphan-old',
+        totalBytes: 100 * 1024 * 1024, fileCount: 2,
+        files: [
+          { name: 'old-00001-of-00002.gguf', role: 'shard', sizeBytes: 50 * 1024 * 1024 },
+          { name: 'old-00002-of-00002.gguf', role: 'shard', sizeBytes: 50 * 1024 * 1024 },
+        ],
+        configured: false, orphan: true, modelIds: [], modelNames: [],
+        metaId: null, metaName: null, brokenMeta: true, hasGguf: true, hasMmproj: false,
+        shardCount: 2, modelFileCount: 2, symlinkCount: 0,
+      },
+    ],
+    externalModels: [
+      { id: 'deepseek-r1-8b', name: 'DeepSeek R1 8B 推理', gguf: 'D:/external/ds.gguf', mmproj: null, contextWindow: 32768 },
+    ],
+  }
+  const client = await bootClient({
+    beforeLoad: ({ controls }) => {
+      controls.db.libraryDisk = libraryDisk
+      controls.db.models[0].inLibrary = true
+    },
+  })
+  const card = () => findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'library-card')[0]
+  assert.ok(card(), '应渲染模型库磁盘卡')
+  const cardText = textOf(card())
+  assert.match(cardText, /模型库磁盘管理/)
+  assert.match(cardText, /总占用 3 GiB/)
+  assert.match(cardText, /C:\/Users\/a_mol\/\.dsh\/local-models\/models/)
+  assert.match(cardText, /已配置目录 1/)
+  assert.match(cardText, /孤儿目录 1/)
+  assert.match(cardText, /qwen3\.5-4b/)
+  assert.match(cardText, /已配置模型/)
+  assert.match(cardText, /模型映射|Qwen3\.5 4B 视觉/)
+  assert.match(cardText, /mmproj\.gguf/)
+  assert.match(cardText, /model\.json/)
+  assert.match(cardText, /orphan-old/)
+  assert.match(cardText, /分片 × 2/)
+  assert.match(cardText, /model\.json 缺失或损坏/)
+  assert.match(cardText, /旧|old-00001-of-00002\.gguf/)
+  assert.match(cardText, /未入库的外部模型/)
+  assert.match(cardText, /DeepSeek R1 8B 推理/)
+  assert.match(cardText, /D:\/external\/ds\.gguf/)
+
+  // 删除确认弹窗识别 inLibrary 标记（路径不在库内也显示“同时删除库内文件”选项）
+  await openMoreMenu(cardById(client.tree(), 'local-models-detail'), 'Qwen3.5 4B 视觉')
+  buttonIn(cardById(client.tree(), 'local-models-detail'), '删除模型').props.onClick()
+  await flush()
+  const deleteDialog = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'delete-dialog')[0]
+  assert.ok(deleteDialog)
+  assert.equal(findAll(deleteDialog, (n) => n.props && n.props.id === 'delete-model-files').length, 1, 'inLibrary=true 时应可勾选同时删除库内文件')
+  buttonIn(deleteDialog, '取消').props.onClick()
+  await flush()
+
+  // 孤儿目录删除：取消不发请求；确认后带 confirm:true
+  const orphanEntry = () => findAll(card(), (n) => n.props && n.props['data-role'] === 'library-entry' && n.props['data-library-id'] === 'orphan-old')[0]
+  buttonIn(orphanEntry(), '删除孤儿目录').props.onClick()
+  await flush()
+  let orphanDialog = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'orphan-dialog')[0]
+  assert.ok(orphanDialog)
+  const orphanText = textOf(orphanDialog)
+  assert.match(orphanText, /orphan-old/)
+  assert.match(orphanText, /2 个文件/)
+  assert.match(orphanText, /100 MiB/)
+  assert.match(orphanText, /不可恢复/)
+  buttonIn(orphanDialog, '取消').props.onClick()
+  await flush()
+  assert.equal(findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'orphan-dialog').length, 0)
+  assert.equal(client.controls.requests.filter((r) => r.route === 'library-remove-orphan').length, 0)
+
+  buttonIn(orphanEntry(), '删除孤儿目录').props.onClick()
+  await flush()
+  orphanDialog = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'orphan-dialog')[0]
+  buttonIn(orphanDialog, '删除孤儿目录').props.onClick()
+  await flush()
+  await flush()
+  const orphanRequests = client.controls.requests.filter((r) => r.route === 'library-remove-orphan')
+  assert.equal(orphanRequests.length, 1)
+  assert.deepEqual(orphanRequests[0].body, { id: 'orphan-old', confirm: true })
+  assert.equal(findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'orphan-dialog').length, 0)
+  assert.equal(orphanEntry(), undefined, '删除成功后孤儿条目消失')
+  assert.match(client.text(), /已删除孤儿目录：orphan-old（释放 100 MiB）/)
+
+  // 外部模型移入：弹窗默认 auto，可选 copy，可勾选删除源文件
+  const externalRow = () => findAll(card(), (n) => n.props && n.props['data-role'] === 'library-external-model' && n.props['data-model-id'] === 'deepseek-r1-8b')[0]
+  buttonIn(externalRow(), '移入模型库').props.onClick()
+  await flush()
+  let adoptDialog = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'adopt-dialog')[0]
+  assert.ok(adoptDialog)
+  assert.match(textOf(adoptDialog), /DeepSeek R1 8B 推理/)
+  assert.match(textOf(adoptDialog), /D:\/external\/ds\.gguf/)
+  assert.match(textOf(adoptDialog), /models\/deepseek-r1-8b\//)
+  const transferButtons = () => findAll(adoptDialog, (n) => n.type === 'button' && n.props['aria-pressed'] !== undefined)
+  assert.equal(transferButtons().length, 3)
+  assert.equal(transferButtons().find((b) => textOf(b).includes('自动')).props['aria-pressed'], true)
+  assert.equal(findAll(adoptDialog, (n) => n.props && n.props.id === 'adopt-remove-source').length, 1)
+  buttonIn(adoptDialog, '取消').props.onClick()
+  await flush()
+  assert.equal(findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'adopt-dialog').length, 0)
+  assert.equal(client.controls.requests.filter((r) => r.route === 'library-adopt-model').length, 0)
+
+  buttonIn(externalRow(), '移入模型库').props.onClick()
+  await flush()
+  adoptDialog = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'adopt-dialog')[0]
+  buttonIn(adoptDialog, '复制（占用更多磁盘，不影响源文件）').props.onClick()
+  await flush()
+  adoptDialog = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'adopt-dialog')[0]
+  assert.equal(transferButtons().find((b) => textOf(b).startsWith('复制（')).props['aria-pressed'], true)
+  callCheck(inputById(adoptDialog, 'adopt-remove-source'), true)
+  await flush()
+  adoptDialog = findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'adopt-dialog')[0]
+  assert.equal(findAll(adoptDialog, (n) => n.props && n.props['data-role'] === 'adopt-remove-warning').length, 1)
+  buttonIn(adoptDialog, '确认移入').props.onClick()
+  await flush()
+  await flush()
+  const adoptRequests = client.controls.requests.filter((r) => r.route === 'library-adopt-model')
+  assert.equal(adoptRequests.length, 1)
+  assert.deepEqual(adoptRequests[0].body, { id: 'deepseek-r1-8b', transfer: 'copy', removeSource: true })
+  assert.equal(findAll(client.tree(), (n) => n.props && n.props['data-role'] === 'adopt-dialog').length, 0)
+  assert.match(client.text(), /已移入模型库：DeepSeek R1 8B 推理（外部原文件已删除）/)
+  assert.equal(externalRow(), undefined, '移入后不再出现在外部模型列表')
+  assert.match(textOf(card()), /所有已配置模型都在模型库内/)
 })

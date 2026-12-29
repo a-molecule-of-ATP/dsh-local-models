@@ -213,6 +213,8 @@ test('createBridgeHandlers：路由集合与契约一致', () => {
     'delete-model',
     'engine-cancel',
     'engine-install',
+    'library-adopt-model',
+    'library-remove-orphan',
     'log-tail',
     'models-import',
     'models-import-cancel',
@@ -220,6 +222,8 @@ test('createBridgeHandlers：路由集合与契约一致', () => {
     'models-probe',
     'models-probe-cancel',
     'models-scan-ollama',
+    'run-history',
+    'run-history-clear',
     'save-model',
     'save-settings',
     'start',
@@ -430,7 +434,7 @@ function rawRequest(port, { method = 'POST', path, headers = {}, body }) {
 test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正确', { skip: !createBridgeRoutes && '当前 lib/bridge.js 未导出 createBridgeRoutes' }, () => {
   const { manager } = makeStub()
   const routes = createBridgeRoutes(manager)
-  assert.equal(routes.length, 15)
+  assert.equal(routes.length, 19)
   for (const route of routes) {
     assert.equal(route.kind, 'exact')
     assert.equal(route.auth, 'anonymous')
@@ -441,6 +445,8 @@ test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正�
     'delete-model',
     'engine-cancel',
     'engine-install',
+    'library-adopt-model',
+    'library-remove-orphan',
     'log-tail',
     'models-import',
     'models-import-cancel',
@@ -448,6 +454,8 @@ test('createBridgeRoutes：路由注册为 exact POST 匿名路由，前缀正�
     'models-probe',
     'models-probe-cancel',
     'models-scan-ollama',
+    'run-history',
+    'run-history-clear',
     'save-model',
     'save-settings',
     'start',

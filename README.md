@@ -5,7 +5,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-29）：单包双组件——`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。`npm run verify` 26/26 测试文件（311 例）通过。**
+> **当前状态（2026-12-29）：单包双组件——`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。`npm run verify` 30/30 测试文件（334 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）。
 
@@ -44,8 +44,9 @@ dsh-local-models/
 │  │  │                            catalog.js（读取运行时清单并注解）/ logrotate.js（日志轮转）/
 │  │  │                            context-probe.js（一键实测选档与二分收敛）/ probe-manager.js（逐档真机起停 job 控制器）/
 │  │  │                            probe-results.js（实测显存曲线拟合与预测，落盘 probe-results.json）/
-│  │  │                            model-inspect.js（GGUF 检视：根目录/分片/mmproj 探测）/ model-import.js（Ollama 清单扫描、硬链接/复制与入库）/
-│  │  │                            model-library.js（模型库门面与目录管理）/ engine-*.js（引擎托管下载安装）
+│  │  │                            run-history.js（运行性能历史：启动参数/请求聚合/显存峰值，落盘 run-history.json）/
+│  │  │                            model-inspect.js（GGUF 检视：根目录/分片/mmproj 探测）/ model-import.js（Ollama 清单扫描、硬链接/复制、入库与移入模型库）/
+│  │  │                            model-library.js（模型库门面、目录管理、磁盘占用盘点/孤儿清理）/ engine-*.js（引擎托管下载安装）
 │     ├─ lib/profile/              精简层组件（`exports["./profile"]`）：index.js（apply 装配、工具集/说明段白名单与消息过滤）/
 │     │                            collector.js（采集、映射、默认配置与白名单选择）/ owner-discovery.js（从已安装插件源码 name 声明发现工具归属，缓存 owner-cache.json）
 │     ├─ presets/                  精简层参考模板（profiles.default.yml + prompts/）
@@ -96,13 +97,21 @@ dsh-local-models/
 - **引擎 / 模型库**：状态目录为 `DSH_LOCAL_MODELS_STATE_DIR`，否则 `${DSH_HOME:-~/.dsh}/local-models`；导入的模型存 `<stateDir>/models/<id>/`（`model.gguf` 或分片原名、可选 `mmproj.gguf`、`model.json`），同盘默认硬链接、跨盘回退复制并检查剩余空间；支持本机 GGUF（含 `-00001-of-0000N` 分片）与扫描本机 Ollama（不启动 Ollama、不调用其 API）。
   配置文件 `<stateDir>/config.json` 保存 `enginePath`、`idleMinutes`、`autoStartOnRequest`、`models[]`（含可选 `profileId`）、`toolProfiles`、`toolPresets`、`sectionPresets`。
   修改经插件写入（整文件原子替换），也可手改或用 `scripts/seed-dev-state.mjs` 生成。
+- **模型库磁盘管理**：面板新增「模型库磁盘管理」卡片，按目录盘点 `<stateDir>/models/` 的 GGUF / 分片 / mmproj / `model.json` 与其他文件、
+  总占用、已配置目录、孤儿目录（未被任何模型配置引用，含损坏/缺失 `model.json` 的中断导入目录）；孤儿目录可在二次确认弹窗后删除（后端会重新盘点确认未被引用、拒绝符号链接/越界）。
+  未入库的外部模型可在弹窗选择搬运方式（`auto` 硬链接优先 / `copy` / `link`）移入 `models/<id>/`，配置路径自动更新、id 保持不变；可选“成功后删除外部原文件”（默认关闭并提示不可恢复）。
+  删除模型时，若模型位于库内（或后端 `inLibrary` 标记为 true），确认弹窗可勾选同时删除库内文件；外部 GGUF 永不删除。
+- **运行性能历史**：每次启动（`manual` / `request` 触发，上下文探测不记录）到停止/异常退出/启动失败记录一条：
+  启动参数快照（`contextWindow` / `maxTokens` / `kvType` / `parallel` / `flashAttention` / `fit` / `ngl` / `vision` / `extraArgs`）、
+  上下文档位、请求数、TTFT（最近/平均）、生成速度 tokens/s（优先 llama-server 响应 `timings.predicted_per_second`，否则按首字后耗时估算）、显存峰值（校准值与请求结束按 PID 实测取最大）、输入/输出 tokens、用时、停止原因与异常退出原因；
+  按时间倒序展示最近 50 条（磁盘最多保留 200 条），并按参数组合分组对比平均速度、平均 TTFT、显存峰值与最近运行。落盘 `<stateDir>/run-history.json`（临时文件 + 原子替换，损坏文件容错为空）。
 - **启动 / 停止**：每个模型用随机空闲端口在 `127.0.0.1` 拉起 `llama-server`，带 `-m`、`-c`（上下文）、
   `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -np 1 --jinja --no-webui --metrics`，有 `mmproj` 时加 `--mmproj`；
   启动后轮询 `/v1/models` 直到就绪（最多 120 秒）。支持手动停止、按空闲分钟数自动卸载、插件卸载时停掉全部进程。
 - **适配器 `local-native`**（显示名「本地模型（llama.cpp）」）：把模型登记进 DSH 模型列表，支持流式文本、
   思考模式（`toggle` / `always` / `none`）、工具调用、图片输入（`vision` 且带 mmproj 的模型）、
   `contextWindow` 与 `maxTokens`。开启「首条消息自动启动」时，对未启动的模型发消息会自动拉起引擎。
-- **HTTP bridge**：`/api/dsh-local-models/{state,start,stop,save-model,delete-model,save-settings,engine-install,engine-cancel,models-scan-ollama,models-inspect,models-import,models-import-cancel,models-probe,models-probe-cancel,log-tail}`，
+- **HTTP bridge**：`/api/dsh-local-models/{state,start,stop,save-model,delete-model,save-settings,engine-install,engine-cancel,models-scan-ollama,models-inspect,models-import,models-import-cancel,models-probe,models-probe-cancel,log-tail,run-history,run-history-clear,library-adopt-model,library-remove-orphan}`，
   供「本地模型」标签页读写；只接受本机回环请求，全部 `POST` + JSON。路由表见
   [`packages/dsh-local-models/README.md`](packages/dsh-local-models/README.md)。
 - **精简层组件 `local-profile`**（`dsh-local-models/profile`，原 `dsh-local-profile` 包）：按模型写 `tools.restrict({ allow })` 白名单；`system-prompt/assemble` 用
@@ -183,7 +192,9 @@ DSH 浏览器侧只加载单个 `packages/dsh-local-models/client.js`，但源�
 63-whitelist.js         工具与说明段白名单卡（分组/预设/注入开关）
 64-import-wizard.js     GGUF / Ollama 三步骤导入向导
 65-engine-card.js       引擎卡 + 引擎下载弹窗
-66-dialogs.js           说明段预览 / 删除模型 / 未保存拦截弹窗
+66-dialogs.js           说明段预览 / 删除模型 / 移入模型库 / 孤儿目录清理 / 未保存拦截弹窗
+67-library-card.js      模型库磁盘管理卡片（目录文件清单、孤儿清理、外部模型移入入口）
+68-history-card.js      运行性能历史卡片（按时间列表 + 按参数分组对比）
 60-mount.js             模块闭合与 window.__ModuleLoader__.load
 ```
 
@@ -287,7 +298,9 @@ WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp
 - **元数据以导入探测与保存配置为准**：导入向导会先调用 `models-inspect` 读取 GGUF / Ollama 元数据并给出上下文、`thinking`、`vision` 等建议；保存后运行时按模型卡字段工作，不会在每次启动时重新读取 GGUF 头覆盖配置。
 - **仅本机可用**：bridge 只接受回环地址请求；无鉴权、无远程访问、无多用户隔离。
 - **进程生命周期简单**：运行时状态在内存里，重启 DSH 不会自动恢复上次运行的模型（需要在面板或对话里重新触发）；
-  同一模型只保留一个运行实例；删除模型只删配置，不动磁盘上的 GGUF。
+  同一模型只保留一个运行实例；删除模型默认只删配置、不动磁盘上的 GGUF，仅当模型位于模型库内并勾选「同时删除模型库内文件」时才清理 `models/<id>/`，外部 GGUF 永不删除；模型库里的孤儿目录需在磁盘管理卡片中单独确认清理。
+- **运行历史边界**：最多保留 200 条（面板展示最近 50 条），每次运行仅保留最近 30 条请求明细、其余按累计值聚合；显存峰值依赖启动校准与请求结束时的按 PID 实测采样，
+  取不到 GPU 进程显存时只显示已拿到校准值的峰值；上下文探测（`origin=probe`）不写入历史。
 - **日志轮转**：`<stateDir>/plugin.log` 超 2 MiB、`<stateDir>/logs/<id>.log` 在下次启动前超 5 MiB 时改名为 `.1` 备份；不是按天/按大小实时切分，长时间运行仍建议定期清理 `.1`。
 - **白名单限制**：`tools.restrict()` 只过滤 inherited tools，宿主 agent scope 自注册的工具（如 `cua_run_code`）去不掉，面板只能标注「不可移除」并撤回其说明段；白名单至少保留一个工具；来源/中文词典是静态表，新装插件未命中归「其他 / 未归类」。
 - **平台**：主要在 Windows + DSH 桌面端开发验证；其它平台未验证（停止进程在 Windows 走 `taskkill /T /F`，

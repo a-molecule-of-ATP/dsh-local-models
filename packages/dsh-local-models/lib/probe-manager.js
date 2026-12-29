@@ -95,7 +95,7 @@ export function createProbeManager(options = {}) {
   const findModel = typeof options.findModel === 'function' ? options.findModel : (id) => (getConfig().models || []).find((m) => m.id === id)
   const supervisor = options.supervisor
   const stopOtherModels = typeof options.stopOtherModels === 'function' ? options.stopOtherModels : async () => {}
-  const stopModel = typeof options.stopModel === 'function' ? options.stopModel : async (id) => { if (supervisor) await supervisor.stop(id) }
+  const stopModel = typeof options.stopModel === 'function' ? options.stopModel : async (id) => { if (supervisor) await supervisor.stop(id, 'probe') }
   const saveContext = typeof options.saveContext === 'function' ? options.saveContext : async () => {}
   const readCalibration = typeof options.readCalibration === 'function' ? options.readCalibration : () => ({})
   const saveProbeResult = typeof options.saveProbeResult === 'function' ? options.saveProbeResult : async () => {}
@@ -144,7 +144,7 @@ export function createProbeManager(options = {}) {
       freeBefore = Number.isFinite(n) ? n : null
     } catch { freeBefore = null }
     try {
-      await supervisor.start(probeModel)
+      await supervisor.start(probeModel, { origin: 'probe' })
       let spilled = false
       let offloadSpilled = false
       let demandMiB = null

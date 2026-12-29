@@ -85,9 +85,29 @@ export function buildLaunchArgs(model, port, options = {}) {
   return args
 }
 
-export function createSupervisor({ getEnginePath, onCalibration }) {
+export function createSupervisor({ getEnginePath, onCalibration, onLifecycle, spawnImpl }) {
   /** @type {Map<string, any>} */
   const runtimes = new Map()
+
+  function emitLifecycle(event) {
+    if (typeof onLifecycle !== 'function' || !event || typeof event !== 'object') return
+    try {
+      onLifecycle(event)
+    } catch {
+      /* 观测回调不能影响模型进程生命周期 */
+    }
+  }
+
+  function eventMeta(rt, extra = {}) {
+    return {
+      modelId: rt?.model?.id ?? null,
+      model: rt?.model ?? null,
+      runtime: rt ? snapshot(rt.model.id) : null,
+      origin: rt?.origin ?? 'manual',
+      recordHistory: rt?.recordHistory !== false && rt?.origin !== 'probe',
+      ...extra,
+    }
+  }
 
   function snapshot(id) {
     const rt = runtimes.get(id)
@@ -129,7 +149,7 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
     throw new Error(`等待 llama-server 就绪超时（${Math.round(timeoutMs / 1000)}s）`)
   }
 
-  async function start(model) {
+  async function startProcess(model, options = {}) {
     const existing = runtimes.get(model.id)
     if (existing?.state === 'running') return snapshot(model.id)
     if (existing?.state === 'starting' && existing.readyPromise) {
@@ -168,12 +188,16 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
       exited: false,
       readyPromise: null,
       stopPromise: null,
+      origin: typeof options.origin === 'string' && options.origin ? options.origin : 'manual',
+      recordHistory: options.recordHistory !== false && options.origin !== 'probe',
+      startedEmitted: false,
+      stopEmitted: false,
     }
     runtimes.set(model.id, rt)
 
     let child
     try {
-      child = spawn(enginePath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+      child = (typeof spawnImpl === 'function' ? spawnImpl : spawn)(enginePath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     } catch (error) {
       rt.state = 'error'
       rt.lastError = String(error?.message ?? error)
@@ -194,8 +218,10 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
     child.once('error', (error) => {
       rt.exited = true
       if (rt.state === 'starting' || rt.state === 'running') {
+        const wasRunning = rt.state === 'running'
         rt.state = 'error'
         rt.lastError = String(error?.message ?? error)
+        if (wasRunning) emitLifecycle({ type: 'crashed', ...eventMeta(rt, { at: Date.now(), error: rt.lastError }) })
       }
     })
     child.once('exit', (code, signal) => {
@@ -208,8 +234,15 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
         rt.port = null
         rt.exited = false
       } else if (rt.state === 'running' || rt.state === 'starting') {
+        const wasRunning = rt.state === 'running'
         rt.state = 'error'
         rt.lastError = `llama-server 意外退出（code=${code ?? 'null'}, signal=${signal ?? 'null'}）\n${tailFile(logFile, 1200)}`
+        if (wasRunning) {
+          emitLifecycle({
+            type: 'crashed',
+            ...eventMeta(rt, { at: Date.now(), code: code ?? null, signal: signal ?? null, error: rt.lastError }),
+          })
+        }
       }
       try {
         logStream.end()
@@ -264,8 +297,21 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
           if (calibration && typeof onCalibration === 'function') {
             await onCalibration({ model: rt.model, calibration, logFile: rt.logFile, pid: rt.pid })
           }
+          rt.startedEmitted = true
+          emitLifecycle({
+            type: 'started',
+            ...eventMeta(rt, {
+              at: Date.now(),
+              startedAt: rt.startedAt,
+              peakVramMiB: calibration && Number.isFinite(Number(calibration.totalMiB)) ? Number(calibration.totalMiB) : null,
+            }),
+          })
         } catch {
           /* calibration is best-effort */
+        }
+        if (!rt.startedEmitted) {
+          rt.startedEmitted = true
+          emitLifecycle({ type: 'started', ...eventMeta(rt, { at: Date.now(), startedAt: rt.startedAt, peakVramMiB: null }) })
         }
       } catch (error) {
         rt.state = 'error'
@@ -282,7 +328,27 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
     return snapshot(model.id)
   }
 
-  async function stop(id) {
+  async function start(model, options = {}) {
+    const origin = typeof options.origin === 'string' && options.origin ? options.origin : 'manual'
+    try {
+      return await startProcess(model, options)
+    } catch (error) {
+      const rt = runtimes.get(model?.id)
+      emitLifecycle({
+        type: 'start-failed',
+        modelId: model?.id ?? null,
+        model: model ?? null,
+        runtime: rt ? snapshot(rt.model.id) : null,
+        origin,
+        recordHistory: options.recordHistory !== false && origin !== 'probe',
+        at: Date.now(),
+        error: String(error?.message ?? error),
+      })
+      throw error
+    }
+  }
+
+  async function stop(id, reason = 'user') {
     const rt = runtimes.get(id)
     if (!rt) return
     if (rt.readyPromise) {
@@ -292,11 +358,27 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
         /* start failed */
       }
     }
+    // 已异常退出（state=error）的运行由 crashed 事件收尾，后续 stop 不应再补发 stopped。
+    const lifecycleOpen = rt.startedEmitted === true && !rt.stopEmitted && rt.state !== 'error'
+    const emitStopped = () => {
+      if (!lifecycleOpen || rt.stopEmitted) return
+      rt.stopEmitted = true
+      emitLifecycle({
+        type: 'stopped',
+        ...eventMeta(rt, {
+          at: Date.now(),
+          startedAt: rt.startedAt,
+          reason: rt.stopReason || reason,
+        }),
+      })
+    }
+    if (rt.stopReason === undefined || rt.stopReason === null) rt.stopReason = reason
     if (rt.pid === null || rt.exited || rt.state === 'stopped') {
       rt.state = 'stopped'
       rt.pid = null
       rt.port = null
       rt.lastError = null
+      emitStopped()
       return
     }
     rt.state = 'stopping'
@@ -324,6 +406,7 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
     rt.pid = null
     rt.port = null
     rt.lastError = null
+    emitStopped()
     try {
       rt.logStream.end()
     } catch {
@@ -331,10 +414,10 @@ export function createSupervisor({ getEnginePath, onCalibration }) {
     }
   }
 
-  async function stopAll() {
+  async function stopAll(reason = 'shutdown') {
     for (const id of [...runtimes.keys()]) {
       try {
-        await stop(id)
+        await stop(id, reason)
       } catch {
         /* ignore */
       }

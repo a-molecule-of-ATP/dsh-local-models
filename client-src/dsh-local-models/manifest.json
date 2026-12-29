@@ -14,6 +14,8 @@
     "64-import-wizard.js",
     "65-engine-card.js",
     "66-dialogs.js",
+    "67-library-card.js",
+    "68-history-card.js",
     "60-mount.js"
   ]
 }

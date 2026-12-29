@@ -187,7 +187,9 @@ node scripts/seed-dev-state.mjs --apply
 - **硬链接/复制**：`transferFile` 优先 `fs.link`（同盘零复制）；`EXDEV`（及 `EPERM`/`ENOTSUP`）回退流式复制并检查剩余空间；`transfer:'link'` 只链接、`transfer:'copy'` 只复制。`model.json` 记录 `source.kind`、`files`、`shard`、`capabilities`、`copied`。
 - **容错**：id 自动 slug 并在冲突时 `-2`、`-3`…（显式给已存在 id 直接拒绝）；临时目录 `.tmp-*` 失败/重名时清理；`removeLibraryModel` 仅删 `models/<id>` 且拒绝越界、符号链接与非目录。
 - **自定义模型**：`validateModel` 新增可选 `profileId`（`vision-ocr` / `long-reason` / `text-code`）；`local-profile` 组件对静态 `DEFAULT_PROFILES` 未命中的 `local-native` 模型按 `config.json` 的 `profileId`（无则 `vision` / `thinking` 启发式，最后 `text-code`）解析，并应用该自定义模型自己的 `toolProfiles`。`client.js` 选中未知模型不再回退到 4B 的 whitelist 条目。
-- **UI 状态**：面板导入向导已接入（GGUF / Ollama 三步骤：选择 → 检查能力与上下文 → 导入），引擎下载弹窗也已接入；跨盘大文件复制为异步流式复制，暂未暴露 job 进度（同盘硬链接是即时的）。
+- **磁盘管理 / 移入模型库**：`scanLibraryDisk({root, models})` 逐目录列出 GGUF / 分片 / mmproj / `model.json` / 其他文件与占用，判定已配置/孤儿（含损坏 `model.json`）并汇总 `totalBytes`、`orphanCount`、`orphanBytes`；`externalModels` 列出配置中 GGUF 不在模型库根目录内的模型。`adoptModelToLibrary(model, {destRoot, transfer})` 把外部模型（含分片原名与 mmproj）按 `auto|copy|link` 搬入 `models/<id>/`，重新解析校验并写 `model.json`（`source.kind='adopted'`），原子落位；返回 `cleanupSource()` 供配置保存成功后可选删除外部原文件。`removeLibraryOrphan(id, {models})` 重新盘点确认未被引用、拒绝符号链接/越界后再删除目录。
+- **运行性能历史**：`lib/run-history.js` `createRunHistory({filePath, limit=200})` 落盘 `<stateDir>/run-history.json`，记录每次运行（启动参数快照、状态 `running|stopped|crashed|failed`、停止原因、起止时间与用时、显存峰值、请求数/TTFT/速度/token 汇总与最近 30 条请求明细）；同模型新运行会先收尾旧 `running`。`index.js` 通过 supervisor 生命周期事件（`started` / `stopped` / `crashed` / `start-failed`，`origin=probe` 与 `recordHistory=false` 忽略）写入，`adapter.stream()` 解析 llama-server 最终 `timings`（`predicted_per_second` 等）并在每次请求结束时通过 `recordRequest` 回传指标，同时异步按 PID 采样实测显存更新峰值。`state.runHistory` 返最近 50 条，`state.models[].inLibrary` 标记模型是否位于库内。
+- **UI 状态**：面板导入向导已接入（GGUF / Ollama 三步骤：选择 → 检查能力与上下文 → 导入），引擎下载弹窗也已接入；新增「模型库磁盘管理」卡片（目录清单、孤儿清理确认弹窗、外部模型移入弹窗含搬运方式与删源选项）与「运行性能历史记录」卡片（按时间列表 + 按参数分组对比）；跨盘大文件复制为异步流式复制，暂未暴露 job 进度（同盘硬链接是即时的）。
 
 ## 插件页 bridge
 
@@ -195,7 +197,7 @@ node scripts/seed-dev-state.mjs --apply
 
 | 路由 | 请求体 | 说明 |
 |---|---|---|
-| `/api/dsh-local-models/state` | `{}` | 配置 + 引擎 + 模型运行状态 + `whitelist`（默认值、清单、预设） |
+| `/api/dsh-local-models/state` | `{}` | 配置 + 引擎 + 模型运行状态（含 `models[].inLibrary`）+ `whitelist`（默认值、清单、预设）+ `runHistory`（最近 50 条）+ `libraryDisk`（模型库磁盘盘点） |
 | `/api/dsh-local-models/start` | `{id}` | 启动并等待就绪 |
 | `/api/dsh-local-models/stop` | `{id?}` | 停一个或全部 |
 | `/api/dsh-local-models/save-model` | `{model}` | 新增/覆盖模型卡 |
@@ -210,6 +212,10 @@ node scripts/seed-dev-state.mjs --apply
 | `/api/dsh-local-models/models-probe` | `{id, minTokensPerSec?}` | 后台启动一键实测上下文（同一时刻仅一个任务，已有任务进行中会报错）；立即返回 `{probeJob}`，进度读 `state.probeJob`；完成后回填并保存 `contextWindow`、落盘 `probe-results.json` |
 | `/api/dsh-local-models/models-probe-cancel` | `{}` | 取消进行中的一键实测并停止当前探测进程，返回 `{state}` |
 | `/api/dsh-local-models/log-tail` | `{id, bytes?}` | 读取日志尾部 |
+| `/api/dsh-local-models/run-history` | `{modelId?, limit?}` | 返回运行性能历史 `{runs}`（最新在前，默认 50 条，最多 200 条） |
+| `/api/dsh-local-models/run-history-clear` | `{confirm: true, modelId?}` | 清空指定模型或全部运行历史；`confirm` 非 `true` 拒绝；返回 `{runs}` |
+| `/api/dsh-local-models/library-adopt-model` | `{id, transfer?: 'auto'\|'copy'\|'link', removeSource?: boolean}` | 停止并将外部配置模型移入模型库 `<id>/`，更新并保存配置；`removeSource: true` 时成功后删除外部原文件；返回 `{state, adopted}` |
+| `/api/dsh-local-models/library-remove-orphan` | `{id, confirm: true}` | 重新盘点确认未被模型配置引用后删除孤儿目录；`confirm` 非 `true` 拒绝；返回 `{state, removed}` |
 
 成功：`{ "ok": true, ... }`；业务错误：`{ "ok": false, "error": "..." }`。
 
@@ -232,4 +238,4 @@ npm run verify
 node packages/dsh-local-models/test/verify.mjs
 ```
 
-覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期，以及引擎静态表/下载回退与续传/哈希校验/zip 安全校验/安装标记与清理/单任务 job 控制器（`engine.test.mjs` 13 项、`engine-manager.test.mjs` 5 项），以及模型库/GGUF/Ollama 导入、分片、硬链接/EXDEV 回退、空间检查、能力推导、库内删除与自定义模型白名单（`model-library.test.mjs` 10 项、`model-import.test.mjs` 2 项），以及一键实测选档/二分收敛（`context-probe.test.mjs` 9 项）、job 编排与 `defaultProbe` 判据/`envWarning` 环境低空闲提示（`probe-manager.test.mjs` 12 项）、实测曲线拟合与预测（`probe-results.test.mjs` 12 项）。测试只使用临时目录与随机回环端口，不启动真实模型。
+覆盖 SSE 翻译、请求体映射、假 llama-server 联调、bridge 回环校验、配置读写、白名单/预设校验、清单注解、显存空闲基线、日志轮转、客户端渲染与交互、插件注册生命周期，以及引擎静态表/下载回退与续传/哈希校验/zip 安全校验/安装标记与清理/单任务 job 控制器（`engine.test.mjs` 13 项、`engine-manager.test.mjs` 5 项），以及模型库/GGUF/Ollama 导入、分片、硬链接/EXDEV 回退、空间检查、能力推导、库内删除与自定义模型白名单（`model-library.test.mjs` 10 项、`model-import.test.mjs` 2 项），模型库磁盘盘点/孤儿清理/外部模型移入（`model-library-disk.test.mjs` 6 项），一键实测选档/二分收敛（`context-probe.test.mjs` 9 项）、job 编排与 `defaultProbe` 判据/`envWarning` 环境低空闲提示（`probe-manager.test.mjs` 12 项）、实测曲线拟合与预测（`probe-results.test.mjs` 12 项），运行历史聚合/持久化/峰值/截断（`run-history.test.mjs` 7 项）、supervisor 生命周期事件（`supervisor-lifecycle.test.mjs` 4 项）与适配器性能埋点（`adapter-metrics.test.mjs` 4 项）。测试只使用临时目录与随机回环端口，不启动真实模型。

@@ -166,6 +166,7 @@ export async function* translateSse(byteStream, options = {}) {
   const toolBlocks = new Map()
   let finishReason = null
   let usage = null
+  let timings = null
   let streamError = null
   let buffer = ''
   let done = false
@@ -201,6 +202,18 @@ export async function* translateSse(byteStream, options = {}) {
       return chunks
     }
     if (obj?.usage && typeof obj.usage === 'object') usage = parseUsage(obj.usage)
+    if (obj?.timings && typeof obj.timings === 'object') {
+      const predictedPerSecond = Number(obj.timings.predicted_per_second)
+      const promptPerSecond = Number(obj.timings.prompt_per_second)
+      const predictedTokens = Number(obj.timings.predicted_n)
+      const promptTokens = Number(obj.timings.prompt_n)
+      const parsedTimings = {}
+      if (Number.isFinite(predictedPerSecond) && predictedPerSecond > 0) parsedTimings.predictedPerSecond = predictedPerSecond
+      if (Number.isFinite(promptPerSecond) && promptPerSecond > 0) parsedTimings.promptPerSecond = promptPerSecond
+      if (Number.isFinite(predictedTokens) && predictedTokens > 0) parsedTimings.predictedTokens = predictedTokens
+      if (Number.isFinite(promptTokens) && promptTokens > 0) parsedTimings.promptTokens = promptTokens
+      if (Object.keys(parsedTimings).length > 0) timings = parsedTimings
+    }
     const choice = Array.isArray(obj?.choices) ? obj.choices[0] : undefined
     if (!choice) return chunks
     const delta = choice.delta ?? {}
@@ -316,7 +329,7 @@ export async function* translateSse(byteStream, options = {}) {
   closers.sort((a, b) => a.index - b.index)
   for (const item of closers) yield item.chunk
 
-  yield { type: 'usage', usage: usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
+  yield { type: 'usage', usage: usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, ...(timings ? { timings } : {}) }
 
   if (signal?.aborted) {
     yield { type: 'finish', reason: abortedFailure() }
@@ -478,6 +491,18 @@ export function createAdapter(deps) {
 
       const body = buildRequestBody(model, options, { imageUrls })
       const url = `http://127.0.0.1:${target.port}/v1/chat/completions`
+      const reqStartedAt = Date.now()
+      const recordRequest = (metrics) => {
+        if (typeof deps.recordRequest !== 'function') return
+        try {
+          deps.recordRequest(model.id, {
+            at: new Date(reqStartedAt).toISOString(),
+            ...metrics,
+          })
+        } catch {
+          /* 性能历史不能影响正常对话 */
+        }
+      }
       let response
       try {
         response = await fetch(url, {
@@ -488,23 +513,72 @@ export function createAdapter(deps) {
         })
       } catch (error) {
         if (options.signal?.aborted) {
+          const message = 'aborted'
+          recordRequest({ durationMs: Date.now() - reqStartedAt, ttftMs: null, tokensPerSec: null, inputTokens: 0, outputTokens: 0, finishKind: 'aborted', error: message })
           yield { type: 'finish', reason: abortedFailure() }
         } else {
-          yield { type: 'finish', reason: errorFailure('TRANSPORT', `无法连接 llama-server（${url}）：${error?.message ?? error}`) }
+          const message = `无法连接 llama-server（${url}）：${error?.message ?? error}`
+          recordRequest({ durationMs: Date.now() - reqStartedAt, ttftMs: null, tokensPerSec: null, inputTokens: 0, outputTokens: 0, finishKind: 'error', error: message })
+          yield { type: 'finish', reason: errorFailure('TRANSPORT', message) }
         }
         return
       }
       if (!response.ok) {
         const text = await response.text().catch(() => '')
         const code = classifyHttpError(response.status, text)
-        yield { type: 'finish', reason: errorFailure(code, `llama-server 返回 ${response.status}：${text.slice(0, 500)}`, response.status) }
+        const message = `llama-server 返回 ${response.status}：${text.slice(0, 500)}`
+        recordRequest({ durationMs: Date.now() - reqStartedAt, ttftMs: null, tokensPerSec: null, inputTokens: 0, outputTokens: 0, finishKind: 'error', error: message })
+        yield { type: 'finish', reason: errorFailure(code, message, response.status) }
         return
       }
       if (!response.body) {
-        yield { type: 'finish', reason: errorFailure('INVALID_RESPONSE', 'llama-server 响应没有可读的流') }
+        const message = 'llama-server 响应没有可读的流'
+        recordRequest({ durationMs: Date.now() - reqStartedAt, ttftMs: null, tokensPerSec: null, inputTokens: 0, outputTokens: 0, finishKind: 'error', error: message })
+        yield { type: 'finish', reason: errorFailure('INVALID_RESPONSE', message) }
         return
       }
-      yield* translateSse(response.body, { signal: options.signal })
+      let firstTokenAt = null
+      let usageInfo = null
+      let timingsInfo = null
+      let finishKind = 'stop'
+      let finishError = null
+      for await (const chunk of translateSse(response.body, { signal: options.signal })) {
+        if (
+          firstTokenAt === null &&
+          (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta')
+        ) {
+          firstTokenAt = Date.now()
+        }
+        if (chunk.type === 'usage') {
+          usageInfo = chunk.usage ?? null
+          timingsInfo = chunk.timings ?? null
+        }
+        if (chunk.type === 'finish') {
+          finishKind = chunk.reason?.kind ?? 'stop'
+          if (chunk.reason?.kind === 'error') finishError = chunk.reason?.failure?.message ?? 'llama-server 请求失败'
+        }
+        yield chunk
+      }
+      const endedAt = Date.now()
+      const inputTokens = Number.isFinite(usageInfo?.inputTokens) ? usageInfo.inputTokens : 0
+      const outputTokens = Number.isFinite(usageInfo?.outputTokens) ? usageInfo.outputTokens : 0
+      const totalTokens = Number.isFinite(usageInfo?.totalTokens) ? usageInfo.totalTokens : inputTokens + outputTokens
+      let tokensPerSec = null
+      if (Number.isFinite(timingsInfo?.predictedPerSecond) && timingsInfo.predictedPerSecond > 0) {
+        tokensPerSec = timingsInfo.predictedPerSecond
+      } else if (outputTokens > 0 && firstTokenAt !== null && endedAt > firstTokenAt) {
+        tokensPerSec = outputTokens / ((endedAt - firstTokenAt) / 1000)
+      }
+      recordRequest({
+        durationMs: endedAt - reqStartedAt,
+        ttftMs: firstTokenAt !== null ? firstTokenAt - reqStartedAt : null,
+        tokensPerSec,
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        finishKind,
+        error: finishError,
+      })
     },
   }
 }

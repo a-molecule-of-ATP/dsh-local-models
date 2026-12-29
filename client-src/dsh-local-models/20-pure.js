@@ -420,6 +420,7 @@
         parallel: finiteNumber(source.parallel),
         imageMinTokens: finiteNumber(source.imageMinTokens),
         imageMaxTokens: finiteNumber(source.imageMaxTokens),
+        inLibrary: source.inLibrary === true,
         mmprojExists: nullableBool(source.mmprojExists),
         budget: source.budget && typeof source.budget === 'object' ? source.budget : null,
         runtime: {
@@ -506,6 +507,145 @@
       sectionPresets: [],
     }
 
+    function normalizeRunParams(raw) {
+      const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+      return {
+        contextWindow: finiteNumber(source.contextWindow),
+        maxTokens: finiteNumber(source.maxTokens),
+        kvType: asString(source.kvType),
+        parallel: finiteNumber(source.parallel),
+        flashAttention: asString(source.flashAttention),
+        fit: source.fit === true,
+        ngl: finiteNumber(source.ngl),
+        vision: source.vision === true,
+        extraArgs: Array.isArray(source.extraArgs) ? source.extraArgs.map(String).filter(Boolean) : [],
+      }
+    }
+
+    function normalizeRunHistory(raw) {
+      if (!Array.isArray(raw)) return []
+      const statuses = ['running', 'stopped', 'crashed', 'failed']
+      return raw.map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+        const modelId = asString(item.modelId)
+        if (!modelId) return null
+        return {
+          id: asString(item.id),
+          modelId,
+          modelName: asString(item.modelName) || modelId,
+          origin: asString(item.origin) || 'manual',
+          status: statuses.indexOf(asString(item.status)) >= 0 ? asString(item.status) : 'stopped',
+          stopReason: asString(item.stopReason) || null,
+          error: asString(item.error) || null,
+          startedAt: asString(item.startedAt) || null,
+          endedAt: asString(item.endedAt) || null,
+          durationMs: finiteNumber(item.durationMs),
+          params: normalizeRunParams(item.params),
+          peakVramMiB: finiteNumber(item.peakVramMiB),
+          requestCount: finiteNumber(item.requestCount) || 0,
+          ttftMs: finiteNumber(item.ttftMs),
+          avgTtftMs: finiteNumber(item.avgTtftMs),
+          tokensPerSec: finiteNumber(item.tokensPerSec),
+          avgTokensPerSec: finiteNumber(item.avgTokensPerSec),
+          inputTokens: finiteNumber(item.inputTokens) || 0,
+          outputTokens: finiteNumber(item.outputTokens) || 0,
+          totalTokens: finiteNumber(item.totalTokens) || 0,
+          lastRequestAt: asString(item.lastRequestAt) || null,
+        }
+      }).filter(Boolean)
+    }
+
+    function normalizeLibraryDisk(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+      const filesOf = (entry) => (Array.isArray(entry && entry.files) ? entry.files : [])
+        .filter((file) => file && typeof file === 'object' && !Array.isArray(file) && asString(file.name))
+        .map((file) => ({
+          name: asString(file.name),
+          role: asString(file.role) || 'other',
+          sizeBytes: finiteNumber(file.sizeBytes) || 0,
+          symlink: file.symlink === true,
+        }))
+      const entries = Array.isArray(raw.entries)
+        ? raw.entries.filter((entry) => entry && typeof entry === 'object' && !Array.isArray(entry) && asString(entry.id)).map((entry) => ({
+            id: asString(entry.id),
+            dir: asString(entry.dir),
+            totalBytes: finiteNumber(entry.totalBytes) || 0,
+            fileCount: finiteNumber(entry.fileCount) || 0,
+            files: filesOf(entry),
+            configured: entry.configured === true,
+            orphan: entry.orphan === true,
+            modelIds: Array.isArray(entry.modelIds) ? entry.modelIds.map(String).filter(Boolean) : [],
+            modelNames: Array.isArray(entry.modelNames) ? entry.modelNames.map(String).filter(Boolean) : [],
+            metaId: asString(entry.metaId) || null,
+            metaName: asString(entry.metaName) || null,
+            brokenMeta: entry.brokenMeta === true,
+            hasGguf: entry.hasGguf === true,
+            hasMmproj: entry.hasMmproj === true,
+            shardCount: finiteNumber(entry.shardCount) || 0,
+            modelFileCount: finiteNumber(entry.modelFileCount) || 0,
+            symlinkCount: finiteNumber(entry.symlinkCount) || 0,
+          }))
+        : []
+      const externalModels = Array.isArray(raw.externalModels)
+        ? raw.externalModels.filter((model) => model && typeof model === 'object' && !Array.isArray(model) && asString(model.id)).map((model) => ({
+            id: asString(model.id),
+            name: asString(model.name) || asString(model.id),
+            gguf: asString(model.gguf),
+            mmproj: asString(model.mmproj) || null,
+            contextWindow: finiteNumber(model.contextWindow),
+          }))
+        : []
+      return {
+        root: asString(raw.root),
+        exists: raw.exists === true,
+        totalBytes: finiteNumber(raw.totalBytes) || 0,
+        configuredCount: finiteNumber(raw.configuredCount) || 0,
+        orphanCount: finiteNumber(raw.orphanCount) || 0,
+        orphanBytes: finiteNumber(raw.orphanBytes) || 0,
+        entries,
+        externalModels,
+      }
+    }
+
+    function formatDurationMs(ms) {
+      const num = finiteNumber(ms)
+      if (num === null || num < 0) return '—'
+      if (num < 1000) return Math.round(num) + ' ms'
+      if (num < 60000) return (Math.round(num / 100) / 10) + ' s'
+      const totalSec = Math.round(num / 1000)
+      const minutes = Math.floor(totalSec / 60)
+      const seconds = totalSec % 60
+      if (minutes >= 60) return Math.floor(minutes / 60) + ' 小时 ' + (minutes % 60) + ' 分'
+      return minutes + ' 分 ' + String(seconds).padStart(2, '0') + ' 秒'
+    }
+
+    function formatRate(value) {
+      const num = finiteNumber(value)
+      if (num === null || num <= 0) return '—'
+      return (num >= 100 ? String(Math.round(num)) : String(Math.round(num * 10) / 10)) + ' tok/s'
+    }
+
+    function formatMiBText(value) {
+      const num = finiteNumber(value)
+      if (num === null) return '—'
+      return (Math.round(num * 10) / 10) + ' MiB'
+    }
+
+    function runParamsSummary(params) {
+      const p = params && typeof params === 'object' ? params : {}
+      const parts = []
+      if (p.contextWindow !== null && p.contextWindow !== undefined) parts.push('ctx ' + formatContext(p.contextWindow))
+      if (p.maxTokens !== null && p.maxTokens !== undefined) parts.push('max ' + p.maxTokens)
+      if (p.kvType) parts.push('kv ' + p.kvType)
+      if (p.parallel !== null && p.parallel !== undefined) parts.push('np ' + p.parallel)
+      if (p.flashAttention) parts.push('fa ' + p.flashAttention)
+      if (p.fit === true) parts.push('fit 开')
+      if (p.ngl !== null && p.ngl !== undefined) parts.push('ngl ' + p.ngl)
+      if (p.vision === true) parts.push('vision')
+      if (Array.isArray(p.extraArgs) && p.extraArgs.length > 0) parts.push('extra ' + p.extraArgs.length + ' 项')
+      return parts.length > 0 ? parts.join(' · ') : '默认参数'
+    }
+
     function normalizeState(raw) {
       const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
       const engineRaw =
@@ -574,6 +714,8 @@
               error: asString(source.preset.error) || null,
             }
           : { id: 'local-models', name: '本地模型', registered: false, error: null },
+        runHistory: normalizeRunHistory(source.runHistory),
+        libraryDisk: normalizeLibraryDisk(source.libraryDisk),
         models,
       }
     }

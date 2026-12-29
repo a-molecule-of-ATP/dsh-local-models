@@ -115,6 +115,10 @@ export function createBridgeHandlers(manager) {
     },
     'engine-cancel': async () => ({ state: await manager.cancelEngineInstall() }),
     'log-tail': async (payload) => ({ text: await manager.logTail(String(payload?.id ?? '').trim(), payload?.bytes) }),
+    'run-history': async (payload) => manager.getRunHistory(payload ?? {}),
+    'run-history-clear': async (payload) => manager.clearRunHistory(payload ?? {}),
+    'library-adopt-model': async (payload) => manager.adoptModelToLibrary(payload ?? {}),
+    'library-remove-orphan': async (payload) => manager.removeLibraryOrphan(payload ?? {}),
   }
 }
 

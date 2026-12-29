@@ -3,7 +3,8 @@ import path from 'node:path'
 import { Config, resolveConfig } from './config.js'
 import { createAdapter, PROVIDER_ID } from './adapter.js'
 import { createBridgeRoutes } from './bridge.js'
-import { detectGpu, invalidateGpuCache } from './gpu.js'
+import { detectGpu, invalidateGpuCache, processMemoryMiBForPid } from './gpu.js'
+import { createRunHistory, runParamsOf } from './run-history.js'
 import { calibrationKey } from './gguf.js'
 import { rotateIfLarge } from './logrotate.js'
 import { createSupervisor } from './supervisor.js'
@@ -72,7 +73,66 @@ export function apply(ctx, config) {
       log(`vram calibration save failed: ${error?.message ?? error}`)
     }
   }
-  const supervisor = createSupervisor({ getEnginePath: () => getConfig().enginePath, onCalibration: saveCalibration })
+  const runHistory = createRunHistory({ filePath: path.join(stateDir(), 'run-history.json') })
+  const activeRuns = new Map()
+  let lastVramSampleAt = 0
+  const recordLifecycle = (event) => {
+    if (!event || typeof event !== 'object' || event.recordHistory === false) return
+    try {
+      const modelId = typeof event.modelId === 'string' ? event.modelId : (event.model?.id ?? '')
+      if (!modelId) return
+      if (event.type === 'started') {
+        const id = runHistory.startRun({
+          modelId,
+          modelName: event.model?.name || modelId,
+          origin: event.origin || 'manual',
+          startedAt: new Date(event.at || Date.now()).toISOString(),
+          params: runParamsOf(event.model),
+          peakVramMiB: event.peakVramMiB,
+        })
+        if (id) activeRuns.set(modelId, id)
+        return
+      }
+      if (event.type === 'start-failed') {
+        if (activeRuns.has(modelId)) return
+        runHistory.recordStartFailure({
+          modelId,
+          modelName: event.model?.name || modelId,
+          origin: event.origin || 'manual',
+          params: runParamsOf(event.model),
+          error: String(event.error ?? '启动失败'),
+        })
+        return
+      }
+      if (event.type === 'stopped' || event.type === 'crashed') {
+        const activeId = activeRuns.get(modelId)
+        if (!activeId) return
+        activeRuns.delete(modelId)
+        const endedAt = new Date(event.at || Date.now()).toISOString()
+        if (event.type === 'stopped') {
+          runHistory.finishRun(activeId, {
+            status: 'stopped',
+            stopReason: event.reason || 'user',
+            endedAt,
+          })
+        } else {
+          runHistory.finishRun(activeId, {
+            status: 'crashed',
+            stopReason: 'crashed',
+            error: String(event.error ?? 'llama-server 意外退出'),
+            endedAt,
+          })
+        }
+      }
+    } catch (error) {
+      log(`run history failed: ${error?.message ?? error}`)
+    }
+  }
+  const supervisor = createSupervisor({
+    getEnginePath: () => getConfig().enginePath,
+    onCalibration: saveCalibration,
+    onLifecycle: recordLifecycle,
+  })
   let disposed = false
 
   // 一键实测曲线成果：按「模型 id + 去 ctx 参数签名」存到 stateDir/probe-results.json，
@@ -131,6 +191,7 @@ export function apply(ctx, config) {
     readCalibration,
     readProbeResults,
     saveProbeResult,
+    runHistory,
     notifyModelsUpdated,
   })
 
@@ -149,14 +210,14 @@ export function apply(ctx, config) {
     const rt = supervisor.snapshot(id)
     if (rt.state === 'running') return { port: rt.port, contextWindow: rt.contextWindow }
     if (rt.state === 'starting') {
-      const started = await supervisor.start(model)
+      const started = await supervisor.start(model, { origin: 'request' })
       return { port: started.port, contextWindow: started.contextWindow }
     }
     if (cfg.autoStartOnRequest === false) {
       throw new Error('模型未启动：请在插件页「本地模型」里点击启动，或开启「首条消息自动启动」')
     }
-    await stopOtherModels(supervisor, id)
-    const started = await supervisor.start(model)
+    await stopOtherModels(supervisor, id, 'switch')
+    const started = await supervisor.start(model, { origin: 'request' })
     return { port: started.port, contextWindow: started.contextWindow }
   }
 
@@ -174,6 +235,26 @@ export function apply(ctx, config) {
     touch: manager.touch,
     attachments,
     log,
+    recordRequest: (modelId, metrics) => {
+      const runId = activeRuns.get(modelId)
+      if (!runId) return
+      runHistory.addRequest(runId, metrics)
+      // 请求结束后异步采样一次该 PID 的实测显存，更新本次运行的显存峰值（不阻塞对话）。
+      void (async () => {
+        try {
+          const now = Date.now()
+          if (now - lastVramSampleAt < 1000) return
+          lastVramSampleAt = now
+          const rt = supervisor.snapshot(modelId)
+          if (!rt || rt.pid === null || rt.pid === undefined) return
+          const gpu = await detectGpu({ force: true })
+          const mib = await processMemoryMiBForPid(rt.pid, gpu?.processes, { force: true })
+          if (mib !== null && mib !== undefined) runHistory.noteVram(runId, mib)
+        } catch {
+          /* 显存采样失败不影响性能记录 */
+        }
+      })()
+    },
   })
 
   log('before registerAdapter')
@@ -269,7 +350,7 @@ export function apply(ctx, config) {
       if (rt.state !== 'running') continue
       const since = manager.lastUsed.get(model.id) ?? rt.startedAt ?? now
       if (now - since >= cfg.idleMinutes * 60 * 1000) {
-        void supervisor.stop(model.id).then(() => invalidateGpuCache(), () => {})
+        void supervisor.stop(model.id, 'idle').then(() => invalidateGpuCache(), () => {})
       }
     }
   }, 30000)
@@ -282,7 +363,7 @@ export function apply(ctx, config) {
     clearInterval(idleTimer)
     engineManager.dispose()
     importManager.dispose()
-    void supervisor.stopAll().catch(() => {})
+    void supervisor.stopAll('shutdown').catch(() => {})
     void presetSync.dispose().then(() => log('local preset released'))
     try {
       if (typeof registration === 'function') registration()

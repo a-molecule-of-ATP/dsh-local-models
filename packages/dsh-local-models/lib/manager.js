@@ -10,23 +10,27 @@ import { predictContextMiB, predictForModel, probeResultsKey } from './probe-res
 import { readCatalog } from './catalog.js'
 import { ERROR_CODES, ERROR_TEMPLATES, localModelsError } from './error-codes.js'
 import {
+  adoptModelToLibrary,
   inspectGgufFile,
   isLibraryModelDir,
   removeLibraryModel,
+  removeLibraryOrphan as removeOrphanDir,
+  scanLibraryDisk,
   scanOllamaModels as scanOllamaLibrary,
 } from './model-library.js'
+import { createRunHistory, runParamsOf } from './run-history.js'
 import { createImportManager } from './import-manager.js'
 import { createProbeManager } from './probe-manager.js'
 import { logPath, MODEL_ID_RE, normalizeSectionPresets, normalizeToolPresets, normalizeToolProfiles, saveConfig, validateModel } from './store.js'
 import { buildWhitelistModels, TOOL_PROFILE_MODELS } from './whitelist.js'
 
 // 切换模型前停掉其它运行/启动中的模型；仅依赖 supervisor，供 manager.start 与 adapter.ensureRunning 共用。
-export async function stopOtherModels(supervisor, exceptId) {
+export async function stopOtherModels(supervisor, exceptId, reason = 'switch') {
   const runtimes = supervisor.listRuntime()
   for (const [id, rt] of Object.entries(runtimes)) {
     if (id === exceptId) continue
     if (rt.state === 'running' || rt.state === 'starting') {
-      await supervisor.stop(id)
+      await supervisor.stop(id, reason)
     }
   }
 }
@@ -78,9 +82,9 @@ async function settleGpuAfterStop(baselineFreeMiB) {
 }
 
 // 停止运行中模型并等显存释放可见：先强制读一次运行时空闲作基线，再 stop → settle。
-async function stopWithGpuSettle(sup, id) {
+async function stopWithGpuSettle(sup, id, reason = 'user') {
   const baseline = await readFreshFreeMiB()
-  await sup.stop(id)
+  await sup.stop(id, reason)
   await settleGpuAfterStop(baseline)
 }
 
@@ -165,8 +169,9 @@ export function probeBudgetOverlay(model, probeResults, caps, basis, base) {
   return overlay
 }
 
-export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration, readProbeResults, saveProbeResult }) {
+export function createManager({ ctx, getConfig, log, supervisor, engineManager, importManager: providedImportManager, presetView, refreshPreset, notifyModelsUpdated, readCalibration, readProbeResults, saveProbeResult, runHistory: providedRunHistory }) {
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
+  const runHistory = providedRunHistory || createRunHistory()
   const lastUsed = new Map()
   let importManager = providedImportManager || null
   const ensureImportManager = () => {
@@ -179,8 +184,8 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
     getConfig,
     findModel,
     supervisor,
-    stopOtherModels,
-    stopModel: (id) => supervisor.stop(id),
+    stopOtherModels: (sup, exceptId) => stopOtherModels(sup, exceptId, 'probe'),
+    stopModel: (id) => supervisor.stop(id, 'probe'),
     readCalibration: readCalibration || (() => ({})),
     saveProbeResult: saveProbeResult || (async () => {}),
     readFreeMiB: async () => {
@@ -248,6 +253,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       // 不再加回估算占用；切换模型时先停旧，再重新探测实时空闲校验。
       const calibration = readCalibration()
       const probeResults = readProbeResults ? readProbeResults() : {}
+      const libraryDisk = scanLibraryDisk({ models: cfg.models })
       const basis = budgetBasis(gpu)
       // 面板实测按 PID 取数：先 nvidia-smi，取不到（消费级 WDDM 恒 N/A）再惰性回落 Windows PDH。
       const measuredByPid = new Map()
@@ -272,6 +278,8 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         },
         importJob: importManager ? importManager.snapshot() : null,
         probeJob: probeManager.snapshot(),
+        runHistory: runHistory.list({ limit: 50 }),
+        libraryDisk,
         gpu,
         preset: presetView(),
         idleMinutes: cfg.idleMinutes,
@@ -373,6 +381,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
           return {
             ...model,
             mmprojExists: fileExists(model.mmproj),
+            inLibrary: isLibraryModelDir(model.gguf, model.id),
             nativeContextLength: caps ? caps.nativeContextLength : null,
             budget,
             runtime,
@@ -399,7 +408,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       const stoppingOthers = Object.entries(supervisor.listRuntime())
         .some(([rid, rt]) => rid !== id && (rt.state === 'running' || rt.state === 'starting'))
       const baseline = stoppingOthers ? await readFreshFreeMiB() : null
-      await stopOtherModels(supervisor, id)
+      await stopOtherModels(supervisor, id, 'switch')
       if (stoppingOthers) await settleGpuAfterStop(baseline)
       else invalidateGpuCache()
       // 启动前预算校验必须与面板同口径：静态估算 + 实测曲线覆盖（probeBudgetOverlay）。
@@ -429,7 +438,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
         })
       }
       lastUsed.set(id, Date.now())
-      const started = await supervisor.start(model)
+      const started = await supervisor.start(model, { origin: 'manual' })
       // 模型启动占用了显存：清掉启动前的 GPU 缓存，避免面板短时间仍读到启动前的高空闲。
       invalidateGpuCache()
       // 模型运行中预算走运行分支，等下一次轮询用真实占用即可。
@@ -439,16 +448,16 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
     async stop(id) {
       if (id === undefined) {
         const baseline = await readFreshFreeMiB()
-        await supervisor.stopAll()
+        await supervisor.stopAll('user')
         await settleGpuAfterStop(baseline)
         return
       }
       if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
       const rt = supervisor.snapshot(id)
       if (rt && (rt.state === 'running' || rt.state === 'starting' || rt.state === 'stopping')) {
-        await stopWithGpuSettle(supervisor, id)
+        await stopWithGpuSettle(supervisor, id, 'user')
       } else {
-        await supervisor.stop(id)
+        await supervisor.stop(id, 'user')
         invalidateGpuCache()
       }
     },
@@ -467,7 +476,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       }
       const cfg = getConfig()
       const rt = supervisor.snapshot(model.id)
-      if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, model.id)
+      if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, model.id, 'config')
       const index = cfg.models.findIndex((item) => item.id === model.id)
       if (index >= 0) cfg.models[index] = model
       else cfg.models.push(model)
@@ -483,7 +492,7 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       const target = cfg.models.find((model) => model.id === id)
       if (!target) throw new Error(`没有这个模型：${id}`)
       const rt = supervisor.snapshot(id)
-      if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, id)
+      if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, id, 'delete')
       // 仅当 gguf 位于本插件模型库 models/<id>/ 且显式要求时清理文件；外部路径只删配置项。
       if (options?.removeFiles === true && isLibraryModelDir(target.gguf, id)) {
         const removed = removeLibraryModel(id)
@@ -494,6 +503,83 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
       notifyModelsUpdated()
       void refreshPreset()
       return this.getState()
+    },
+
+    getRunHistory(payload = {}) {
+      const modelId = typeof payload?.modelId === 'string' && payload.modelId.trim().length > 0 ? payload.modelId.trim() : null
+      const limitNum = Number(payload?.limit)
+      const limit = Number.isFinite(limitNum) && limitNum > 0 ? Math.min(200, Math.trunc(limitNum)) : 50
+      return { runs: runHistory.list({ modelId, limit }) }
+    },
+
+    clearRunHistory(payload = {}) {
+      if (payload?.confirm !== true) throw new Error('清空运行历史需要用户确认（confirm: true）')
+      const modelId = typeof payload?.modelId === 'string' && payload.modelId.trim().length > 0 ? payload.modelId.trim() : null
+      const removed = runHistory.clear(modelId)
+      log(`run history cleared: model=${modelId ?? 'all'} removed=${removed}`)
+      return { runs: runHistory.list({ limit: 50 }) }
+    },
+
+    async adoptModelToLibrary(payload = {}) {
+      const id = String(payload?.id ?? '').trim()
+      if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
+      const cfg = getConfig()
+      const index = cfg.models.findIndex((item) => item.id === id)
+      if (index < 0) throw new Error(`没有这个模型：${id}`)
+      const model = cfg.models[index]
+      if (isLibraryModelDir(model.gguf, id)) throw new Error('模型已在模型库内，无需移入')
+      if (typeof model.gguf !== 'string' || model.gguf.trim().length === 0 || !fs.existsSync(model.gguf)) {
+        throw new Error(`找不到模型文件：${model.gguf ?? '(未设置)'}`)
+      }
+      if (typeof model.mmproj === 'string' && model.mmproj.trim().length > 0 && !fs.existsSync(model.mmproj)) {
+        throw localModelsError(ERROR_CODES.MMPROJ_MISSING)
+      }
+      const rt = supervisor.snapshot(id)
+      if (rt.state !== 'stopped' && rt.state !== 'error') await stopWithGpuSettle(supervisor, id, 'config')
+      const transfer = payload?.transfer === 'copy' || payload?.transfer === 'link' ? payload.transfer : 'auto'
+      const adopted = await adoptModelToLibrary(model, { transfer })
+      let nextModel
+      try {
+        nextModel = validateModel({ ...model, gguf: adopted.gguf, mmproj: adopted.mmproj })
+      } catch (error) {
+        try { removeLibraryModel(id) } catch { /* best-effort rollback */ }
+        throw error
+      }
+      cfg.models[index] = nextModel
+      try {
+        saveConfig(cfg)
+      } catch (error) {
+        cfg.models[index] = model
+        try { removeLibraryModel(id) } catch { /* best-effort rollback */ }
+        throw error
+      }
+      notifyModelsUpdated()
+      void refreshPreset()
+      let removedSourceFiles = []
+      if (payload?.removeSource === true) {
+        try { removedSourceFiles = await adopted.cleanupSource() } catch { /* 原文件删除失败不影响入库 */ }
+      }
+      log(`model adopted into library: ${id} copied=${adopted.copied} removedSourceFiles=${removedSourceFiles.length}`)
+      return {
+        state: await this.getState(),
+        adopted: {
+          id,
+          dir: adopted.dir,
+          gguf: adopted.gguf,
+          mmproj: adopted.mmproj,
+          copied: adopted.copied,
+          removedSourceFiles: removedSourceFiles.length,
+        },
+      }
+    },
+
+    async removeLibraryOrphan(payload = {}) {
+      if (payload?.confirm !== true) throw new Error('删除孤儿目录需要用户确认（confirm: true）')
+      const id = String(payload?.id ?? '').trim()
+      if (!MODEL_ID_RE.test(id)) throw new Error('模型 id 不合法')
+      const removed = removeOrphanDir(id, { models: getConfig().models })
+      if (removed) log(`library orphan removed: ${id}`)
+      return { state: await this.getState(), removed }
     },
 
     async scanOllamaModels() {
