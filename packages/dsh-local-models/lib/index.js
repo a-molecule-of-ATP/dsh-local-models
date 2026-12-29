@@ -129,12 +129,12 @@ export function apply(ctx, config) {
       log(`run history failed: ${error?.message ?? error}`)
     }
   }
-  const supervisor = createSupervisor({
+    const supervisor = createSupervisor({
     getEnginePath: () => getConfig().enginePath,
     onCalibration: saveCalibration,
     onLifecycle: recordLifecycle,
   })
-  let disposed = false
+    let disposed = false
 
   // 一键实测曲线成果：按「模型 id + 去 ctx 参数签名」存到 stateDir/probe-results.json，
   // 换上下文或换空闲显存时直接复用曲线预测，无需重测；仅模型/参数/原生上限变化才重测。
@@ -180,25 +180,30 @@ export function apply(ctx, config) {
   const findModel = (id) => getConfig().models.find((model) => model.id === id)
 
   const presetSync = createPresetSync({ ctx, getConfig, log })
-  const manager = createManager({
-    ctx,
-    getConfig,
-    log,
-    supervisor,
-    engineManager,
-    importManager,
-    presetView: presetSync.view,
-    refreshPreset: presetSync.refresh,
-    readCalibration,
-    readProbeResults,
-    saveProbeResult,
-    runHistory,
-    notifyModelsUpdated,
-    fetchImpl: ctx?.fetch ?? undefined,
-    evalReportPath: path.join(stateDir(), 'tune-eval.json'),
-  })
+    let manager
+  try {
+    manager = createManager({
+      ctx,
+      getConfig,
+      log,
+      supervisor,
+      engineManager,
+      importManager,
+      presetView: presetSync.view,
+      refreshPreset: presetSync.refresh,
+      readCalibration,
+      readProbeResults,
+      saveProbeResult,
+      runHistory,
+      notifyModelsUpdated,
+      evalReportPath: path.join(stateDir(), 'tune-eval.json'),
+    })
+  } catch (error) {
+    log(`init: manager failed: ${error?.stack ?? error}`)
+    throw error
+  }
 
-  // 参数预设/一键调优服务：供独立插件包 dsh-local-tune 的 agent 工具注入调用。
+    // 参数预设/一键调优服务：供独立插件包 dsh-local-tune 的 agent 工具注入调用。
   // 使用 ctx.provide 注册为 Cordis 服务，dsh-local-models 停用/卸载时自动回收。
   let releaseTunerService = null
   try {
@@ -320,15 +325,47 @@ export function apply(ctx, config) {
       log(`bridge register failed: ${error?.stack ?? error}`)
     }
   }
+  // 多路径查找 webServer：部分宿主里插件上下文拿不到服务，但 root 上下文可以；也监听内部服务事件。
+  const lookupWebServer = () => {
+    try {
+      const direct = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
+      if (direct && typeof direct.register === 'function') return direct
+    } catch { /* ignore */ }
+    try {
+      const root = ctx.root
+      const rooted = root && typeof root.get === 'function' ? root.get('webServer') : root?.webServer
+      if (rooted && typeof rooted.register === 'function') return rooted
+    } catch { /* ignore */ }
+    try {
+      const prop = ctx.webServer
+      if (prop && typeof prop.register === 'function') return prop
+    } catch { /* ignore */ }
+    return null
+  }
   try {
-    const ws = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
+    const ws = lookupWebServer()
     if (ws) registerBridge({ webServer: ws, effect: ctx.effect?.bind(ctx) })
   } catch (error) {
     log(`bridge eager lookup failed: ${error?.stack ?? error}`)
   }
+  try {
+    if (typeof ctx.on === 'function') {
+      ctx.on('internal/service', (name, service) => {
+        if (bridgeRegistered) return
+        if (name !== 'webServer') return
+        const ws = service && typeof service.register === 'function' ? service : lookupWebServer()
+        if (ws) registerBridge({ webServer: ws, effect: ctx.effect?.bind(ctx) })
+      })
+    }
+  } catch (error) {
+    log(`bridge service hook failed: ${error?.stack ?? error}`)
+  }
   if (!bridgeRegistered && typeof ctx.inject === 'function') {
     try {
-      ctx.inject(['webServer'], registerBridge)
+      ctx.inject(['webServer'], (sctx) => {
+        const ws = sctx?.webServer || lookupWebServer()
+        if (ws) registerBridge({ webServer: ws, effect: sctx?.effect?.bind(sctx) ?? ctx.effect?.bind(ctx) })
+      })
       log('bridge injection scheduled')
     } catch (error) {
       log(`bridge inject failed: ${error?.stack ?? error}`)
@@ -339,7 +376,7 @@ export function apply(ctx, config) {
       ctx.on('ready', () => {
         if (bridgeRegistered) return
         try {
-          const ws = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
+          const ws = lookupWebServer()
           if (ws) registerBridge({ webServer: ws, effect: ctx.effect?.bind(ctx) })
         } catch (error) {
           log(`bridge ready retry failed: ${error?.stack ?? error}`)
@@ -349,6 +386,33 @@ export function apply(ctx, config) {
     } catch (error) {
       log(`bridge ready hook failed: ${error?.stack ?? error}`)
     }
+  }
+  // 热重载/插件晚于宿主 ready 加载时，ready 事件不会再触发；轮询等待 webServer 服务出现后注册，避免面板 POST 404。
+  let bridgeRetryTimer = null
+  if (!bridgeRegistered) {
+    let attempts = 0
+    bridgeRetryTimer = setInterval(() => {
+      attempts += 1
+      if (bridgeRegistered || attempts > 120) {
+        clearInterval(bridgeRetryTimer)
+        bridgeRetryTimer = null
+        if (!bridgeRegistered) log(`bridge retry gave up after ${attempts - 1}s: webServer unavailable`)
+        return
+      }
+      try {
+        const ws = lookupWebServer()
+        if (!ws || typeof ws.register !== 'function') return
+        registerBridge({ webServer: ws, effect: ctx.effect?.bind(ctx) })
+        if (bridgeRegistered) {
+          clearInterval(bridgeRetryTimer)
+          bridgeRetryTimer = null
+          log(`bridge registered after ${attempts}s retry`)
+        }
+      } catch (error) {
+        log(`bridge retry failed: ${error?.stack ?? error}`)
+      }
+    }, 1000)
+    if (typeof bridgeRetryTimer.unref === 'function') bridgeRetryTimer.unref()
   }
 
   const idleTimer = setInterval(() => {
@@ -404,6 +468,7 @@ export function apply(ctx, config) {
     disposed = true
     log('dispose start')
     clearInterval(idleTimer)
+    if (bridgeRetryTimer) clearInterval(bridgeRetryTimer)
     if (prewarmTimer) clearTimeout(prewarmTimer)
     try {
       if (typeof releaseTunerService === 'function') releaseTunerService()
