@@ -103,6 +103,32 @@ test('annotateCatalog：来源只认显式词典，不按工具名/guidanceSecti
   assert.equal(byName.bad_owner.sourceId, '其他', '非法 ownerPackage 忽略')
 })
 
+test('自动学习词典：未收录工具在 catalog 刷新时立刻补中文释义与归属并落盘', () => {
+  const previous = process.env.DSH_LOCAL_MODELS_STATE_DIR
+  const dir = makeTempDir('dsh-local-models-autodict-')
+  process.env.DSH_LOCAL_MODELS_STATE_DIR = dir
+  try {
+    const file = path.join(dir, 'catalog.json')
+    fs.writeFileSync(file, JSON.stringify({
+      updatedAt: '2026-12-29T10:00:00.000Z',
+      tools: [{ name: 'new_widget_tool', installed: true, visible: true, ownerPackage: 'dsh-new-widget', description: '操作新插件小组件。其余说明。' }],
+      sections: [],
+    }), 'utf8')
+    const out = readCatalog()
+    const tool = out.tools.find((item) => item.name === 'new_widget_tool')
+    assert.equal(tool.zh, '操作新插件小组件。')
+    assert.equal(tool.sourceId, 'dsh-new-widget')
+    assert.equal(tool.autoLearned, true)
+    const auto = JSON.parse(fs.readFileSync(path.join(dir, 'tool-dictionary.auto.json'), 'utf8'))
+    assert.equal(auto.tools.new_widget_tool.zh, '操作新插件小组件。')
+    assert.equal(auto.tools.new_widget_tool.ownerPackage, 'dsh-new-widget')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_LOCAL_MODELS_STATE_DIR
+    else process.env.DSH_LOCAL_MODELS_STATE_DIR = previous
+    removeDir(dir)
+  }
+})
+
 test('readCatalog：读取 stateDir/catalog.json，文件缺失/损坏返回空清单，变化后重新加载', () => {
   const previous = process.env.DSH_LOCAL_MODELS_STATE_DIR
   const dir = makeTempDir('dsh-local-models-catalog-')

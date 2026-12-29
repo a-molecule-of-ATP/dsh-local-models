@@ -13,6 +13,42 @@ export function catalogPath() {
   return path.join(stateDir(), 'catalog.json')
 }
 
+/** 自动学习词典：静态词典未命中的工具/说明段，在 catalog 刷新时立刻补充中文释义与归属。 */
+export function autoDictionaryPath() {
+  return path.join(stateDir(), 'tool-dictionary.auto.json')
+}
+
+export function loadAutoDictionary(file = autoDictionaryPath()) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return {
+      updatedAt: typeof raw?.updatedAt === 'string' ? raw.updatedAt : null,
+      tools: raw?.tools && typeof raw.tools === 'object' && !Array.isArray(raw.tools) ? raw.tools : {},
+      sections: raw?.sections && typeof raw.sections === 'object' && !Array.isArray(raw.sections) ? raw.sections : {},
+    }
+  } catch {
+    return { updatedAt: null, tools: {}, sections: {} }
+  }
+}
+
+export function saveAutoDictionary(dict, file = autoDictionaryPath()) {
+  try {
+    const dir = path.dirname(file)
+    fs.mkdirSync(dir, { recursive: true })
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+    const payload = {
+      updatedAt: new Date().toISOString(),
+      tools: dict.tools && typeof dict.tools === 'object' ? dict.tools : {},
+      sections: dict.sections && typeof dict.sections === 'object' ? dict.sections : {},
+    }
+    fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+    fs.renameSync(tmp, file)
+    return payload
+  } catch {
+    return null
+  }
+}
+
 function emptyCatalog() {
   return { updatedAt: null, tools: [], sections: [] }
 }
@@ -37,7 +73,7 @@ export function readCatalog() {
     const key = `${file}:${stat.mtimeMs}:${stat.size}`
     if (cache.key === key) return cache.value
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
-    const value = annotateCatalog(raw)
+    const value = annotateCatalog(raw, { persist: true })
     cache = { key, value }
     return value
   } catch {
@@ -60,10 +96,12 @@ function shortDescription(text) {
   return first.length > 120 ? `${first.slice(0, 119)}…` : first
 }
 
-export function annotateCatalog(raw) {
+export function annotateCatalog(raw, options = {}) {
   const result = emptyCatalog()
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return result
   result.updatedAt = typeof raw.updatedAt === 'string' && raw.updatedAt.length > 0 ? raw.updatedAt : null
+  const autoDict = options.autoDictionary ?? loadAutoDictionary()
+  let autoChanged = false
   const tools = []
   const seenTools = new Set()
   for (const item of Array.isArray(raw.tools) ? raw.tools : []) {
@@ -72,26 +110,37 @@ export function annotateCatalog(raw) {
     if (name === 'run_code') continue
     if (!TOOL_NAME_RE.test(name) || seenTools.has(name)) continue
     seenTools.add(name)
-    // 词典命中的用词典；未命中时只接受 profile 端从已安装插件源码里实际发现的
-    // ownerPackage（精确 name 声明且唯一命中），仍没有就诚实标「未归类」。
+    // 词典命中的用词典；未命中时优先用自动学习词典，其次 profile 端从已安装插件源码发现的
+    // ownerPackage（精确 name 声明且唯一命中），再其次诚实标「未归类」。
     const meta = classifyTool(name)
-    const owner = ownerPackageOf(item)
+    const owner = ownerPackageOf(item) || (typeof autoDict.tools[name]?.ownerPackage === 'string' ? autoDict.tools[name].ownerPackage : '')
     const source = meta.sourceId !== '其他' || !owner
       ? meta
       : { sourceId: owner, sourceLabel: `插件 · ${owner}`, kind: 'plugin', zh: meta.zh }
+    const learnedZh = autoDict.tools[name]?.zh || ''
+    const zh = meta.zh || source.zh || learnedZh || shortDescription(item?.description)
+    if (!meta.zh && zh && (autoDict.tools[name]?.zh !== zh || (owner && autoDict.tools[name]?.ownerPackage !== owner))) {
+      autoDict.tools[name] = {
+        zh,
+        ...(owner ? { ownerPackage: owner } : {}),
+        updatedAt: new Date().toISOString(),
+      }
+      autoChanged = true
+    }
     const installed = item?.installed === true
     const visible = item?.visible === true
     // 新 catalog 写显式 locked 字段；旧 catalog 没有该字段时沿用旧规则兜底（root 未注册但本轮可见）。
     const locked = typeof item?.locked === 'boolean' ? item.locked : (visible && !installed)
     tools.push({
       name,
-      zh: source.zh || shortDescription(item?.description),
+      zh: zh || source.zh || learnedZh,
       sourceId: source.sourceId,
       sourceLabel: source.sourceLabel,
       kind: source.kind,
       installed,
       visible,
       locked,
+      ...(meta.zh ? {} : { autoLearned: true }),
     })
   }
   tools.sort((a, b) => {
@@ -127,5 +176,6 @@ export function annotateCatalog(raw) {
     return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
   })
   result.sections = sections
+  if (options.persist === true && autoChanged) saveAutoDictionary(autoDict, options.autoDictionaryPath)
   return result
 }
