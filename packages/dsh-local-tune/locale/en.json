@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Local model tuner",
-    "description": "Agent tool for local GGUF models: diagnose (params / VRAM budget / logs / run history / signals), apply custom parameter patches and test-start; presets (low VRAM / balanced / long context) are just starting points."
+    "description": "Five focused tools for local GGUF models: local_model_status, local_model_diagnose, local_model_logs, local_model_history and local_model_tune (preview, custom params, test-start); presets are just starting points."
   }
 }

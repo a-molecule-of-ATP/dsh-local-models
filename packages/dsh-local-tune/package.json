@@ -1,7 +1,7 @@
 {
   "name": "dsh-local-tune",
   "version": "0.1.0",
-  "description": "面向 Agent 的本地模型参数预设 / 一键调优工具：提供 local_model_tune 工具，按显存预算预览并应用省显存 / 均衡 / 长上下文优先预设。",
+  "description": "面向 Agent 的本地模型诊断与调参工具：按用途拆分为 local_model_status / local_model_diagnose / local_model_logs / local_model_history / local_model_tune 五个工具，支持查看日志与运行历史、自定义调整参数并试启动验证。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

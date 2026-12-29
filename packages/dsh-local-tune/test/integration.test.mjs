@@ -114,27 +114,36 @@ test('local_model_tune 端到端：list → preview → apply 写入配置并停
       },
       tools: { register(tool) { tools.push(tool) } },
     }, {})
-    const tool = tools[0]
+    const byName = (name) => {
+      const found = tools.find((item) => item.name === name)
+      assert.ok(found, `应注册工具 ${name}`)
+      return found
+    }
+    const status = byName('local_model_status')
+    const diagnose = byName('local_model_diagnose')
+    const logs = byName('local_model_logs')
+    const history = byName('local_model_history')
+    const tune = byName('local_model_tune')
 
-    const listed = await tool.execute({ action: 'list' }, {})
+    const listed = await status.execute({}, {})
     assert.equal(listed.ok, true)
     assert.equal(listed.data.models.length, 1)
     assert.equal(listed.data.models[0].running, true)
     assert.equal(listed.data.models[0].budget.freeMiB, 16048, '运行中模型预算按停后可用空闲（14000+2048）')
 
-    const previewed = await tool.execute({ action: 'preview', modelId: 'm1' }, {})
+    const previewed = await tune.execute({ modelId: 'm1' }, {})
     assert.equal(previewed.ok, true)
     assert.equal(previewed.data.presets.length, 3)
-    const previewText = tool.output.render({ action: 'preview' }, previewed)[0].text
+    const previewText = tune.output.render({}, previewed)[0].text
     assert.match(previewText, /local_model_tune|本地模型调优预览/)
     assert.match(previewText, /low-vram（省显存）— 可行/)
     assert.match(previewText, /long-context（长上下文优先）— 可行/)
 
-    const dry = await tool.execute({ action: 'apply', modelId: 'm1', preset: 'low-vram', dryRun: true }, {})
+    const dry = await tune.execute({ modelId: 'm1', preset: 'low-vram', dryRun: true }, {})
     assert.equal(dry.data.applied, false)
     assert.equal(events.some((e) => e[0] === 'stop'), false)
 
-    const applied = await tool.execute({ action: 'apply', modelId: 'm1', preset: 'low-vram' }, {})
+    const applied = await tune.execute({ modelId: 'm1', preset: 'low-vram' }, {})
     assert.equal(applied.ok, true)
     assert.equal(applied.data.applied, true)
     assert.equal(applied.data.params.contextWindow, 8192)
@@ -151,46 +160,46 @@ test('local_model_tune 端到端：list → preview → apply 写入配置并停
     assert.equal(onDisk.models[0].maxTokens, 2048)
     assert.equal(onDisk.models[0].flashAttention, 'on')
     assert.equal(onDisk.models[0].parallel, 1)
-    const applyText = tool.output.render({ action: 'apply' }, applied)[0].text
+    const applyText = tune.output.render({}, applied)[0].text
     assert.match(applyText, /已应用预设 low-vram（省显存）到模型 m1/)
     assert.match(applyText, /已先停止/)
 
     // 写一条日志并调用 diagnose / logs，确认 agent 能看到诊断信号与日志
     fs.mkdirSync(path.join(dir, 'logs'), { recursive: true })
     fs.writeFileSync(path.join(dir, 'logs', 'm1.log'), 'llama_model_loader: loaded\nCUDA error: out of memory\nfailed to allocate KV cache\n')
-    const diagnosed = await tool.execute({ action: 'diagnose', modelId: 'm1', logBytes: 4096 }, {})
+    const diagnosed = await diagnose.execute({ modelId: 'm1', logBytes: 4096 }, {})
     assert.equal(diagnosed.ok, true)
     assert.equal(diagnosed.data.log.oomSuspected, true)
     assert.ok(diagnosed.data.signals.some((line) => line.includes('日志中发现疑似 OOM')))
     assert.ok(diagnosed.data.signals.some((line) => line.includes('日志末尾有')))
-    const diagText = tool.output.render({ action: 'diagnose' }, diagnosed)[0].text
+    const diagText = diagnose.output.render({}, diagnosed)[0].text
     assert.match(diagText, /本地模型诊断/)
     assert.match(diagText, /诊断信号/)
     assert.match(diagText, /CUDA error: out of memory/)
 
-    const logsResult = await tool.execute({ action: 'logs', modelId: 'm1', logGrep: 'error|oom' }, {})
+    const logsResult = await logs.execute({ modelId: 'm1', logGrep: 'error|oom' }, {})
     assert.equal(logsResult.ok, true)
     assert.equal(logsResult.data.oomSuspected, true)
     assert.match(logsResult.data.text, /CUDA error: out of memory/)
     assert.doesNotMatch(logsResult.data.text, /llama_model_loader/)
 
-    const historyResult = await tool.execute({ action: 'history', modelId: 'm1' }, {})
+    const historyResult = await history.execute({ modelId: 'm1' }, {})
     assert.equal(historyResult.ok, true)
     assert.deepEqual(historyResult.data.runs, [])
-    assert.match(tool.output.render({ action: 'history' }, historyResult)[0].text, /暂无运行记录/)
+    assert.match(history.output.render({}, historyResult)[0].text, /暂无运行记录/)
 
     // 自定义 params（非预设）：Agent 根据日志自主调参，preview 后直接 apply
-    const customPreview = await tool.execute({
-      action: 'preview',
+    const customPreview = await tune.execute({
       modelId: 'm1',
+      dryRun: true,
       params: { contextWindow: 16384, maxTokens: 2048, kvType: 'q8_0', flashAttention: 'on', parallel: 1, ngl: 60 },
     }, {})
     assert.equal(customPreview.ok, true)
-    assert.equal(customPreview.data.plan.preset, 'custom')
-    assert.equal(customPreview.data.plan.params.ngl, 60)
-    assert.equal(customPreview.data.plan.feasible, true)
-    const customApplied = await tool.execute({
-      action: 'apply',
+    assert.equal(customPreview.data.dryRun, true)
+    assert.equal(customPreview.data.preset, 'custom')
+    assert.equal(customPreview.data.params.ngl, 60)
+    assert.equal(customPreview.data.feasible, true)
+    const customApplied = await tune.execute({
       modelId: 'm1',
       params: { contextWindow: 16384, maxTokens: 2048, ngl: 60 },
     }, {})
@@ -199,7 +208,7 @@ test('local_model_tune 端到端：list → preview → apply 写入配置并停
     assert.equal(cfg.models[0].contextWindow, 16384)
     assert.equal(cfg.models[0].maxTokens, 2048)
     assert.equal(cfg.models[0].ngl, 60)
-    const customText = tool.output.render({ action: 'apply' }, customApplied)[0].text
+    const customText = tune.output.render({}, customApplied)[0].text
     assert.match(customText, /已应用自定义参数到模型 m1/)
     assert.match(customText, /ngl 60/)
   } finally {

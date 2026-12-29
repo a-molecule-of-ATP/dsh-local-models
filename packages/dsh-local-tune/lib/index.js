@@ -1,12 +1,15 @@
 /**
- * dsh-local-tune：把「本地模型诊断 + 参数预设 + 自定义调参」包装成面向 Agent 的工具 local_model_tune。
+ * dsh-local-tune：把本地模型的「状态 / 诊断 / 日志 / 历史 / 调参」按用途拆成 5 个专注的 Agent 工具：
+ * - local_model_status   查看已配置模型、当前参数与显存预算
+ * - local_model_diagnose 诊断指定模型（信号 / 最近运行 / 日志尾部 / 实测曲线）
+ * - local_model_logs     读取和过滤模型日志尾部
+ * - local_model_history  查看运行性能历史
+ * - local_model_tune     预览预算或应用 preset / 自定义 params（可试启动）
  *
  * 本包不直接读写模型配置，也不重复实现显存预算：
  * - 注入 dsh-local-models 提供的 Cordis 服务 localModelsTuner
  *   （list / diagnose / logs / history / preview / apply）；
- * - 只负责工具 schema、调用转发、结果格式化，方便模型在对话里自主完成：
- *   「看状态/日志/运行历史 → 判断瓶颈 → 试探自定义参数 → 应用并试启动 → 再诊断」循环。
- *   预设只是起点，Agent 可以用 params 自由覆盖任何可调字段。
+ * - 只负责工具 schema、调用转发、结果格式化。
  *
  * 依赖方向：dsh-local-tune → localModelsTuner 服务（dsh-local-models）。本地模型插件被停用或未安装时，
  * 本插件因 inject 不满足而不会注册工具，不会出现调用时报「服务不存在」的悬空工具。
@@ -15,24 +18,15 @@
 export const name = 'local-tune'
 export const inject = ['tools', 'localModelsTuner']
 
-export const TOOL_NAME = 'local_model_tune'
 export const PRESET_IDS = ['low-vram', 'balanced', 'long-context']
-export const ACTION_IDS = ['list', 'diagnose', 'logs', 'history', 'preview', 'apply']
 export const TUNABLE_FIELDS = ['contextWindow', 'maxTokens', 'kvType', 'flashAttention', 'parallel', 'ngl', 'fit', 'extraArgs']
-
-export const TOOL_DESCRIPTION = [
-  '本地 GGUF 模型自主调优工具（数据来自 dsh-local-models）：既能看状态/日志/运行历史做诊断，也能按显存预算预览并应用预设或自定义参数。',
-  '推荐工作流（主动调参，而不是盲套预设）：',
-  '1) action:"diagnose"（必填 modelId）看当前参数、显存预算、实测曲线、诊断信号 signals、最近运行历史 recentRuns、日志尾部 log 与错误关键词；',
-  '2) 需要更多日志时用 action:"logs"（modelId，可选 grep 正则、logBytes、logLines）查看日志尾部/过滤错误；用 action:"history" 按时间对比多次运行的参数与性能（TTFT、tokens/s、显存峰值、退出原因）；',
-  '3) 用 action:"preview"（modelId；可传 preset 和/或 params 自定义补丁）算改动后的推荐上下文、预计显存占用、能否容纳、余量与不可行原因，不改配置；不传 preset/params 时对比三个预设；',
-  '4) 用 action:"apply"（modelId；preset 和/或 params 至少一个；可带 start:true 保存后立即试启动验证、dryRun:true 只预览）应用；',
-  '5) apply 后再 action:"diagnose" 看日志/运行历史，确认启动成功、OOM 消失、速度/显存峰值是否改善，不理想就继续调整 params，必要时改回旧值。',
-  '预设（只是起点，可被 params 覆盖）：low-vram 省显存（kv q8_0 + FA on + parallel 1，ctx≤8K，输出≤2048）；balanced 均衡（同基础参数，ctx≤32K，输出≤4096）；long-context 长上下文优先（同基础参数，ctx 取当前空闲显存能容纳的最大档，输出≤4096）。',
-  '可自定义 params 字段：contextWindow（2048–1048576）、maxTokens（256–32768）、kvType（q8_0/f16）、flashAttention（on/off/auto）、parallel（1–8）、ngl（0–999）、fit（布尔）、extraArgs（字符串数组，首项 -- 开头，最多 32 项）。',
-  '注意事项：apply 会写入 ~/.dsh/local-models/config.json；若目标模型正在运行会先停止它（start:true 才重新启动）；仅在用户要求调整该模型参数，或你正在按诊断结果自主调优该模型时调用 apply。',
-  '显存预算来自实时 GPU 探测、GGUF 静态估算、实测校准与实测曲线（若有）；feasible=false 时 apply 会拒绝写入，应按 reason/log/signals 调整 params 或先释放显存；最终运行效果以 llama-server 日志与实测为准。',
-].join('')
+export const TOOL_NAMES = [
+  'local_model_status',
+  'local_model_diagnose',
+  'local_model_logs',
+  'local_model_history',
+  'local_model_tune',
+]
 
 const TUNE_PARAM_PROPERTIES = {
   contextWindow: {
@@ -80,80 +74,133 @@ const TUNE_PARAM_PROPERTIES = {
   },
 }
 
-export const TOOL_PARAMETERS = {
+const STATUS_PARAMETERS = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    action: {
-      type: 'string',
-      enum: ACTION_IDS,
-      description: 'list 列模型；diagnose 诊断（预算/信号/历史/日志）；logs 读日志；history 看运行历史；preview 预算对比预览；apply 应用参数（可试启动）。',
-    },
     modelId: {
       type: 'string',
-      description: '本地模型 id（list 可选；history 可选用于过滤，不填看全部模型；diagnose/logs/preview/apply 必填）。可先用 action:"list" 获取。',
+      description: '可选：只查看某个本地模型 id；不填返回全部已配置模型。',
     },
-    preset: {
+  },
+}
+
+const DIAGNOSE_PARAMETERS = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    modelId: {
       type: 'string',
-      enum: PRESET_IDS,
-      description: '预设 id：low-vram（省显存）/ balanced（均衡）/ long-context（长上下文优先）。preview 不填且无 params 时对比全部；apply 需要 preset 或 params 至少一个。',
-    },
-    params: {
-      type: 'object',
-      additionalProperties: false,
-      properties: TUNE_PARAM_PROPERTIES,
-      description: '自定义参数补丁（与 preset 二选一或叠加覆盖 preset）：只修改给出的字段，其余字段保留。Agent 可根据 diagnose 的日志/信号/性能历史自由指定任意可调字段。',
-    },
-    contextWindow: {
-      type: 'integer',
-      minimum: 2048,
-      maximum: 1048576,
-      description: '兼容快捷参数：等价于 params.contextWindow。',
-    },
-    maxTokens: {
-      type: 'integer',
-      minimum: 256,
-      maximum: 32768,
-      description: '兼容快捷参数：等价于 params.maxTokens。',
-    },
-    dryRun: {
-      type: 'boolean',
-      description: '仅 action:"apply" 有效：true 时按 apply 口径计算但只返回预览，不写配置、不停模型。',
-    },
-    start: {
-      type: 'boolean',
-      description: '仅 action:"apply" 有效：true 时保存后立即启动模型验证；启动失败会返回 startError 与 startupLog 日志尾部，配置仍保留以便继续调整。',
+      description: '本地模型 id（必填）。可先用 local_model_status 获取。',
     },
     historyLimit: {
       type: 'integer',
       minimum: 1,
-      maximum: 100,
-      description: 'diagnose / history 返回最近多少条运行记录（diagnose 默认 10 最多 50；history 默认 20 最多 100）。',
-    },
-    requestLimit: {
-      type: 'integer',
-      minimum: 0,
-      maximum: 20,
-      description: 'history 每条运行附带最近多少条请求明细（默认 3，0 表示不带）。',
+      maximum: 50,
+      description: '返回最近多少条运行记录（默认 10，最多 50）。',
     },
     logBytes: {
       type: 'integer',
       minimum: 256,
       maximum: 65536,
-      description: 'diagnose / logs 读取的日志尾部字节数（默认 8192，最大 65536）。',
+      description: '读取日志尾部的字节数（默认 8192，最大 65536）。',
+    },
+  },
+  required: ['modelId'],
+}
+
+const LOGS_PARAMETERS = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    modelId: {
+      type: 'string',
+      description: '本地模型 id（必填）。',
+    },
+    logBytes: {
+      type: 'integer',
+      minimum: 256,
+      maximum: 65536,
+      description: '读取日志尾部的字节数（默认 8192，最大 65536）。',
     },
     logGrep: {
       type: 'string',
-      description: '仅 action:"logs"：按不区分大小写的正则过滤日志行，如 "error|oom|cuda|failed"。',
+      description: '按不区分大小写的正则过滤日志行，如 "error|oom|cuda|failed"。',
     },
     logLines: {
       type: 'integer',
       minimum: 1,
       maximum: 200,
-      description: '仅 action:"logs"：最多返回多少行（取过滤后最后 N 行，默认 80）。',
+      description: '最多返回多少行（取过滤后最后 N 行，默认 80）。',
     },
   },
-  required: ['action'],
+  required: ['modelId'],
+}
+
+const HISTORY_PARAMETERS = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    modelId: {
+      type: 'string',
+      description: '可选：只查看某个模型的历史；不填返回全部模型。',
+    },
+    historyLimit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 100,
+      description: '返回最近多少条运行记录（默认 20，最多 100）。',
+    },
+    requestLimit: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 20,
+      description: '每条运行附带最近多少条请求明细（默认 3，0 表示不带）。',
+    },
+  },
+}
+
+const TUNE_PARAMETERS = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    modelId: {
+      type: 'string',
+      description: '本地模型 id（必填）。可先用 local_model_status 获取。',
+    },
+    preset: {
+      type: 'string',
+      enum: PRESET_IDS,
+      description: '预设起点：low-vram（省显存）/ balanced（均衡）/ long-context（长上下文优先）。',
+    },
+    params: {
+      type: 'object',
+      additionalProperties: false,
+      properties: TUNE_PARAM_PROPERTIES,
+      description: '自定义参数补丁（与 preset 可叠加，params 覆盖 preset）：只修改给出的字段，其余保留。',
+    },
+    contextWindow: {
+      type: 'integer',
+      minimum: 2048,
+      maximum: 1048576,
+      description: '快捷参数：等价于 params.contextWindow。',
+    },
+    maxTokens: {
+      type: 'integer',
+      minimum: 256,
+      maximum: 32768,
+      description: '快捷参数：等价于 params.maxTokens。',
+    },
+    dryRun: {
+      type: 'boolean',
+      description: 'true 时只计算并返回预览，不写配置、不停模型。',
+    },
+    start: {
+      type: 'boolean',
+      description: 'true 时保存后立即启动模型验证；失败会返回 startError 与启动日志尾部，配置仍保留。',
+    },
+  },
+  required: ['modelId'],
 }
 
 export const TOOL_OUTPUT_SCHEMA = {
@@ -161,10 +208,26 @@ export const TOOL_OUTPUT_SCHEMA = {
   additionalProperties: false,
   properties: {
     ok: { type: 'boolean' },
-    action: { type: 'string' },
+    tool: { type: 'string' },
     data: {},
   },
-  required: ['ok', 'action', 'data'],
+  required: ['ok', 'tool', 'data'],
+}
+
+export const TOOL_DESCRIPTIONS = {
+  status: '查看本地 GGUF 模型列表与状态：每个模型的当前参数（contextWindow / maxTokens / kvType / flashAttention / parallel / ngl / fit / extraArgs）、运行状态、原生上下文上限、实时显存与预算，以及可用预设起点。只读，不修改配置。后续用 local_model_diagnose 看诊断，用 local_model_tune 调参。',
+  diagnose: '诊断指定的本地模型：汇总当前参数、显存预算、实测曲线、中文诊断信号（OOM/显存分配失败日志、最近启动失败或崩溃、低速度/高 TTFT、预算超限、FA 关闭、kv=f16、parallel>1 等）、最近运行性能与请求错误、日志尾部与错误关键词行，以及可调 params 字段说明。只读；据此用 local_model_tune 选择 preset 或自定义 params，再用 local_model_logs / local_model_history 细看。',
+  logs: '读取并过滤指定本地模型的 llama-server 日志尾部：支持字节数、正则过滤与最近 N 行，返回错误/警告关键词行与 OOM/显存分配失败探测结果。只读，适合排查启动失败、CUDA 错误、显存不足。',
+  history: '查看本地模型的运行性能历史（可按 modelId 过滤）：每次运行的状态、停止/退出原因与错误、启动参数快照、用时、TTFT、生成速度 tokens/s、显存峰值、输入/输出 tokens 与最近请求错误，用于对比不同参数的效果。只读。',
+  tune: '按显存预算预览或应用本地模型参数：不传 preset/params 时对比三个预设；传 preset 和/或 params 且 dryRun:true 时只预览预算、改动与可行性；不设 dryRun（或 false）时保存配置并按需试启动（start:true）。params 可自定义 contextWindow（2048–1048576）、maxTokens（256–32768）、kvType（q8_0/f16）、flashAttention（on/off/auto）、parallel（1–8）、ngl（0–999）、fit（布尔）、extraArgs（字符串数组，首项 -- 开头，最多 32 项）；preset 只是起点，可被 params 覆盖。apply 会写入 ~/.dsh/local-models/config.json 并在需要时先停止运行中的模型；仅在用户要求调参或你正在按诊断结果自主调优时调用；feasible=false 会拒绝写入。',
+}
+
+export const TOOL_PARAMETERS = {
+  status: STATUS_PARAMETERS,
+  diagnose: DIAGNOSE_PARAMETERS,
+  logs: LOGS_PARAMETERS,
+  history: HISTORY_PARAMETERS,
+  tune: TUNE_PARAMETERS,
 }
 
 function isFiniteNumber(value) {
@@ -239,7 +302,7 @@ function budgetText(budget) {
 }
 
 function renderList(data) {
-  const lines = ['本地模型调优（dsh-local-tune）']
+  const lines = ['本地模型状态（dsh-local-tune）']
   lines.push(`显存：${gpuText(data?.gpu)}`)
   const presets = Array.isArray(data?.presets) ? data.presets : []
   if (presets.length > 0) {
@@ -258,7 +321,7 @@ function renderList(data) {
     lines.push(`  当前参数：${paramsText(model.params)}${native ? `；${native}` : ''}`)
     lines.push(`  当前预算：${budgetText(model.budget)}`)
   }
-  lines.push('下一步：先用 action:"diagnose" + modelId 看日志、诊断信号和运行历史；再用 action:"preview" + params（可叠加 preset）试探参数；最后 action:"apply"（可 start:true 试启动验证）。')
+  lines.push('下一步：用 local_model_diagnose 看诊断信号/日志/历史；需要细看日志用 local_model_logs，对比历史用 local_model_history；最后用 local_model_tune 预览并应用 preset 或自定义 params（可 start:true 试启动）。')
   return lines.join('\n')
 }
 
@@ -282,7 +345,7 @@ function renderPreview(data) {
   const presets = Array.isArray(data?.presets) ? data.presets : (data?.plan ? [data.plan] : [])
   lines.push(`方案对比（${presets.length}）：`)
   presets.forEach((plan, i) => lines.push(renderPlan(plan, presets.length > 1 ? i : null)))
-  lines.push('确认方案后：action:"apply" + modelId + preset/params（可加 start:true 试启动，dryRun:true 只预览）。')
+  lines.push('确认方案后：调用 local_model_tune + modelId + preset/params 正式应用（可加 start:true 试启动）。')
   return lines.join('\n')
 }
 
@@ -299,14 +362,14 @@ function renderApply(data) {
   if (!dryRun && data?.startRequested === true) {
     if (data?.started === true) {
       lines.push(`试启动成功：状态 ${data?.runtime?.state ?? 'running'}，PID ${data?.runtime?.pid ?? '未知'}，端口 ${data?.runtime?.port ?? '未知'}。`)
-      lines.push('建议继续 action:"diagnose" 确认启动日志无 OOM/错误，并观察实际运行性能；也可让用户发一条消息实测 TTFT/速度后再 tune。')
+      lines.push('建议继续用 local_model_diagnose 确认启动日志无 OOM/错误，并观察实际运行性能；也可让用户发一条消息实测 TTFT/速度后再 tune。')
     } else {
       lines.push(`试启动失败：${data?.startError || '未知错误'}`)
       if (data?.startupLog) lines.push(`启动日志尾部：\n${data.startupLog}`)
-      lines.push('配置已保存但未成功启动：请结合 startupLog 与 action:"diagnose" 调整 params 后重新 apply（例如降低 contextWindow / kv q8_0 / parallel 1 / 调低 ngl），或改回原参数。')
+      lines.push('配置已保存但未成功启动：请结合 startupLog 与 local_model_diagnose 调整 params 后重新 tune（例如降低 contextWindow / kv q8_0 / parallel 1 / 调低 ngl），或改回原参数。')
     }
   }
-  if (dryRun) lines.push('确认无误后去掉 dryRun 再次 action:"apply" 即可保存。')
+  if (dryRun) lines.push('确认无误后去掉 dryRun 再次调用 local_model_tune 即可保存。')
   return lines.join('\n')
 }
 
@@ -360,8 +423,8 @@ function renderDiagnose(data) {
   }
   if (log.text) lines.push(String(log.text).length > 6000 ? `…（前文省略）\n${String(log.text).slice(-6000)}` : String(log.text))
   else lines.push('（日志为空或尚未启动过）')
-  lines.push(`可调 params 字段：${TUNABLE_FIELDS.join(' / ')}（范围见工具说明）`)
-  lines.push('下一步：按日志/信号选择 params → action:"preview" 验证预算 → action:"apply"（可 start:true）→ 再 action:"diagnose" 复查。')
+  lines.push(`可调 params 字段：${TUNABLE_FIELDS.join(' / ')}（范围见 local_model_tune 工具说明）`)
+  lines.push('下一步：按日志/信号选择 params → local_model_tune（dryRun:true）预览预算 → local_model_tune 正式应用（可 start:true）→ 再 local_model_diagnose 复查；细看日志用 local_model_logs，对比历史用 local_model_history。')
   return lines.join('\n')
 }
 
@@ -381,26 +444,34 @@ function renderLogs(data) {
 function renderHistory(data) {
   const lines = [`运行性能历史（模型 ${data?.modelId || '全部'}，返回 ${Array.isArray(data?.runs) ? data.runs.length : 0} 条，最多 ${data?.limit ?? '?'} 条）`]
   const runs = Array.isArray(data?.runs) ? data.runs : []
-  if (runs.length === 0) lines.push('（暂无运行记录；apply 时可带 start:true 试启动，或让用户发消息后继续 tuning）')
+  if (runs.length === 0) lines.push('（暂无运行记录；local_model_tune 时可带 start:true 试启动，或让用户发消息后继续调优）')
   runs.forEach((run, i) => lines.push(renderRunLine(run, i)))
-  lines.push('对比这些运行的参数与速度/TTFT/显存峰值，结合 diagnose 的日志与信号决定下一轮 params。')
+  lines.push('对比这些运行的参数与速度/TTFT/显存峰值，结合 local_model_diagnose 的日志与信号决定下一轮 params。')
   return lines.join('\n')
-}
-
-function renderResult(value) {
-  const action = value?.action
-  const data = value?.data
-  if (action === 'list') return renderList(data)
-  if (action === 'diagnose') return renderDiagnose(data)
-  if (action === 'logs') return renderLogs(data)
-  if (action === 'history') return renderHistory(data)
-  if (action === 'preview') return renderPreview(data)
-  if (action === 'apply') return renderApply(data)
-  return JSON.stringify(value ?? null)
 }
 
 function hasCustomParams(args) {
   return args?.params !== undefined || args?.contextWindow !== undefined || args?.maxTokens !== undefined
+}
+
+function presentCallTitle(toolKey, args) {
+  const model = args?.modelId ? ` ${args.modelId}` : ''
+  const preset = args?.preset ? ` / ${args.preset}` : ''
+  const titles = {
+    status: '本地模型状态',
+    diagnose: '本地模型诊断',
+    logs: '本地模型日志',
+    history: '运行性能历史',
+    tune: args?.dryRun === true || (!args?.preset && !hasCustomParams(args || {})) ? '本地模型调优预览' : '本地模型调优',
+  }
+  return `${titles[toolKey]}${model}${toolKey === 'tune' ? preset : ''}`
+}
+
+function makeOutput(renderFn) {
+  return {
+    schema: TOOL_OUTPUT_SCHEMA,
+    render: (_args, value) => [{ type: 'text', text: renderFn(value?.data) }],
+  }
 }
 
 export function apply(ctx, config = {}) {
@@ -420,85 +491,81 @@ export function apply(ctx, config = {}) {
     throw new Error(`localModelsTuner 服务不可用或版本过旧（需要 ${requiredMethods.join(' / ')}）：请确认 dsh-local-models 已启用并更新`)
   }
 
-  ctx.tools.register({
-    name: TOOL_NAME,
-    description: TOOL_DESCRIPTION,
-    parameters: TOOL_PARAMETERS,
-    output: {
-      schema: TOOL_OUTPUT_SCHEMA,
-      render: (_args, value) => [{ type: 'text', text: renderResult(value) }],
-    },
-    presentCall: (args) => ({
-      card: 'generic',
-      kind: 'other',
-      title: `本地模型调优：${args?.action || '?'}${args?.modelId ? ` ${args.modelId}` : ''}${args?.preset ? ` / ${args.preset}` : ''}`,
-      rawInput: args,
-    }),
-    async execute(args) {
-      const action = String(args?.action ?? '').trim()
-      if (action === 'list') {
-        const data = await tuner.list({ modelId: args?.modelId })
-        return { ok: true, action: 'list', data }
+  const register = (toolKey, toolName, parameters, execute, renderFn) => {
+    ctx.tools.register({
+      name: toolName,
+      description: TOOL_DESCRIPTIONS[toolKey],
+      parameters,
+      output: makeOutput(renderFn),
+      presentCall: (args) => ({
+        card: 'generic',
+        kind: 'other',
+        title: presentCallTitle(toolKey, args || {}),
+        rawInput: args,
+      }),
+      async execute(args = {}) {
+        const data = await execute(args || {})
+        return { ok: true, tool: toolName, data }
+      },
+    })
+  }
+
+  register('status', 'local_model_status', STATUS_PARAMETERS, async (args) => {
+    return tuner.list({ modelId: args.modelId })
+  }, renderList)
+
+  register('diagnose', 'local_model_diagnose', DIAGNOSE_PARAMETERS, async (args) => {
+    const modelId = String(args?.modelId ?? '').trim()
+    if (!modelId) throw new Error('local_model_diagnose 需要 modelId；可先调用 local_model_status 获取已配置模型')
+    return tuner.diagnose({
+      modelId,
+      historyLimit: args?.historyLimit,
+      logBytes: args?.logBytes,
+    })
+  }, renderDiagnose)
+
+  register('logs', 'local_model_logs', LOGS_PARAMETERS, async (args) => {
+    const modelId = String(args?.modelId ?? '').trim()
+    if (!modelId) throw new Error('local_model_logs 需要 modelId；可先调用 local_model_status 获取已配置模型')
+    return tuner.logs({
+      modelId,
+      bytes: args?.logBytes,
+      grep: args?.logGrep,
+      maxLines: args?.logLines,
+    })
+  }, renderLogs)
+
+  register('history', 'local_model_history', HISTORY_PARAMETERS, async (args) => {
+    return tuner.history({
+      modelId: args?.modelId,
+      limit: args?.historyLimit,
+      requestLimit: args?.requestLimit,
+    })
+  }, renderHistory)
+
+  register('tune', 'local_model_tune', TUNE_PARAMETERS, async (args) => {
+    const modelId = String(args?.modelId ?? '').trim()
+    if (!modelId) throw new Error('local_model_tune 需要 modelId；可先调用 local_model_status 获取已配置模型')
+    const hasPreset = args?.preset !== undefined && args?.preset !== null && String(args.preset).trim() !== ''
+    const custom = hasCustomParams(args)
+    if (!hasPreset && !custom) {
+      if (args?.dryRun === true) {
+        throw new Error(`local_model_tune 预览指定方案需要 preset（${PRESET_IDS.join(' / ')}）或 params 自定义调参字段（至少一个）；两者都不传则直接对比全部预设`)
       }
-      if (action === 'diagnose') {
-        const modelId = String(args?.modelId ?? '').trim()
-        if (!modelId) throw new Error('action:"diagnose" 需要 modelId；可先执行 action:"list" 获取已配置模型')
-        const data = await tuner.diagnose({
-          modelId,
-          historyLimit: args?.historyLimit,
-          logBytes: args?.logBytes,
-        })
-        return { ok: true, action: 'diagnose', data }
-      }
-      if (action === 'logs') {
-        const modelId = String(args?.modelId ?? '').trim()
-        if (!modelId) throw new Error('action:"logs" 需要 modelId；可先执行 action:"list" 获取已配置模型')
-        const data = await tuner.logs({
-          modelId,
-          bytes: args?.logBytes,
-          grep: args?.logGrep,
-          maxLines: args?.logLines,
-        })
-        return { ok: true, action: 'logs', data }
-      }
-      if (action === 'history') {
-        const data = await tuner.history({
-          modelId: args?.modelId,
-          limit: args?.historyLimit,
-          requestLimit: args?.requestLimit,
-        })
-        return { ok: true, action: 'history', data }
-      }
-      if (action === 'preview') {
-        const modelId = String(args?.modelId ?? '').trim()
-        if (!modelId) throw new Error('action:"preview" 需要 modelId；可先执行 action:"list" 获取已配置模型')
-        const data = await tuner.preview({
-          modelId,
-          preset: args?.preset,
-          params: args?.params,
-          contextWindow: args?.contextWindow,
-          maxTokens: args?.maxTokens,
-        })
-        return { ok: true, action: 'preview', data }
-      }
-      if (action === 'apply') {
-        const modelId = String(args?.modelId ?? '').trim()
-        if (!modelId) throw new Error('action:"apply" 需要 modelId；可先执行 action:"list" 获取已配置模型')
-        if (!args?.preset && !hasCustomParams(args)) {
-          throw new Error(`action:"apply" 需要 preset（${PRESET_IDS.join(' / ')}）或 params 自定义调参字段（至少一个）`)
-        }
-        const data = await tuner.apply({
-          modelId,
-          preset: args?.preset,
-          params: args?.params,
-          contextWindow: args?.contextWindow,
-          maxTokens: args?.maxTokens,
-          dryRun: args?.dryRun === true,
-          start: args?.start === true,
-        })
-        return { ok: true, action: 'apply', data }
-      }
-      throw new Error(`未知 action：${action || '(空)'}（可用：${ACTION_IDS.join(' / ')}）`)
-    },
+      return tuner.preview({ modelId })
+    }
+    return tuner.apply({
+      modelId,
+      preset: args?.preset,
+      params: args?.params,
+      contextWindow: args?.contextWindow,
+      maxTokens: args?.maxTokens,
+      dryRun: args?.dryRun === true,
+      start: args?.start === true,
+    })
+  }, (data) => {
+    if (data?.applied === true || data?.dryRun === true) return renderApply(data)
+    if (Array.isArray(data?.presets)) return renderPreview(data)
+    return renderApply(data)
   })
 }
