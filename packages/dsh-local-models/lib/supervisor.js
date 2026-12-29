@@ -74,6 +74,47 @@ export function buildLaunchArgs(model, port, options = {}) {
   if (model.vision && Number.isInteger(model.imageMaxTokens) && model.imageMaxTokens > 0) {
     args.push('--image-max-tokens', String(model.imageMaxTokens))
   }
+  // MoE 专家放置与 GPU 专家缓存（语义化字段，避免用户手写 --n-cpu-moe 等裸参数）。
+  if (model.cpuMoe === true) {
+    args.push('--cpu-moe')
+  } else if (Number.isInteger(model.nCpuMoe) && model.nCpuMoe > 0) {
+    args.push('--n-cpu-moe', String(model.nCpuMoe))
+  }
+  if (Number.isInteger(model.moeCacheMiB) && model.moeCacheMiB > 0) {
+    args.push('--moe-cache-mib', String(model.moeCacheMiB))
+    if (typeof model.moeCacheCpuShare === 'number' && Number.isFinite(model.moeCacheCpuShare) && model.moeCacheCpuShare > 0) {
+      args.push('--moe-cache-cpu-share', String(model.moeCacheCpuShare))
+    }
+  }
+  // 投机解码：MTP / DFlash / DSpark / 草稿模型 / n-gram；不再只能靠 extraArgs 手写。
+  if (typeof model.specType === 'string' && model.specType.trim().length > 0) {
+    args.push('--spec-type', model.specType)
+    if (typeof model.specDraftModel === 'string' && model.specDraftModel.trim().length > 0) {
+      args.push('-md', model.specDraftModel)
+    }
+    if (Number.isInteger(model.specDraftMax) && model.specDraftMax > 0) {
+      args.push('--spec-draft-n-max', String(model.specDraftMax))
+    }
+    if (Number.isInteger(model.specDraftMin) && model.specDraftMin > 0) {
+      args.push('--spec-draft-n-min', String(model.specDraftMin))
+    }
+    if (Number.isInteger(model.specDraftNgl)) {
+      args.push('--spec-draft-ngl', String(model.specDraftNgl))
+    }
+    if (Number.isInteger(model.specDraftUbatch) && model.specDraftUbatch > 0) {
+      args.push('--spec-draft-n-ubatch', String(model.specDraftUbatch))
+    }
+    if (model.specDraftCpuMoe === true) {
+      args.push('--spec-draft-cpu-moe')
+    }
+  }
+  // 主机内存中的提示缓存：--cache-ram MiB（-1 不限 / 0 关闭）与每路上下文检查点数（0 关闭）。
+  if (Number.isInteger(model.cacheRamMiB)) {
+    args.push('--cache-ram', String(model.cacheRamMiB))
+  }
+  if (Number.isInteger(model.ctxCheckpoints)) {
+    args.push('--ctx-checkpoints', String(model.ctxCheckpoints))
+  }
   args.push(
     '--host', '127.0.0.1',
     '--port', String(port),

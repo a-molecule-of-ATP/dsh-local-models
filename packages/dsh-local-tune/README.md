@@ -35,7 +35,18 @@ Agent 可只传自己判断需要改的字段（会校验类型与范围，未�
 | `parallel` | 1–8 整数 | 并行槽位 `-np` |
 | `ngl` | 0–999 整数 | GPU 层数 `-ngl` |
 | `fit` | boolean | 是否启用自动适配 `--fit` |
-| `extraArgs` | 字符串数组，首项须 `--` 开头、最多 32 项 | 追加给 llama-server 的启动参数 |
+| `extraArgs` | 字符串数组，首项须 `--` 开头、最多 32 项 | 追加给 llama-server 的启动参数（语义化字段优先） |
+| `cpuMoe` | boolean | `--cpu-moe`：全部 MoE 专家放 CPU |
+| `nCpuMoe` | 0–999 整数 | `--n-cpu-moe N`：前 N 层 MoE 专家放 CPU（`>0` 生效，与 `cpuMoe` 互斥） |
+| `moeCacheMiB` | 0–1048576 整数 | `--moe-cache-mib N`：CPU 侧 MoE 专家的 GPU 缓存（MiB） |
+| `moeCacheCpuShare` | 0–1 数字 | `--moe-cache-cpu-share F`：缓存满后未命中改由 CPU 计算的比例（需 `moeCacheMiB>0`） |
+| `specType` | `none` 或投机类型/逗号组合 | `--spec-type`：`draft-mtp` / `draft-dflash` / `draft-dspark` / `draft-simple` / `draft-eagle3` / `draft-dflash2` / `draft-lilicorr` / `ngram-*` |
+| `specDraftModel` | 字符串路径 | `-md` 草稿模型；`draft-simple/eagle3/dflash/dspark/dflash2/lilicorr` 必填，`draft-mtp` 可空 |
+| `specDraftMax` / `specDraftMin` | 1–64 / 0–64 整数 | `--spec-draft-n-max` / `--spec-draft-n-min` |
+| `specDraftNgl` / `specDraftUbatch` | 0–999 / 32–4096 整数 | `--spec-draft-ngl` / `--spec-draft-n-ubatch` |
+| `specDraftCpuMoe` | boolean | `--spec-draft-cpu-moe`：草稿模型 MoE 专家放 CPU |
+| `cacheRamMiB` | -1–1048576 整数 | `--cache-ram N`：主机内存提示缓存上限 MiB（-1 不限 / 0 关闭） |
+| `ctxCheckpoints` | 0–1024 整数 | `--ctx-checkpoints N`：每路上下文检查点数量（0 关闭） |
 
 - `preset` 与 `params` 可同时传入：先按预设生成参数，再由 `params` 覆盖；也可以不传 `preset` 纯自定义。
 - 预算与可行性始终按最终参数重新计算（含 `kvType` / `flashAttention` / `parallel`），正式应用只接受 `feasible=true` 的方案。
@@ -48,7 +59,7 @@ Agent 可只传自己判断需要改的字段（会校验类型与范围，未�
 | `balanced` | 均衡 | 同上 | `min(32768, 可容纳上限)` | ≤ 4096 |
 | `long-context` | 长上下文优先 | 同上 | 当前空闲显存能容纳的最大档（不超过原生上下文；原生未知时最多 262144） | ≤ 4096 |
 
-- 预设只改 `kvType` / `flashAttention` / `parallel` / `contextWindow` / `maxTokens`，保留 `ngl`、`fit`、`extraArgs`、`thinking`、`vision`、`mmproj`。
+- 预设只改 `kvType` / `flashAttention` / `parallel` / `contextWindow` / `maxTokens`，保留 `ngl`、`fit`、`extraArgs`、新增的 MoE/投机解码/缓存等语义化参数、`thinking`、`vision`、`mmproj`。
 - 推荐上下文按 1024 对齐、下限 4096（原生上下文更小时按原生）；`maxTokens` 不超过上下文的 1/4 且 256–32768。
 - 目标模型正在运行时，预算按「保存配置会先停掉它，从而回收自身显存占用」的口径计算；正式应用会真正先停模型再保存。
 

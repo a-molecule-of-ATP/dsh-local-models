@@ -56,7 +56,12 @@ test('lib/index.js 导出契约：name / inject / 5 个工具的 schema', () => 
     'local_model_tune',
   ])
   assert.deepEqual(PRESET_IDS, ['low-vram', 'balanced', 'long-context'])
-  assert.deepEqual(TUNABLE_FIELDS, ['contextWindow', 'maxTokens', 'kvType', 'flashAttention', 'parallel', 'ngl', 'fit', 'extraArgs'])
+  assert.deepEqual(TUNABLE_FIELDS, [
+    'contextWindow', 'maxTokens', 'kvType', 'flashAttention', 'parallel', 'ngl', 'fit', 'extraArgs',
+    'cpuMoe', 'nCpuMoe', 'moeCacheMiB', 'moeCacheCpuShare',
+    'specType', 'specDraftModel', 'specDraftMax', 'specDraftMin', 'specDraftNgl', 'specDraftUbatch', 'specDraftCpuMoe',
+    'cacheRamMiB', 'ctxCheckpoints',
+  ])
   for (const key of ['status', 'diagnose', 'logs', 'history', 'tune']) {
     assert.equal(typeof TOOL_DESCRIPTIONS[key], 'string')
     assert.ok(TOOL_DESCRIPTIONS[key].length > 20)
@@ -406,6 +411,44 @@ test('输出渲染：diagnose / logs / history 与 tune 试启动结果', async 
   assert.match(startOkText, /已应用自定义参数到模型 m1/)
   assert.match(startOkText, /ngl 60 \/ fit on \/ extraArgs --flash-attn/)
   assert.match(startOkText, /ngl: 99 → 60；extraArgs: \[\] → --flash-attn/)
+
+  // 语义化高级参数（MoE / MTP-DFlash / cache-ram / checkpoints）在工具 schema 与输出里可读
+  assert.equal(TOOL_PARAMETERS.tune.properties.params.properties.cpuMoe.type, 'boolean')
+  assert.deepEqual(TOOL_PARAMETERS.tune.properties.params.properties.nCpuMoe.maximum, 999)
+  assert.equal(TOOL_PARAMETERS.tune.properties.params.properties.specDraftModel.type, 'string')
+  assert.deepEqual(TOOL_PARAMETERS.tune.properties.params.properties.cacheRamMiB.minimum, -1)
+  assert.equal(TOOL_PARAMETERS.tune.properties.params.properties.ctxCheckpoints.maximum, 1024)
+  const semanticText = tune.output.render({}, {
+    ok: true,
+    tool: 'local_model_tune',
+    data: {
+      dryRun: true,
+      preset: 'custom',
+      presetName: '自定义参数',
+      feasible: true,
+      model: { id: 'm1', name: 'Model 1', running: false, nativeContextLength: 65536 },
+      gpu: { name: 'Fake GPU', totalMiB: 8192, freeMiB: 8192 },
+      params: {
+        contextWindow: 16384, maxTokens: 2048, kvType: 'q8_0', flashAttention: 'on', parallel: 1, ngl: 99, fit: false, extraArgs: [],
+        cpuMoe: false, nCpuMoe: 4, moeCacheMiB: 2048, moeCacheCpuShare: 0.25,
+        specType: 'draft-dflash', specDraftModel: 'C:/draft.gguf', specDraftMax: 7, specDraftMin: 1, specDraftNgl: 0, specDraftUbatch: 256, specDraftCpuMoe: true,
+        cacheRamMiB: 4096, ctxCheckpoints: 16,
+      },
+      changes: {
+        nCpuMoe: { from: null, to: 4 },
+        moeCacheMiB: { from: null, to: 2048 },
+        specType: { from: null, to: 'draft-dflash' },
+        cacheRamMiB: { from: null, to: 4096 },
+        ctxCheckpoints: { from: null, to: 16 },
+      },
+      budget: { estimatedMiB: 3000, freeMiB: 8192, fits: true, headroomMiB: 5192 },
+    },
+  })[0].text
+  assert.match(semanticText, /nCpuMoe 4/)
+  assert.match(semanticText, /moeCache 2048 MiB\(cpuShare 0\.25\)/)
+  assert.match(semanticText, /spec draft-dflash\(C:\/draft\.gguf\) nMax 7 nMin 1 draftNgl 0 draftUbatch 256 draftCpuMoe on/)
+  assert.match(semanticText, /cacheRam 4096 MiB/)
+  assert.match(semanticText, /checkpoints 16/)
   assert.match(startOkText, /试启动成功：状态 running，PID 123，端口 18080/)
   assert.match(startOkText, /local_model_diagnose/)
 

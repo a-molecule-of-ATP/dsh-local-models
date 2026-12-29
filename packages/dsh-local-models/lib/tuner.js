@@ -51,6 +51,36 @@ export const TUNE_PATCH_KEYS = Object.freeze([
   'ngl',
   'fit',
   'extraArgs',
+  // 一等语义化高级参数：MoE 专家放置/缓存、MTP/DFlash 投机解码、主机缓存/检查点
+  'cpuMoe',
+  'nCpuMoe',
+  'moeCacheMiB',
+  'moeCacheCpuShare',
+  'specType',
+  'specDraftModel',
+  'specDraftMax',
+  'specDraftMin',
+  'specDraftNgl',
+  'specDraftUbatch',
+  'specDraftCpuMoe',
+  'cacheRamMiB',
+  'ctxCheckpoints',
+])
+
+export const TUNE_SPEC_TYPES = Object.freeze([
+  'none',
+  'draft-simple',
+  'draft-eagle3',
+  'draft-mtp',
+  'draft-dflash',
+  'draft-dspark',
+  'draft-dflash2',
+  'draft-lilicorr',
+  'ngram-simple',
+  'ngram-map-k',
+  'ngram-map-k4v',
+  'ngram-mod',
+  'ngram-cache',
 ])
 
 const MIN_CONTEXT = 4096
@@ -91,6 +121,19 @@ export function pickTuneParams(model) {
     ngl: Math.trunc(Number(model?.ngl ?? 99)),
     fit: model?.fit === true,
     extraArgs: Array.isArray(model?.extraArgs) ? [...model.extraArgs] : [],
+    cpuMoe: model?.cpuMoe === true,
+    nCpuMoe: Number.isInteger(model?.nCpuMoe) ? model.nCpuMoe : null,
+    moeCacheMiB: Number.isInteger(model?.moeCacheMiB) ? model.moeCacheMiB : null,
+    moeCacheCpuShare: Number.isFinite(Number(model?.moeCacheCpuShare)) ? Number(model.moeCacheCpuShare) : null,
+    specType: typeof model?.specType === 'string' && model.specType ? model.specType : null,
+    specDraftModel: typeof model?.specDraftModel === 'string' && model.specDraftModel ? model.specDraftModel : null,
+    specDraftMax: Number.isInteger(model?.specDraftMax) ? model.specDraftMax : null,
+    specDraftMin: Number.isInteger(model?.specDraftMin) ? model.specDraftMin : null,
+    specDraftNgl: Number.isInteger(model?.specDraftNgl) ? model.specDraftNgl : null,
+    specDraftUbatch: Number.isInteger(model?.specDraftUbatch) ? model.specDraftUbatch : null,
+    specDraftCpuMoe: model?.specDraftCpuMoe === true,
+    cacheRamMiB: Number.isInteger(model?.cacheRamMiB) ? model.cacheRamMiB : null,
+    ctxCheckpoints: Number.isInteger(model?.ctxCheckpoints) ? model.ctxCheckpoints : null,
   }
 }
 
@@ -186,6 +229,63 @@ export function normalizeTunePatch(raw) {
     if (list.length > 32) throw new Error('extraArgs 最多 32 项')
     patch.extraArgs = list
   }
+  const optionalIntPatch = (key, min, max, label, { allowNull = true } = {}) => {
+    if (raw[key] === undefined) return
+    if (raw[key] === null || raw[key] === '') {
+      if (!allowNull) throw new Error(`${label} 不能为空`)
+      patch[key] = null
+      return
+    }
+    const num = Number(raw[key])
+    if (!Number.isInteger(num) || num < min || num > max) throw new Error(`${label} 需为 ${min}–${max} 的整数`)
+    patch[key] = num
+  }
+  if (raw.cpuMoe !== undefined) {
+    if (typeof raw.cpuMoe !== 'boolean') throw new Error('cpuMoe 必须是布尔值 true / false')
+    patch.cpuMoe = raw.cpuMoe
+  }
+  optionalIntPatch('nCpuMoe', 0, 999, 'nCpuMoe')
+  optionalIntPatch('moeCacheMiB', 0, 1048576, 'moeCacheMiB')
+  if (raw.moeCacheCpuShare !== undefined) {
+    if (raw.moeCacheCpuShare === null || raw.moeCacheCpuShare === '') patch.moeCacheCpuShare = null
+    else {
+      const num = Number(raw.moeCacheCpuShare)
+      if (!Number.isFinite(num) || num < 0 || num > 1) throw new Error('moeCacheCpuShare 需为 0–1 的数字')
+      patch.moeCacheCpuShare = num
+    }
+  }
+  if (raw.specType !== undefined) {
+    if (raw.specType === null || String(raw.specType).trim() === '') patch.specType = null
+    else {
+      const parts = String(raw.specType).split(',').map((item) => item.trim()).filter(Boolean)
+      if (parts.length === 0) patch.specType = null
+      else if (parts.includes('none')) {
+        if (parts.length > 1) throw new Error('specType 为 none 时不能再与其它投机解码类型组合')
+        patch.specType = null
+      } else {
+        for (const part of parts) {
+          if (!TUNE_SPEC_TYPES.includes(part)) {
+            throw new Error(`不支持的 specType：${part}（可用：${TUNE_SPEC_TYPES.join(' / ')}）`)
+          }
+        }
+        patch.specType = [...new Set(parts)].join(',')
+      }
+    }
+  }
+  if (raw.specDraftModel !== undefined) {
+    const text = raw.specDraftModel === null ? '' : String(raw.specDraftModel).trim()
+    patch.specDraftModel = text.length > 0 ? text : null
+  }
+  optionalIntPatch('specDraftMax', 1, 64, 'specDraftMax')
+  optionalIntPatch('specDraftMin', 0, 64, 'specDraftMin')
+  optionalIntPatch('specDraftNgl', 0, 999, 'specDraftNgl')
+  optionalIntPatch('specDraftUbatch', 32, 4096, 'specDraftUbatch')
+  if (raw.specDraftCpuMoe !== undefined) {
+    if (typeof raw.specDraftCpuMoe !== 'boolean') throw new Error('specDraftCpuMoe 必须是布尔值 true / false')
+    patch.specDraftCpuMoe = raw.specDraftCpuMoe
+  }
+  optionalIntPatch('cacheRamMiB', -1, 1048576, 'cacheRamMiB')
+  optionalIntPatch('ctxCheckpoints', 0, 1024, 'ctxCheckpoints')
   return patch
 }
 

@@ -648,6 +648,12 @@
       if (p.ngl !== null && p.ngl !== undefined) parts.push('ngl ' + p.ngl)
       if (p.vision === true) parts.push('vision')
       if (Array.isArray(p.extraArgs) && p.extraArgs.length > 0) parts.push('extra ' + p.extraArgs.length + ' 项')
+      if (p.cpuMoe === true) parts.push('cpuMoe')
+      if (finiteNumber(p.nCpuMoe) !== null && finiteNumber(p.nCpuMoe) > 0) parts.push('nCpuMoe ' + finiteNumber(p.nCpuMoe))
+      if (finiteNumber(p.moeCacheMiB) !== null && finiteNumber(p.moeCacheMiB) > 0) parts.push('moeCache ' + finiteNumber(p.moeCacheMiB) + ' MiB')
+      if (p.specType) parts.push('spec ' + p.specType)
+      if (finiteNumber(p.cacheRamMiB) !== null) parts.push('cacheRam ' + finiteNumber(p.cacheRamMiB) + ' MiB')
+      if (finiteNumber(p.ctxCheckpoints) !== null) parts.push('checkpoints ' + finiteNumber(p.ctxCheckpoints))
       return parts.length > 0 ? parts.join(' · ') : '默认参数'
     }
 
@@ -762,6 +768,19 @@
         imageMinTokens: raw.imageMinTokens === undefined || raw.imageMinTokens === null ? '' : String(raw.imageMinTokens),
         imageMaxTokens: raw.imageMaxTokens === undefined || raw.imageMaxTokens === null ? '' : String(raw.imageMaxTokens),
         extraArgs: Array.isArray(raw.extraArgs) ? raw.extraArgs.join('\n') : '',
+        cpuMoe: raw.cpuMoe === true,
+        nCpuMoe: raw.nCpuMoe === undefined || raw.nCpuMoe === null ? '' : String(raw.nCpuMoe),
+        moeCacheMiB: raw.moeCacheMiB === undefined || raw.moeCacheMiB === null ? '' : String(raw.moeCacheMiB),
+        moeCacheCpuShare: raw.moeCacheCpuShare === undefined || raw.moeCacheCpuShare === null ? '' : String(raw.moeCacheCpuShare),
+        specType: asString(raw.specType),
+        specDraftModel: raw.specDraftModel === undefined || raw.specDraftModel === null ? '' : String(raw.specDraftModel),
+        specDraftMax: raw.specDraftMax === undefined || raw.specDraftMax === null ? '' : String(raw.specDraftMax),
+        specDraftMin: raw.specDraftMin === undefined || raw.specDraftMin === null ? '' : String(raw.specDraftMin),
+        specDraftNgl: raw.specDraftNgl === undefined || raw.specDraftNgl === null ? '' : String(raw.specDraftNgl),
+        specDraftUbatch: raw.specDraftUbatch === undefined || raw.specDraftUbatch === null ? '' : String(raw.specDraftUbatch),
+        specDraftCpuMoe: raw.specDraftCpuMoe === true,
+        cacheRamMiB: raw.cacheRamMiB === undefined || raw.cacheRamMiB === null ? '' : String(raw.cacheRamMiB),
+        ctxCheckpoints: raw.ctxCheckpoints === undefined || raw.ctxCheckpoints === null ? '' : String(raw.ctxCheckpoints),
       }
     }
 
@@ -814,6 +833,19 @@
         imageMinTokens: form.imageMinTokens === '' ? null : Number(form.imageMinTokens),
         imageMaxTokens: form.imageMaxTokens === '' ? null : Number(form.imageMaxTokens),
         extraArgs: splitExtraArgsText(form.extraArgs),
+        cpuMoe: form.cpuMoe === true,
+        nCpuMoe: String(form.nCpuMoe ?? '').trim() === '' ? null : Number(form.nCpuMoe),
+        moeCacheMiB: String(form.moeCacheMiB ?? '').trim() === '' ? null : Number(form.moeCacheMiB),
+        moeCacheCpuShare: String(form.moeCacheCpuShare ?? '').trim() === '' ? null : Number(form.moeCacheCpuShare),
+        specType: String(form.specType || '').trim() === '' ? null : String(form.specType).trim(),
+        specDraftModel: String(form.specDraftModel || '').trim() === '' ? null : String(form.specDraftModel).trim(),
+        specDraftMax: String(form.specDraftMax ?? '').trim() === '' ? null : Number(form.specDraftMax),
+        specDraftMin: String(form.specDraftMin ?? '').trim() === '' ? null : Number(form.specDraftMin),
+        specDraftNgl: String(form.specDraftNgl ?? '').trim() === '' ? null : Number(form.specDraftNgl),
+        specDraftUbatch: String(form.specDraftUbatch ?? '').trim() === '' ? null : Number(form.specDraftUbatch),
+        specDraftCpuMoe: form.specDraftCpuMoe === true,
+        cacheRamMiB: String(form.cacheRamMiB ?? '').trim() === '' ? null : Number(form.cacheRamMiB),
+        ctxCheckpoints: String(form.ctxCheckpoints ?? '').trim() === '' ? null : Number(form.ctxCheckpoints),
       }
     }
 

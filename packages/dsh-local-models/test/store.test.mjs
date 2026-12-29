@@ -357,3 +357,63 @@ test('validateModel：baseUrl 外部模型允许空 gguf，规范地址并保留
     assert.throws(() => validateModel({ id: 'ext', baseUrl }), /baseUrl/, baseUrl)
   }
 })
+
+test('validateModel：一等语义化高级参数（MoE / 投机解码 / cache-ram / ctx-checkpoints）', () => {
+  // 默认不写回配置，保持旧模型形状
+  const plain = validateModel({ id: 'plain', gguf: 'C:/m/plain.gguf' })
+  for (const key of ['cpuMoe', 'nCpuMoe', 'moeCacheMiB', 'moeCacheCpuShare', 'specType', 'specDraftModel', 'specDraftMax', 'specDraftMin', 'specDraftNgl', 'specDraftUbatch', 'specDraftCpuMoe', 'cacheRamMiB', 'ctxCheckpoints']) {
+    assert.equal(key in plain, false, `默认不应写入 ${key}`)
+  }
+
+  const moe = validateModel({
+    id: 'moe', gguf: 'C:/m/moe.gguf',
+    nCpuMoe: 4, moeCacheMiB: 2048, moeCacheCpuShare: 0.25,
+  })
+  assert.equal(moe.nCpuMoe, 4)
+  assert.equal(moe.moeCacheMiB, 2048)
+  assert.equal(moe.moeCacheCpuShare, 0.25)
+  assert.equal(moe.cpuMoe, undefined)
+
+  const allCpu = validateModel({ id: 'moe2', gguf: 'C:/m/moe.gguf', cpuMoe: true })
+  assert.equal(allCpu.cpuMoe, true)
+  assert.throws(() => validateModel({ id: 'moe3', gguf: 'C:/m/moe.gguf', cpuMoe: true, nCpuMoe: 2 }), /不能同时启用/)
+
+  const dflash = validateModel({
+    id: 'spec', gguf: 'C:/m/main.gguf',
+    specType: 'draft-dflash', specDraftModel: 'C:/m/dflash.gguf',
+    specDraftMax: 7, specDraftMin: 1, specDraftNgl: 0, specDraftUbatch: 256, specDraftCpuMoe: true,
+    cacheRamMiB: 4096, ctxCheckpoints: 16,
+  })
+  assert.equal(dflash.specType, 'draft-dflash')
+  assert.equal(dflash.specDraftModel, 'C:/m/dflash.gguf')
+  assert.equal(dflash.specDraftMax, 7)
+  assert.equal(dflash.specDraftMin, 1)
+  assert.equal(dflash.specDraftNgl, 0)
+  assert.equal(dflash.specDraftUbatch, 256)
+  assert.equal(dflash.specDraftCpuMoe, true)
+  assert.equal(dflash.cacheRamMiB, 4096)
+  assert.equal(dflash.ctxCheckpoints, 16)
+
+  // MTP 可不用额外草稿模型；组合类型保留并去重
+  const mtp = validateModel({ id: 'mtp', gguf: 'C:/m/main.gguf', specType: 'draft-mtp, ngram-mod,draft-mtp' })
+  assert.equal(mtp.specType, 'draft-mtp,ngram-mod')
+  assert.equal(validateModel({ id: 'none', gguf: 'C:/m/main.gguf', specType: 'none' }).specType, undefined)
+
+  // 需要草稿模型的类型缺 specDraftModel 直接拦截；非法值拦截
+  assert.throws(() => validateModel({ id: 'bad', gguf: 'C:/m/main.gguf', specType: 'draft-dflash' }), /需要配置草稿模型路径/)
+  assert.throws(() => validateModel({ id: 'bad', gguf: 'C:/m/main.gguf', specType: 'bogus' }), /不支持的 specType/)
+  assert.throws(() => validateModel({ id: 'bad', gguf: 'C:/m/main.gguf', specType: 'none,ngram-mod' }), /不能再与其它/)
+  assert.throws(() => validateModel({ id: 'bad', gguf: 'C:/m/main.gguf', moeCacheCpuShare: 0.2 }), /需要配合 moeCacheMiB/)
+  assert.throws(() => validateModel({ id: 'bad', gguf: 'C:/m/main.gguf', moeCacheCpuShare: 1.5 }), /0–1/)
+  assert.throws(() => validateModel({ id: 'bad', gguf: 'C:/m/main.gguf', nCpuMoe: -1 }), /nCpuMoe/)
+  assert.throws(() => validateModel({ id: 'bad', gguf: 'C:/m/main.gguf', specDraftMax: 2, specDraftMin: 5 }), /不能小于/)
+  assert.throws(() => validateModel({ id: 'bad', gguf: 'C:/m/main.gguf', cacheRamMiB: -2 }), /cacheRamMiB/)
+  assert.throws(() => validateModel({ id: 'bad', gguf: 'C:/m/main.gguf', ctxCheckpoints: -1 }), /ctxCheckpoints/)
+
+  // 0 / -1 / 0 是有效“关闭/不限”语义，要写回配置
+  const off = validateModel({ id: 'off', gguf: 'C:/m/main.gguf', cacheRamMiB: 0, ctxCheckpoints: 0, moeCacheMiB: 0 })
+  assert.equal(off.cacheRamMiB, 0)
+  assert.equal(off.ctxCheckpoints, 0)
+  assert.equal('moeCacheMiB' in off, false)
+  assert.equal(validateModel({ id: 'unlimited', gguf: 'C:/m/main.gguf', cacheRamMiB: -1 }).cacheRamMiB, -1)
+})

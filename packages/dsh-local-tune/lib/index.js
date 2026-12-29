@@ -19,7 +19,12 @@ export const name = 'local-tune'
 export const inject = ['tools', 'localModelsTuner']
 
 export const PRESET_IDS = ['low-vram', 'balanced', 'long-context']
-export const TUNABLE_FIELDS = ['contextWindow', 'maxTokens', 'kvType', 'flashAttention', 'parallel', 'ngl', 'fit', 'extraArgs']
+export const TUNABLE_FIELDS = [
+  'contextWindow', 'maxTokens', 'kvType', 'flashAttention', 'parallel', 'ngl', 'fit', 'extraArgs',
+  'cpuMoe', 'nCpuMoe', 'moeCacheMiB', 'moeCacheCpuShare',
+  'specType', 'specDraftModel', 'specDraftMax', 'specDraftMin', 'specDraftNgl', 'specDraftUbatch', 'specDraftCpuMoe',
+  'cacheRamMiB', 'ctxCheckpoints',
+]
 export const TOOL_NAMES = [
   'local_model_status',
   'local_model_diagnose',
@@ -70,7 +75,77 @@ const TUNE_PARAM_PROPERTIES = {
   extraArgs: {
     type: 'array',
     items: { type: 'string' },
-    description: '可选：额外启动参数数组，首项以 -- 开头，最多 32 项；会整体替换原有 extraArgs。',
+    description: '可选：额外启动参数数组，首项以 -- 开头，最多 32 项；会整体替换原有 extraArgs。语义化字段已覆盖的 MoE/MTP/DFlash/cache-ram/ctx-checkpoints 优先用对应字段。',
+  },
+  cpuMoe: {
+    type: 'boolean',
+    description: '可选：--cpu-moe，全部 MoE 专家权重放 CPU（适合显存放不下 MoE 专家时；与 nCpuMoe>0 互斥）。',
+  },
+  nCpuMoe: {
+    type: 'integer',
+    minimum: 0,
+    maximum: 999,
+    description: '可选：--n-cpu-moe N，前 N 层 MoE 专家权重放 CPU（0 关闭；与 cpuMoe 互斥）。',
+  },
+  moeCacheMiB: {
+    type: 'integer',
+    minimum: 0,
+    maximum: 1048576,
+    description: '可选：--moe-cache-mib N，为留在 CPU 的 MoE 专家设 GPU 缓存大小（MiB，0 关闭）。',
+  },
+  moeCacheCpuShare: {
+    type: 'number',
+    minimum: 0,
+    maximum: 1,
+    description: '可选：--moe-cache-cpu-share F（0–1），GPU 缓存满后未命中专家改由 CPU 计算的比例；需 moeCacheMiB>0。',
+  },
+  specType: {
+    type: 'string',
+    description: '可选：--spec-type，投机解码类型（可逗号组合）：draft-mtp / draft-dflash / draft-dspark / draft-simple / draft-eagle3 / draft-dflash2 / draft-lilicorr / ngram-simple / ngram-map-k / ngram-map-k4v / ngram-mod / ngram-cache；none 或 null 关闭。',
+  },
+  specDraftModel: {
+    type: 'string',
+    description: '可选：草稿模型 GGUF 路径（-md）。draft-simple/eagle3/dflash/dspark/dflash2/lilicorr 必填；draft-mtp 可空（用主模型内置 MTP 头）。',
+  },
+  specDraftMax: {
+    type: 'integer',
+    minimum: 1,
+    maximum: 64,
+    description: '可选：--spec-draft-n-max N，每轮最多起草 token 数（常用 2–8，DFlash 可 7–15）。',
+  },
+  specDraftMin: {
+    type: 'integer',
+    minimum: 0,
+    maximum: 64,
+    description: '可选：--spec-draft-n-min N，触发投机验证的最少草稿 token 数。',
+  },
+  specDraftNgl: {
+    type: 'integer',
+    minimum: 0,
+    maximum: 999,
+    description: '可选：--spec-draft-ngl N，草稿模型 GPU offload 层数（显存紧时调小或 0 放 CPU）。',
+  },
+  specDraftUbatch: {
+    type: 'integer',
+    minimum: 32,
+    maximum: 4096,
+    description: '可选：--spec-draft-n-ubatch N，草稿模型物理批大小；调小省显存。',
+  },
+  specDraftCpuMoe: {
+    type: 'boolean',
+    description: '可选：--spec-draft-cpu-moe，草稿模型是 MoE 时把专家权重放 CPU。',
+  },
+  cacheRamMiB: {
+    type: 'integer',
+    minimum: -1,
+    maximum: 1048576,
+    description: '可选：--cache-ram N，主机内存提示词缓存上限 MiB（-1 不限 / 0 关闭）；主机内存紧张时调小。',
+  },
+  ctxCheckpoints: {
+    type: 'integer',
+    minimum: 0,
+    maximum: 1024,
+    description: '可选：--ctx-checkpoints N，每路保留的上下文检查点数量（0 关闭）；调大占更多主机内存、前缀恢复命中更高。',
   },
 }
 
@@ -215,11 +290,11 @@ export const TOOL_OUTPUT_SCHEMA = {
 }
 
 export const TOOL_DESCRIPTIONS = {
-  status: '查看本地 GGUF 模型列表与状态：每个模型的当前参数（contextWindow / maxTokens / kvType / flashAttention / parallel / ngl / fit / extraArgs）、运行状态、原生上下文上限、实时显存与预算，以及可用预设起点。只读，不修改配置。后续用 local_model_diagnose 看诊断，用 local_model_tune 调参。',
+  status: '查看本地 GGUF 模型列表与状态：每个模型的当前参数（contextWindow / maxTokens / kvType / flashAttention / parallel / ngl / fit / extraArgs，以及 MoE 专家放置/缓存、MTP/DFlash 投机解码、cache-ram/ctx-checkpoints 等语义化高级参数）、运行状态、原生上下文上限、实时显存与预算，以及可用预设起点。只读，不修改配置。后续用 local_model_diagnose 看诊断，用 local_model_tune 调参。',
   diagnose: '诊断指定的本地模型：汇总当前参数、显存预算、实测曲线、中文诊断信号（OOM/显存分配失败日志、最近启动失败或崩溃、低速度/高 TTFT、预算超限、FA 关闭、kv=f16、parallel>1 等）、最近运行性能与请求错误、日志尾部与错误关键词行，以及可调 params 字段说明。只读；据此用 local_model_tune 选择 preset 或自定义 params，再用 local_model_logs / local_model_history 细看。',
   logs: '读取并过滤指定本地模型的 llama-server 日志尾部：支持字节数、正则过滤与最近 N 行，返回错误/警告关键词行与 OOM/显存分配失败探测结果。只读，适合排查启动失败、CUDA 错误、显存不足。',
   history: '查看本地模型的运行性能历史（可按 modelId 过滤）：每次运行的状态、停止/退出原因与错误、启动参数快照、用时、TTFT、生成速度 tokens/s、显存峰值、输入/输出 tokens 与最近请求错误，用于对比不同参数的效果。只读。',
-  tune: '按显存预算预览或应用本地模型参数：不传 preset/params 时对比三个预设；传 preset 和/或 params 且 dryRun:true 时只预览预算、改动与可行性；不设 dryRun（或 false）时保存配置并按需试启动（start:true）。params 可自定义 contextWindow（2048–1048576）、maxTokens（256–32768）、kvType（q8_0/f16）、flashAttention（on/off/auto）、parallel（1–8）、ngl（0–999）、fit（布尔）、extraArgs（字符串数组，首项 -- 开头，最多 32 项）；preset 只是起点，可被 params 覆盖。apply 会写入 ~/.dsh/local-models/config.json 并在需要时先停止运行中的模型；仅在用户要求调参或你正在按诊断结果自主调优时调用；feasible=false 会拒绝写入。',
+  tune: '按显存预算预览或应用本地模型参数：不传 preset/params 时对比三个预设；传 preset 和/或 params 且 dryRun:true 时只预览预算、改动与可行性；不设 dryRun（或 false）时保存配置并按需试启动（start:true）。params 可自定义 contextWindow（2048–1048576）、maxTokens（256–32768）、kvType（q8_0/f16）、flashAttention（on/off/auto）、parallel（1–8）、ngl（0–999）、fit（布尔）、extraArgs（字符串数组，首项 -- 开头，最多 32 项），以及语义化高级参数：MoE 专家放置/缓存（cpuMoe / nCpuMoe / moeCacheMiB / moeCacheCpuShare）、投机解码 MTP/DFlash/DSpark/ngram（specType / specDraftModel / specDraftMax / specDraftMin / specDraftNgl / specDraftUbatch / specDraftCpuMoe）、主机提示缓存（cacheRamMiB / ctxCheckpoints）；preset 只是起点，可被 params 覆盖。apply 会写入 ~/.dsh/local-models/config.json 并在需要时先停止运行中的模型；仅在用户要求调参或你正在按诊断结果自主调优时调用；feasible=false 会拒绝写入。',
 }
 
 export const TOOL_PARAMETERS = {
@@ -265,6 +340,23 @@ function paramsText(params) {
   if (params.ngl !== undefined && params.ngl !== null) text += ` / ngl ${params.ngl}`
   if (params.fit !== undefined && params.fit !== null) text += ` / fit ${params.fit ? 'on' : 'off'}`
   if (Array.isArray(params.extraArgs) && params.extraArgs.length > 0) text += ` / extraArgs ${params.extraArgs.join(' ')}`
+  if (params.cpuMoe === true) text += ' / cpuMoe on'
+  if (Number.isInteger(params.nCpuMoe) && params.nCpuMoe > 0) text += ` / nCpuMoe ${params.nCpuMoe}`
+  if (Number.isInteger(params.moeCacheMiB) && params.moeCacheMiB > 0) {
+    text += ` / moeCache ${params.moeCacheMiB} MiB`
+    if (Number.isFinite(Number(params.moeCacheCpuShare)) && Number(params.moeCacheCpuShare) > 0) text += `(cpuShare ${params.moeCacheCpuShare})`
+  }
+  if (params.specType) {
+    text += ` / spec ${params.specType}`
+    if (params.specDraftModel) text += `(${params.specDraftModel})`
+    if (Number.isInteger(params.specDraftMax)) text += ` nMax ${params.specDraftMax}`
+    if (Number.isInteger(params.specDraftMin) && params.specDraftMin > 0) text += ` nMin ${params.specDraftMin}`
+    if (Number.isInteger(params.specDraftNgl)) text += ` draftNgl ${params.specDraftNgl}`
+    if (Number.isInteger(params.specDraftUbatch)) text += ` draftUbatch ${params.specDraftUbatch}`
+    if (params.specDraftCpuMoe === true) text += ' draftCpuMoe on'
+  }
+  if (Number.isInteger(params.cacheRamMiB)) text += ` / cacheRam ${params.cacheRamMiB} MiB`
+  if (Number.isInteger(params.ctxCheckpoints)) text += ` / checkpoints ${params.ctxCheckpoints}`
   return text
 }
 

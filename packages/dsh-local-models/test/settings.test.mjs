@@ -100,3 +100,43 @@ test('buildLaunchArgs：--fit 开启时省略 -ngl；auto FA 时不传 -fa', () 
   assert.ok(!args.includes('-ngl'))
   assert.ok(!args.includes('-fa'))
 })
+
+test('buildLaunchArgs：一等语义化高级参数转成 llama-server 参数（MoE / MTP-DFlash / cache-ram / checkpoints）', () => {
+  const moe = buildLaunchArgs(validateModel(model({ nCpuMoe: 4, moeCacheMiB: 2048, moeCacheCpuShare: 0.25 })), 18083)
+  assert.equal(moe[moe.indexOf('--n-cpu-moe') + 1], '4')
+  assert.equal(moe[moe.indexOf('--moe-cache-mib') + 1], '2048')
+  assert.equal(moe[moe.indexOf('--moe-cache-cpu-share') + 1], '0.25')
+  assert.ok(!moe.includes('--cpu-moe'))
+
+  const allCpu = buildLaunchArgs(validateModel(model({ cpuMoe: true })), 18084)
+  assert.ok(allCpu.includes('--cpu-moe'))
+  assert.ok(!allCpu.includes('--n-cpu-moe'))
+
+  const dflash = buildLaunchArgs(validateModel(model({
+    specType: 'draft-dflash',
+    specDraftModel: 'C:/models/dflash.gguf',
+    specDraftMax: 7,
+    specDraftMin: 1,
+    specDraftNgl: 0,
+    specDraftUbatch: 256,
+    specDraftCpuMoe: true,
+    cacheRamMiB: 4096,
+    ctxCheckpoints: 16,
+  })), 18085)
+  assert.equal(dflash[dflash.indexOf('--spec-type') + 1], 'draft-dflash')
+  assert.deepEqual(dflash.slice(dflash.indexOf('-md'), dflash.indexOf('-md') + 2), ['-md', 'C:/models/dflash.gguf'])
+  assert.equal(dflash[dflash.indexOf('--spec-draft-n-max') + 1], '7')
+  assert.equal(dflash[dflash.indexOf('--spec-draft-n-min') + 1], '1')
+  assert.equal(dflash[dflash.indexOf('--spec-draft-ngl') + 1], '0')
+  assert.equal(dflash[dflash.indexOf('--spec-draft-n-ubatch') + 1], '256')
+  assert.ok(dflash.includes('--spec-draft-cpu-moe'))
+  assert.equal(dflash[dflash.indexOf('--cache-ram') + 1], '4096')
+  assert.equal(dflash[dflash.indexOf('--ctx-checkpoints') + 1], '16')
+
+  // MTP 可以不带外部草稿模型；显式 0/-1 关闭/不限也要传
+  const mtp = buildLaunchArgs(validateModel(model({ specType: 'draft-mtp', specDraftMax: 2, cacheRamMiB: 0, ctxCheckpoints: 0 })), 18086)
+  assert.equal(mtp[mtp.indexOf('--spec-type') + 1], 'draft-mtp')
+  assert.ok(!mtp.includes('-md'))
+  assert.equal(mtp[mtp.indexOf('--cache-ram') + 1], '0')
+  assert.equal(mtp[mtp.indexOf('--ctx-checkpoints') + 1], '0')
+})

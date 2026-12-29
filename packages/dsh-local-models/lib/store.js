@@ -25,6 +25,28 @@ export {
 
 export const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 export const THINKING_MODES = new Set(['toggle', 'always', 'none'])
+export const SPEC_TYPES = Object.freeze([
+  'draft-simple',
+  'draft-eagle3',
+  'draft-mtp',
+  'draft-dflash',
+  'draft-dspark',
+  'draft-dflash2',
+  'draft-lilicorr',
+  'ngram-simple',
+  'ngram-map-k',
+  'ngram-map-k4v',
+  'ngram-mod',
+  'ngram-cache',
+])
+const SPEC_DRAFT_MODEL_REQUIRED = new Set([
+  'draft-simple',
+  'draft-eagle3',
+  'draft-dflash',
+  'draft-dspark',
+  'draft-dflash2',
+  'draft-lilicorr',
+])
 
 /** 外部进程模型：配置了 OpenAI 兼容服务根地址（baseUrl）的模型，不由本插件托管进程。 */
 export function isExternalModel(model) {
@@ -149,6 +171,80 @@ export function validateModel(input) {
     }
     if (extraArgs.length > 32) throw new Error('extraArgs 最多 32 项')
   }
+
+  // ---- 一等语义化 llama.cpp 参数（不再让用户手写裸 extraArgs）----
+  // MoE 专家放置 / 缓存：--cpu-moe / --n-cpu-moe / --moe-cache-mib / --moe-cache-cpu-share
+  const cpuMoe = input.cpuMoe === undefined ? false : Boolean(input.cpuMoe)
+  const nCpuMoe = optionalInt(input.nCpuMoe, 0, 999, 'nCpuMoe')
+  if (cpuMoe && nCpuMoe !== null && nCpuMoe > 0) {
+    throw new Error('cpuMoe（全部 MoE 专家放 CPU）与 nCpuMoe 不能同时启用')
+  }
+  const moeCacheMiB = optionalInt(input.moeCacheMiB, 0, 1048576, 'moeCacheMiB')
+  let moeCacheCpuShare = null
+  if (input.moeCacheCpuShare !== undefined && input.moeCacheCpuShare !== null && input.moeCacheCpuShare !== '') {
+    const num = Number(input.moeCacheCpuShare)
+    if (!Number.isFinite(num)) throw new Error('moeCacheCpuShare 必须是 0–1 的数字')
+    if (num < 0 || num > 1) throw new Error('moeCacheCpuShare 需在 0–1 之间')
+    moeCacheCpuShare = num
+  }
+  if (moeCacheCpuShare !== null && moeCacheCpuShare > 0 && (moeCacheMiB === null || moeCacheMiB <= 0)) {
+    throw new Error('moeCacheCpuShare 需要配合 moeCacheMiB > 0 使用')
+  }
+
+  // 投机解码：--spec-type / -md / --spec-draft-n-max / --spec-draft-n-min / --spec-draft-ngl / --spec-draft-n-ubatch / --spec-draft-cpu-moe
+  let specType = null
+  if (input.specType !== undefined && input.specType !== null && String(input.specType).trim() !== '') {
+    const parts = String(input.specType).split(',').map((item) => item.trim()).filter(Boolean)
+    if (parts.length === 0) specType = null
+    else if (parts.includes('none')) {
+      if (parts.length > 1) throw new Error('specType 为 none 时不能再与其它投机解码类型组合')
+      specType = null
+    } else {
+      for (const part of parts) {
+        if (!SPEC_TYPES.includes(part)) {
+          throw new Error(`不支持的 specType：${part}（可用：none / ${SPEC_TYPES.join(' / ')}）`)
+        }
+      }
+      specType = [...new Set(parts)].join(',')
+    }
+  }
+  const specDraftModelRaw = String(input.specDraftModel ?? '').trim()
+  const specDraftModel = specDraftModelRaw.length > 0 ? specDraftModelRaw : null
+  if (specType) {
+    const types = specType.split(',')
+    if (types.some((type) => SPEC_DRAFT_MODEL_REQUIRED.has(type)) && !specDraftModel) {
+      throw new Error(`投机解码类型 ${specType} 需要配置草稿模型路径（specDraftModel / -md）`)
+    }
+  }
+  const specDraftMax = optionalInt(input.specDraftMax, 1, 64, 'specDraftMax')
+  const specDraftMin = optionalInt(input.specDraftMin, 0, 64, 'specDraftMin')
+  if (specDraftMax !== null && specDraftMin !== null && specDraftMax < specDraftMin) {
+    throw new Error('specDraftMax 不能小于 specDraftMin')
+  }
+  const specDraftNgl = optionalInt(input.specDraftNgl, 0, 999, 'specDraftNgl')
+  const specDraftUbatch = optionalInt(input.specDraftUbatch, 32, 4096, 'specDraftUbatch')
+  const specDraftCpuMoe = input.specDraftCpuMoe === true
+
+  // 主机内存提示缓存：--cache-ram（MiB，-1 不限 / 0 关闭）/ --ctx-checkpoints（每路检查点数量，0 关闭）
+  const cacheRamMiB = optionalInt(input.cacheRamMiB, -1, 1048576, 'cacheRamMiB')
+  const ctxCheckpoints = optionalInt(input.ctxCheckpoints, 0, 1024, 'ctxCheckpoints')
+
+  // 只把非默认/显式配置的语义字段写回配置，保持旧 config 形状与已有测试/迁移稳定。
+  const advanced = {}
+  if (cpuMoe) advanced.cpuMoe = true
+  if (nCpuMoe !== null && nCpuMoe > 0) advanced.nCpuMoe = nCpuMoe
+  if (moeCacheMiB !== null && moeCacheMiB > 0) advanced.moeCacheMiB = moeCacheMiB
+  if (moeCacheCpuShare !== null && moeCacheCpuShare > 0) advanced.moeCacheCpuShare = moeCacheCpuShare
+  if (specType) advanced.specType = specType
+  if (specDraftModel) advanced.specDraftModel = specDraftModel
+  if (specDraftMax !== null) advanced.specDraftMax = specDraftMax
+  if (specDraftMin !== null && specDraftMin > 0) advanced.specDraftMin = specDraftMin
+  if (specDraftNgl !== null) advanced.specDraftNgl = specDraftNgl
+  if (specDraftUbatch !== null) advanced.specDraftUbatch = specDraftUbatch
+  if (specDraftCpuMoe) advanced.specDraftCpuMoe = true
+  if (cacheRamMiB !== null) advanced.cacheRamMiB = cacheRamMiB
+  if (ctxCheckpoints !== null) advanced.ctxCheckpoints = ctxCheckpoints
+
   return {
     id,
     name,
@@ -168,6 +264,7 @@ export function validateModel(input) {
     imageMinTokens,
     imageMaxTokens,
     extraArgs,
+    ...advanced,
   }
 }
 

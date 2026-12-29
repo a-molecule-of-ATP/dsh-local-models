@@ -5,7 +5,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 5 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，覆盖诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 33/33 测试文件（354 例）通过。**
+> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 5 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，覆盖诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 33/33 测试文件（357 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）。
 
@@ -120,7 +120,7 @@ dsh-local-models/
   按时间倒序展示最近 50 条（磁盘最多保留 200 条），并按参数组合分组对比平均速度、平均 TTFT、显存峰值与最近运行。落盘 `<stateDir>/run-history.json`（临时文件 + 原子替换，损坏文件容错为空）。
 - **Agent 工具（独立包 `dsh-local-tune`）**：按用途拆成 5 个专注工具，避免单工具堆多个 action：
   - `local_model_status`（状态总览）、`local_model_diagnose`（诊断信号 + 最近运行 + 日志尾部）、`local_model_logs`（读取/过滤日志尾部并探测 OOM）、`local_model_history`（运行性能历史）、`local_model_tune`（不传 `preset`/`params` 时对比三个预设；传 `preset` 和/或 `params` + `dryRun:true` 只预览；正式调用保存配置并按需 `start:true` 试启动，失败返回 `startError` 与启动日志尾部且保留已保存配置，便于再诊断调参）。
-  - `params` 可调 `contextWindow`（2048–1048576）、`maxTokens`（256–32768）、`kvType`（`q8_0`/`f16`）、`flashAttention`（`on`/`off`/`auto`）、`parallel`（1–8）、`ngl`（0–999）、`fit`（boolean）、`extraArgs`（`--` 开头的字符串数组，≤32 项）；可同时传 `preset` + `params`（`params` 覆盖预设）。
+  - `params` 可调 `contextWindow`（2048–1048576）、`maxTokens`（256–32768）、`kvType`（`q8_0`/`f16`）、`flashAttention`（`on`/`off`/`auto`）、`parallel`（1–8）、`ngl`（0–999）、`fit`（boolean）、`extraArgs`（`--` 开头的字符串数组，≤32 项），以及一等语义化高级参数：MoE 专家放置/缓存（`cpuMoe` / `nCpuMoe` / `moeCacheMiB` / `moeCacheCpuShare`）、投机解码 MTP/DFlash/DSpark/ngram（`specType` / `specDraftModel` / `specDraftMax` / `specDraftMin` / `specDraftNgl` / `specDraftUbatch` / `specDraftCpuMoe`）、主机提示缓存（`cacheRamMiB` / `ctxCheckpoints`）；可同时传 `preset` + `params`（`params` 覆盖预设）。
   - 预设——`low-vram` 省显存（`kv q8_0` + FA on + parallel 1，上下文≤8K、输出≤2048）、`balanced` 均衡（同基础参数，上下文≤32K、输出≤4096）、`long-context` 长上下文优先（同基础参数，上下文取可容纳最大档、原生未知时最多 262144，输出≤4096），保留 `ngl` / `fit` / `extraArgs` / `thinking` / `vision` / `mmproj`。
   - 预算复用实时 GPU 探测 + 实测校准 + 实测曲线；目标模型运行中时按“停止后回收自身占用”的口径估算空闲。`dsh-local-models` 通过 `ctx.provide('localModelsTuner', { list, diagnose, logs, history, preview, apply })` 暴露服务，`dsh-local-tune` 注入该服务后注册工具（本地模型未启用或服务方法不全时不会注册）。详见 [`packages/dsh-local-tune/README.md`](packages/dsh-local-tune/README.md)。
 - **启动 / 停止**：每个模型用随机空闲端口在 `127.0.0.1` 拉起 `llama-server`，带 `-m`、`-c`（上下文）、

@@ -85,6 +85,24 @@
         }
         update('mmproj', picked)
       }
+      const specBaseOptions = [
+        ['', '关闭'],
+        ['draft-mtp', 'draft-mtp（主模型内置 MTP 头）'],
+        ['draft-dflash', 'draft-dflash（DFlash 块扩散草稿）'],
+        ['draft-dspark', 'draft-dspark（DFlash + Markov 头）'],
+        ['draft-simple', 'draft-simple（普通草稿模型）'],
+        ['draft-eagle3', 'draft-eagle3（EAGLE-3 草稿）'],
+        ['draft-dflash2', 'draft-dflash2'],
+        ['draft-lilicorr', 'draft-lilicorr'],
+        ['ngram-mod', 'ngram-mod（无需草稿模型）'],
+        ['ngram-simple', 'ngram-simple（无需草稿模型）'],
+        ['ngram-map-k', 'ngram-map-k'],
+        ['ngram-map-k4v', 'ngram-map-k4v'],
+        ['ngram-cache', 'ngram-cache'],
+      ]
+      const specOptions = form.specType && !specBaseOptions.some((item) => item[0] === form.specType)
+        ? [...specBaseOptions, [form.specType, form.specType]]
+        : specBaseOptions
       const saveLabel = busyAny
         ? '保存中…'
         : running
@@ -152,6 +170,25 @@
               : null,
             form.vision && !mmprojPath ? h('div', { className: 'dsh-lm-warn-text' }, '视觉模型缺少 mmproj：请先选择文件，或取消勾选视觉模型。') : null,
           ),
+          field('MoE 放 CPU 层数 --n-cpu-moe（0=关闭）', prefix + 'nCpuMoe', numberInput('nCpuMoe', 0, 999, 1, form.cpuMoe, '前 N 层 MoE 专家权重放 CPU；与「全部 MoE 放 CPU」互斥', '0'), '前 N 层 MoE 专家权重放 CPU；0=关闭；与全部放 CPU 互斥'),
+          field('MoE GPU 专家缓存 --moe-cache-mib（MiB）', prefix + 'moeCacheMiB', numberInput('moeCacheMiB', 0, 1048576, 256, false, '为留在 CPU 的 MoE 专家设 GPU 缓存大小（MiB），0=关闭', '0'), '为留在 CPU 的 MoE 专家设 GPU 缓存大小（MiB），0=关闭'),
+          field('MoE 缓存未命中 CPU 计算比例 --moe-cache-cpu-share（0–1）', prefix + 'moeCacheCpuShare', numberInput('moeCacheCpuShare', 0, 1, 0.05, false, 'GPU 缓存满后未命中专家改由 CPU 计算的比例（0–1）；需先设 moeCacheMiB>0', '0'), 'GPU 缓存满后未命中专家改由 CPU 计算的比例（0–1）；需 moeCacheMiB>0'),
+          h('div', { key: prefix + 'cpuMoe', className: 'dsh-lm-field', title: '--cpu-moe：全部 MoE 专家权重放 CPU；与 nCpuMoe>0 互斥' },
+            h('span', { className: 'dsh-lm-muted' }, 'MoE 专家放置'),
+            checkbox('cpuMoe', '全部 MoE 放 CPU --cpu-moe'),
+          ),
+          fieldSelect('投机解码 --spec-type', prefix + 'specType', selectInput('specType', specOptions), 'MTP / DFlash / DSpark / 普通草稿 / n-gram；需匹配模型或草稿文件'),
+          field('草稿模型路径 -md（DFlash/EAGLE3/simple 必填）', prefix + 'specDraftModel', textInput('specDraftModel'), 'draft-simple/eagle3/dflash/dspark/dflash2/lilicorr 必填；draft-mtp 可空（用主模型内置 MTP 头）'),
+          field('每轮最多草稿 tokens --spec-draft-n-max', prefix + 'specDraftMax', numberInput('specDraftMax', 1, 64, 1, false, '1–64，常用 2–8；DFlash 可 7–15', '3'), '1–64，常用 2–8；DFlash 可 7–15'),
+          field('最少草稿 tokens --spec-draft-n-min', prefix + 'specDraftMin', numberInput('specDraftMin', 0, 64, 1, false, '0–64，默认 0', '0'), '0–64，默认 0'),
+          field('草稿模型 GPU 层数 --spec-draft-ngl', prefix + 'specDraftNgl', numberInput('specDraftNgl', 0, 999, 1, false, '0–999；0=草稿模型放 CPU，显存紧时省显存', '0'), '0–999；0=草稿模型放 CPU'),
+          field('草稿物理批大小 --spec-draft-n-ubatch', prefix + 'specDraftUbatch', numberInput('specDraftUbatch', 32, 4096, 32, false, '32–4096，调小省显存', '512'), '32–4096，调小省显存'),
+          h('div', { key: prefix + 'specDraftCpuMoe', className: 'dsh-lm-field', title: '--spec-draft-cpu-moe：草稿模型是 MoE 时把专家权重放 CPU' },
+            h('span', { className: 'dsh-lm-muted' }, '草稿 MoE 放置'),
+            checkbox('specDraftCpuMoe', '草稿 MoE 放 CPU --spec-draft-cpu-moe'),
+          ),
+          field('主机提示缓存 --cache-ram（MiB，-1 不限 / 0 关闭）', prefix + 'cacheRamMiB', numberInput('cacheRamMiB', -1, 1048576, 256, false, '-1=不限 / 0=关闭；默认不传用 llama-server 默认 8192 MiB；主机内存紧张时调小', ''), '-1=不限 / 0=关闭；留空用 llama-server 默认 8192 MiB'),
+          field('每路上下文检查点 --ctx-checkpoints（0 关闭）', prefix + 'ctxCheckpoints', numberInput('ctxCheckpoints', 0, 1024, 1, false, '每路保留的上下文检查点数量；越大占更多主机内存、前缀恢复命中更高', ''), '每路保留的上下文检查点数量；0=关闭；留空用默认'),
           h(
             'label',
             { key: prefix + 'extraArgs', className: 'dsh-lm-field wide' },

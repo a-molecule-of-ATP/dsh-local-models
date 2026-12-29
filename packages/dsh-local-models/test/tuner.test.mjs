@@ -379,7 +379,22 @@ test('resolveTunePlan：自定义 params 补丁（非预设）、与 preset 叠�
   assert.equal(custom.preset, 'custom')
   assert.equal(custom.presetName, '自定义参数')
   assert.equal(custom.feasible, true)
-  assert.deepEqual(custom.params, patch)
+  assert.deepEqual(custom.params, {
+    ...patch,
+    cpuMoe: false,
+    nCpuMoe: null,
+    moeCacheMiB: null,
+    moeCacheCpuShare: null,
+    specType: null,
+    specDraftModel: null,
+    specDraftMax: null,
+    specDraftMin: null,
+    specDraftNgl: null,
+    specDraftUbatch: null,
+    specDraftCpuMoe: false,
+    cacheRamMiB: null,
+    ctxCheckpoints: null,
+  })
   assert.equal(custom.recommendedContextWindow, 16384)
   assert.equal(custom.changes.ngl.from, 99)
   assert.equal(custom.changes.ngl.to, 60)
@@ -600,4 +615,62 @@ test('manager tuneDiagnose / tuneLogs / tuneHistory：日志、运行历史与�
   } finally {
     env.cleanup()
   }
+})
+
+test('resolveTunePlan：语义化高级参数（MoE / MTP-DFlash / cache-ram / checkpoints）可调、可清空并校验范围', () => {
+  const model = fakeModel()
+  const evaluate = makeFakeEvaluate({ freeMiB: 8000, fixedMiB: 2000, kvMiBPer1K: 100 })
+  const patch = {
+    nCpuMoe: 4,
+    moeCacheMiB: 2048,
+    moeCacheCpuShare: 0.25,
+    specType: 'draft-dflash',
+    specDraftModel: 'C:/models/dflash.gguf',
+    specDraftMax: 7,
+    specDraftMin: 1,
+    specDraftNgl: 0,
+    specDraftUbatch: 256,
+    specDraftCpuMoe: true,
+    cacheRamMiB: -1,
+    ctxCheckpoints: 0,
+  }
+  const plan = tuner.resolveTunePlan({ model, patch, nativeContextLength: 262144, evaluate })
+  assert.equal(plan.feasible, true)
+  assert.equal(plan.params.nCpuMoe, 4)
+  assert.equal(plan.params.moeCacheMiB, 2048)
+  assert.equal(plan.params.moeCacheCpuShare, 0.25)
+  assert.equal(plan.params.specType, 'draft-dflash')
+  assert.equal(plan.params.specDraftModel, 'C:/models/dflash.gguf')
+  assert.equal(plan.params.specDraftMax, 7)
+  assert.equal(plan.params.specDraftMin, 1)
+  assert.equal(plan.params.specDraftNgl, 0)
+  assert.equal(plan.params.specDraftUbatch, 256)
+  assert.equal(plan.params.specDraftCpuMoe, true)
+  assert.equal(plan.params.cacheRamMiB, -1)
+  assert.equal(plan.params.ctxCheckpoints, 0)
+  assert.equal(plan.changes.nCpuMoe.from, null)
+  assert.equal(plan.changes.nCpuMoe.to, 4)
+  assert.equal(plan.changes.specType.to, 'draft-dflash')
+
+  // 清空：0 / null / none 都归一为关闭
+  const active = { ...model, nCpuMoe: 4, cpuMoe: false, specType: 'draft-mtp', specDraftMax: 3, cacheRamMiB: 4096, ctxCheckpoints: 8 }
+  const cleared = tuner.resolveTunePlan({
+    model: active,
+    patch: { nCpuMoe: 0, specType: 'none', specDraftMax: null, cacheRamMiB: 0, ctxCheckpoints: null },
+    evaluate,
+  })
+  assert.equal(cleared.params.nCpuMoe, 0)
+  assert.equal(cleared.params.specType, null)
+  assert.equal(cleared.params.specDraftMax, null)
+  assert.equal(cleared.params.cacheRamMiB, 0)
+  assert.equal(cleared.params.ctxCheckpoints, null)
+
+  // 组合投机类型保留并去重；非法值拒绝
+  const combo = tuner.resolveTunePlan({ model, patch: { specType: 'draft-mtp, ngram-mod' }, evaluate })
+  assert.equal(combo.params.specType, 'draft-mtp,ngram-mod')
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { nCpuMoe: 1000 }, evaluate }), /nCpuMoe 需为 0–999/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { moeCacheCpuShare: 2 }, evaluate }), /0–1/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { specType: 'bogus' }, evaluate }), /不支持的 specType/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { specDraftUbatch: 16 }, evaluate }), /specDraftUbatch 需为 32–4096/)
+  assert.throws(() => tuner.resolveTunePlan({ model, patch: { cpuMoe: 'yes' }, evaluate }), /cpuMoe 必须是布尔值/)
 })
