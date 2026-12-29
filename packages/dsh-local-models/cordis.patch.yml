@@ -1,7 +1,8 @@
-# dsh-local-models bundle layer: 一个包内提供两个可独立启停的组件。
+# dsh-local-models bundle layer: 一个包内提供三个可独立启停的组件。
 # - local-models（dsh-local-models）：运行时、引擎/模型库与面板；
-# - local-profile（dsh-local-models/profile）：精简层，按模型裁剪工具/说明段并采集 catalog.json。
-# 组行（cordis:group）把两个子组件聚合为同一插件卡下的「包含的组件」，子行 id 与原两个独立插件时保持一致。
+# - local-profile（dsh-local-models/profile）：精简层，按模型裁剪工具/说明段并采集 catalog.json；
+# - local-tune（dsh-local-models/tune）：调优工具包，向 Agent 注册 7 个本地模型状态/诊断/日志/历史/调参/搜索/评测工具。
+# 组行（cordis:group）把三个子组件聚合为同一插件卡下的「包含的组件」，子行 id 与原独立插件时保持一致。
 - insert:
     - id: local-models-bundle
       name: cordis:group
@@ -12,3 +13,6 @@
         - id: local-profile
           name: dsh-local-models/profile
           inject: [tools, systemPrompt, agents]
+        - id: local-tune
+          name: dsh-local-models/tune
+          inject: [tools, localModelsTuner]

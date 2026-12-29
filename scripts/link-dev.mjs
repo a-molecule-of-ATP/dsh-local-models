@@ -33,8 +33,8 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
 
-/** 需要登记到 profile dependencies 的插件包（本地模型与精简层已合并为一个包、两个组件；local-tune 为独立工具包）。 */
-const PLUGIN_PACKAGES = ['dsh-local-models', 'dsh-local-tune']
+/** 需要登记到 profile dependencies 的插件包（运行时 + 精简层 + 调优工具已合并为一个包、三个组件）。 */
+const PLUGIN_PACKAGES = ['dsh-local-models']
 
 function defaultProfileDir() {
   const dshHome = String(process.env.DSH_HOME ?? '').trim() || path.join(os.homedir(), '.dsh')
@@ -50,8 +50,8 @@ function usage() {
   return [
     '用法：node scripts/link-dev.mjs [--apply | --dry-run] [--profile <dir>]',
     '',
-    '把本仓库的 dsh-local-models（含 local-models / local-profile 两个组件）以 link: 形式登记到 DSH 桌面 profile 的',
-    'package.json（只改 dependencies 两条与 dsh.profile.bundles 激活列表，其余字段不动）。默认 dry-run，不写任何文件。',
+    '把本仓库的 dsh-local-models（含 local-models / local-profile / local-tune 三个组件）以 link: 形式登记到 DSH 桌面 profile 的',
+    'package.json（只改 dependencies 一条与 dsh.profile.bundles 激活列表，其余字段不动）。默认 dry-run，不写任何文件。',
     '',
     '选项：',
     `  --profile <dir>   profile 目录（或其中的 package.json）；默认 ${defaultProfileDir()}`,

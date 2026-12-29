@@ -1,5 +1,0 @@
-# dsh-local-tune bundle layer: 向 Agent 注册本地模型状态/诊断/日志/历史/调参 5 个工具。
-# 依赖 dsh-local-models 提供的 localModelsTuner Cordis 服务；未启用本地模型插件时不会激活。
-- insert:
-    - id: local-tune
-      name: dsh-local-tune

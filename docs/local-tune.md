@@ -1,4 +1,4 @@
-# dsh-local-tune
+# 本地模型调优工具（local-tune 组件）
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../../LICENSE)
 
@@ -8,7 +8,7 @@
 
 - 需要同时启用同仓库的 `dsh-local-models` 包（其运行时组件通过 `ctx.provide('localModelsTuner', { list, diagnose, logs, history, preview, apply })` 提供服务）。
 - `lib/index.js` 声明 `inject = ['tools', 'localModelsTuner']`：本地模型插件未启用/未安装、或服务方法不全时本插件不会注册悬空工具。
-- 开发期在仓库根执行 `node scripts/link-dev.mjs --apply` 会把 `dsh-local-models` 与 `dsh-local-tune` 一起以 `link:` 登记到 DSH 桌面 profile，随后在 profile 目录执行 `pnpm install` 并重启 DSH。
+- 开发期在仓库根执行 `node scripts/link-dev.mjs --apply` 会把 `dsh-local-models`（含 `local-tune` 组件）以 `link:` 登记到 DSH 桌面 profile，随后在 profile 目录执行 `pnpm install` 并重启 DSH。
 
 ## 5 个工具
 
@@ -112,7 +112,7 @@ Agent 可只传自己判断需要改的字段（会校验类型与范围，未�
 ## 测试
 
 ```bash
-node packages/dsh-local-tune/test/verify.mjs
+node packages/dsh-local-models/test/verify.mjs tune
 # 或在仓库根一次跑完两个包
 npm run verify
 ```

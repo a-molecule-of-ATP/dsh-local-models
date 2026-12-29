@@ -4,8 +4,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import * as plugin from '../lib/index.js'
-import { createManager } from '../../dsh-local-models/lib/manager.js'
+import * as plugin from '../lib/tune/index.js'
+import { createManager } from '../lib/manager.js'
 
 function u32(value) {
   const buffer = Buffer.alloc(4)

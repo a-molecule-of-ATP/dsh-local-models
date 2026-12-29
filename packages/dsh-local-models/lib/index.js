@@ -203,7 +203,7 @@ export function apply(ctx, config) {
     throw error
   }
 
-    // 参数预设/一键调优服务：供独立插件包 dsh-local-tune 的 agent 工具注入调用。
+    // 参数预设/一键调优服务：供同包 local-tune 组件的 agent 工具注入调用。
   // 使用 ctx.provide 注册为 Cordis 服务，dsh-local-models 停用/卸载时自动回收。
   let releaseTunerService = null
   try {

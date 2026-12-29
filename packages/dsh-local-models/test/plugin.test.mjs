@@ -46,7 +46,7 @@ test('apply：在 stub host 上注册 local-native adapter 与 7 条 bridge 路�
     plugin.apply(host.ctx, { enginePath: '', idleMinutes: 10, autoStartOnRequest: true, models: [model] })
 
     assert.deepEqual(registered.providers, ['local-native'], '应注册 provider local-native')
-    assert.equal(typeof host.provides.localModelsTuner?.list, 'function', '应提供 localModelsTuner 服务给 dsh-local-tune')
+    assert.equal(typeof host.provides.localModelsTuner?.list, 'function', '应提供 localModelsTuner 服务给 local-tune 组件')
     assert.equal(typeof host.provides.localModelsTuner?.diagnose, 'function')
     assert.equal(typeof host.provides.localModelsTuner?.logs, 'function')
     assert.equal(typeof host.provides.localModelsTuner?.history, 'function')

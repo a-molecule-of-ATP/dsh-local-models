@@ -5,14 +5,14 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 7 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune` / `local_model_search` / `local_model_eval`），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 38/38 测试文件（373 例）通过。**
+> **当前状态（2026-12-30）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）、`local-profile`（精简层）与 `local-tune`（调优工具）三个可独立启停的组件；原独立包 `dsh-local-profile` 与 `dsh-local-tune` 均已并入本包并删除。`local-tune` 提供 7 个按用途拆分的 Agent 工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune` / `local_model_search` / `local_model_eval`），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 38/38 测试文件（375 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）；
 > 全部文档的职责边界、阅读顺序与同步约定见 [`docs/README.md`](docs/README.md)（文档索引）。
 
 **目录**
 
-- [单包双组件](#单包双组件)
+- [单包三组件](#单包三组件)
 - [仓库结构](#仓库结构)
 - [当前能力](#当前能力)
 - [安装 / 开发步骤](#安装--开发步骤)
@@ -22,29 +22,30 @@
 - [许可证](#许可证)
 - [文档索引](docs/README.md)
 
-## 单包双组件
+## 单包三组件
 
-`dsh-local-models` 一个 npm 包通过 `cordis.patch.yml` 的 `cordis:group` 行提供两个组件（插件卡「包含的组件」显示 2 项，可各自启停）：
+`dsh-local-models` 一个 npm 包通过 `cordis.patch.yml` 的 `cordis:group` 行提供三个组件（插件卡「包含的组件」显示 3 项，可各自启停）：
 
 | 组件 | 行 id | 模块入口 | 作用 |
 |---|---|---|---|
 | 运行时 | `local-models` | `dsh-local-models`（`lib/index.js`） | 注册 `llm` 适配器 `local-native`、`llama-server` 进程管理、模型库配置、HTTP bridge，以及插件页的「本地模型」标签页 |
 | 精简层 | `local-profile` | `dsh-local-models/profile`（`lib/profile/index.js`） | 按模型裁剪本地模型的工具集与系统提示词说明段、屏蔽 `skill-catalog` 与工作区指令注入、采集 `catalog.json` |
+| 调优工具 | `local-tune` | `dsh-local-models/tune`（`lib/tune/index.js`） | 通过 `inject: ['tools', 'localModelsTuner']` 注入本包提供的 Cordis 服务，按用途注册 7 个 Agent 工具 |
 
-> 2026-12-28 起原先独立的 `dsh-local-profile` 包已并入本包（`exports["./profile"]` 子路径入口）；`dsh-local-profile` 不再单独安装。
+> 2026-12-28 起原先独立的 `dsh-local-profile` 包并入本包（`exports["./profile"]` 子路径入口）；2026-12-30 起原先独立的 `dsh-local-tune` 包并入本包（`exports["./tune"]` 子路径入口）。两个旧包均不再单独安装。
 
-**配套 Agent 工具包 `dsh-local-tune`**：独立 npm 包（`packages/dsh-local-tune/`，bundle 组件行 `local-tune`），
-通过 `inject: ['tools', 'localModelsTuner']` 注入本包提供的 Cordis 服务并按用途注册 5 个 Agent 工具：
-`local_model_status`（模型/参数/预算总览）、`local_model_diagnose`（诊断信号/最近运行/日志尾部）、`local_model_logs`（过滤日志与 OOM 探测）、`local_model_history`（运行性能历史）、`local_model_tune`（预设对比、自定义 `params` 预览/应用与 `start:true` 试启动）；预设 `low-vram` / `balanced` / `long-context` 仅作起点与对比。
+**调优工具组件 `local-tune`**：
+注入本包提供的 Cordis 服务并按用途注册 7 个 Agent 工具：
+`local_model_status`（模型/参数/预算总览）、`local_model_diagnose`（诊断信号/最近运行/日志尾部）、`local_model_logs`（过滤日志与 OOM 探测）、`local_model_history`（运行性能历史）、`local_model_tune`（预设对比、自定义 `params` 预览/应用与 `start:true` 试启动）、`local_model_search`（ModelScope/HuggingFace 在线搜索）、`local_model_eval`（自动调参评测）；预设 `low-vram` / `balanced` / `long-context` 仅作起点与对比。
 本包 `lib/tuner.js` 负责预设与自定义参数校验、预算重算，`manager.tuneDiagnose/tuneLogs/tuneHistory` 汇总诊断信号与日志/历史、`tuneList/tunePreview/tuneApply` 提供调优接口；
-两包互相独立发布，`dsh-local-models` 未启用时 `dsh-local-tune` 不会激活注册悬空工具。
+三个组件同包发布、各自启停；`local-models` 运行时组件未启用时，`local-tune` 因注入缺失不会激活注册悬空工具。
 
 ## 仓库结构
 
 ```text
 dsh-local-models/
 ├─ packages/
-│  ├─ dsh-local-models/            本地模型插件包（bundle：运行时 + 精简层两个组件）
+│  ├─ dsh-local-models/            本地模型插件包（bundle：运行时 + 精简层 + 调优工具三个组件）
 │  │  ├─ lib/                      host 端：index.js（运行时装配 + 提供 localModelsTuner 服务）/ adapter.js（local-native）/ supervisor.js（进程）/
 │  │  │                            bridge.js（HTTP 路由）/ store.js（配置读写与校验）/ config.js（schemastery Config）/
 │  │  │                            gguf.js（门面：GGUF 解析 gguf-parse.js / 显存预算 vram-budget.js / 日志解析 server-log.js）/
@@ -63,23 +64,18 @@ dsh-local-models/
 │  │  ├─ client.js                 浏览器端「本地模型」标签页（**生成产物**，源在仓库根 client-src/dsh-local-models/）
 │  │  ├─ client.dev.html           旧静态预览壳（已改为迁移提示页，指向 docs/ui-preview-horizontal.html）
 │  │  ├─ locale/                   zh.json / en.json（插件清单标题与描述）
-│  │  ├─ test/                     verify.mjs + *.test.mjs（运行时 + 精简层全部测试；假 llama-server，不碰真实模型/端口/profile）
+│  │  ├─ test/                     verify.mjs + *.test.mjs（运行时 + 精简层 + 调优工具全部测试；假 llama-server，不碰真实模型/端口/profile）
 │  │  ├─ node_modules/             vendored 依赖（@deepseek-ai/*、sharp 及 @img/* 等，需提交，见下文）
-│  │  ├─ cordis.patch.yml          `cordis:group` 聚合 local-models 与 local-profile 两个组件
+│  │  ├─ lib/tune/                 调优工具组件（`exports["./tune"]`）：index.js（7 个工具 schema、转发 localModelsTuner、中文渲染）
+│  │  ├─ cordis.patch.yml          `cordis:group` 聚合 local-models、local-profile 与 local-tune 三个组件
 │  │  └─ README.md                 插件说明（设置页、精简层、bridge 路由、配置字段、启动参数、排障）
-│  └─ dsh-local-tune/              独立 Agent 工具包（bundle：local-tune 组件）
-│     ├─ lib/index.js              本地模型状态/诊断/日志/历史/调参 5 个工具（schema、转发 localModelsTuner、中文渲染）
-│     ├─ cordis.patch.yml          注册 local-tune 组件（inject tools + localModelsTuner）
-│     ├─ locale/                   zh.json / en.json
-│     ├─ test/                     verify.mjs + tool.test.mjs / integration.test.mjs
-│     └─ README.md                 工具说明（5 个工具、自定义参数、预设、可行性判定、诊断/试启动示例）
 ├─ client-src/dsh-local-models/    前端源码（按职责拆分的片段，manifest.json 定序；不进 npm 包）
 ├─ scripts/
 │  ├─ build-client.mjs             按 manifest 把 client-src 拼成 client.js（--check / --watch）
-│  ├─ link-dev.mjs                 把两个插件包以 link: 形式登记到 DSH 桌面 profile（默认 dry-run）
+│  ├─ link-dev.mjs                 把插件包以 link: 形式登记到 DSH 桌面 profile（默认 dry-run）
 │  ├─ seed-dev-state.mjs           生成开发用 ~/.dsh/local-models/config.json（默认 dry-run）
 │  ├─ audit-catalog.mjs            按面板同款标注逻辑列出 catalog 中仍未归类的工具
-│  └─ release.mjs                  verify + 打包两个包的 tgz 到 dist/ 并校验内容（默认 dry-run）
+│  └─ release.mjs                  verify + 打包 tgz 到 dist/ 并校验内容（默认 dry-run）
 ├─ dist/                           发布产物（*.tgz + SHA256SUMS，已 gitignore）
 ├─ docs/
 │  ├─ README.md                    文档索引（各文档职责、阅读顺序、同步约定与当前快照）
@@ -121,11 +117,11 @@ dsh-local-models/
   启动参数快照（`contextWindow` / `maxTokens` / `kvType` / `parallel` / `flashAttention` / `fit` / `ngl` / `vision` / `extraArgs`）、
   上下文档位、请求数、TTFT（最近/平均）、生成速度 tokens/s（优先 llama-server 响应 `timings.predicted_per_second`，否则按首字后耗时估算）、显存峰值（校准值与请求结束按 PID 实测取最大）、输入/输出 tokens、用时、停止原因与异常退出原因；
   按时间倒序展示全部保留记录（磁盘最多保留 1000 条），并按参数组合分组对比平均速度、平均 TTFT、显存峰值与最近运行。落盘 `<stateDir>/run-history.json`（临时文件 + 原子替换，损坏文件容错为空）。
-- **Agent 工具（独立包 `dsh-local-tune`）**：按用途拆成 5 个专注工具，避免单工具堆多个 action：
+- **Agent 工具（`local-tune` 组件）**：按用途拆成 7 个专注工具，避免单工具堆多个 action：
   - `local_model_status`（状态总览）、`local_model_diagnose`（诊断信号 + 最近运行 + 日志尾部）、`local_model_logs`（读取/过滤日志尾部并探测 OOM）、`local_model_history`（运行性能历史）、`local_model_tune`（不传 `preset`/`params` 时对比三个预设；传 `preset` 和/或 `params` + `dryRun:true` 只预览；正式调用保存配置并按需 `start:true` 试启动，失败返回 `startError` 与启动日志尾部且保留已保存配置，便于再诊断调参）。
   - `params` 可调 `contextWindow`（2048–1048576）、`maxTokens`（256–32768）、`kvType`（`q8_0`/`f16`）、`flashAttention`（`on`/`off`/`auto`）、`parallel`（1–8）、`ngl`（0–999）、`fit`（boolean）、`extraArgs`（`--` 开头的字符串数组，≤32 项），以及一等语义化高级参数：MoE 专家放置/缓存（`cpuMoe` / `nCpuMoe` / `moeCacheMiB` / `moeCacheCpuShare`）、投机解码 MTP/DFlash/DSpark/ngram（`specType` / `specDraftModel` / `specDraftMax` / `specDraftMin` / `specDraftNgl` / `specDraftUbatch` / `specDraftCpuMoe`）、主机提示缓存（`cacheRamMiB` / `ctxCheckpoints`）；可同时传 `preset` + `params`（`params` 覆盖预设）。
   - 预设——`low-vram` 省显存（`kv q8_0` + FA on + parallel 1，上下文≤8K、输出≤2048）、`balanced` 均衡（同基础参数，上下文≤32K、输出≤4096）、`long-context` 长上下文优先（同基础参数，上下文取可容纳最大档、原生未知时最多 262144，输出≤4096），保留 `ngl` / `fit` / `extraArgs` / `thinking` / `vision` / `mmproj`。
-  - 预算复用实时 GPU 探测 + 实测校准 + 实测曲线；目标模型运行中时按“停止后回收自身占用”的口径估算空闲。`dsh-local-models` 通过 `ctx.provide('localModelsTuner', { list, diagnose, logs, history, preview, apply })` 暴露服务，`dsh-local-tune` 注入该服务后注册工具（本地模型未启用或服务方法不全时不会注册）。详见 [`packages/dsh-local-tune/README.md`](packages/dsh-local-tune/README.md)。
+  - 预算复用实时 GPU 探测 + 实测校准 + 实测曲线；目标模型运行中时按“停止后回收自身占用”的口径估算空闲。`dsh-local-models` 通过 `ctx.provide('localModelsTuner', { list, diagnose, logs, history, preview, apply })` 暴露服务，`local-tune` 组件注入该服务后注册工具（本地模型运行时组件未启用或服务方法不全时不会注册）。详见 [`docs/local-tune.md`](docs/local-tune.md)。
 - **启动 / 停止**：每个模型用随机空闲端口在 `127.0.0.1` 拉起 `llama-server`，带 `-m`、`-c`（上下文）、
   `-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -np 1 --jinja --no-webui --metrics`，有 `mmproj` 时加 `--mmproj`；
   启动后轮询 `/v1/models` 直到就绪（最多 120 秒）。支持手动停止、按空闲分钟数自动卸载、插件卸载时停掉全部进程。
@@ -158,21 +154,20 @@ node scripts/link-dev.mjs --apply
 node scripts/link-dev.mjs --profile "C:/path/to/profile" --apply
 ```
 
-`link-dev.mjs` 只改 profile `package.json` 的三处：`dependencies` 里的 `dsh-local-models` 与 `dsh-local-tune` 两条 link 依赖，以及
+`link-dev.mjs` 只改 profile `package.json` 的两处：`dependencies` 里的 `dsh-local-models` 一条 link 依赖，以及
 `dsh.profile.bundles` 激活列表（包名已存在则不动）：
 
 ```json
-"dsh-local-models": "link:<仓库绝对路径>/packages/dsh-local-models",
-"dsh-local-tune": "link:<仓库绝对路径>/packages/dsh-local-tune"
+"dsh-local-models": "link:<仓库绝对路径>/packages/dsh-local-models"
 ```
 
 其余字段一律不动。脚本**不会**运行 pnpm 或 DSH，只打印后续步骤：
 
 1. 在 profile 目录执行 `pnpm install`（`link:` 只建链接，不复制文件，改代码后无需重新安装）；
 2. 保存后重启 DSH 桌面端（外部修改 profile 不会保证触发热重载）；
-3. 刷新插件页，应出现「本地模型」标签；插件详情页「包含的组件」显示 `local-models` 与 `local-profile` 两项，可分别启停；同时可看到独立的「本地模型调优工具」插件（组件 `local-tune`，需与 `dsh-local-models` 运行时同时启用）。
+3. 刷新插件页，应出现「本地模型」标签；插件详情页「包含的组件」显示 `local-models`、`local-profile` 与 `local-tune` 三项，可分别启停（`local-tune` 需与 `local-models` 运行时同时启用才会注册工具）。
 
-回滚：用备份的 `package.json.bak-link-dev-*` 覆盖回去（或删掉这两条依赖），把 `dsh-local-models` 与 `dsh-local-tune`
+回滚：用备份的 `package.json.bak-link-dev-*` 覆盖回去（或删掉这条依赖），把 `dsh-local-models`
 从 `dsh.profile.bundles` 移除，再执行一次 `pnpm install`。
 
 ### 开发期热重载（HMR）
@@ -239,9 +234,9 @@ node scripts/release.mjs --apply --overwrite       # 同版本重打
 node scripts/release.mjs --out "<其他目录>" --apply # 输出到别处
 ```
 
-- 输出到 `dist/`（gitignored）：`dsh-local-models-<v>.tgz`、`dsh-local-tune-<v>.tgz`、`SHA256SUMS`。
+- 输出到 `dist/`（gitignored）：`dsh-local-models-<v>.tgz`、`SHA256SUMS`。
 - 校验白名单：只允许 `lib/`、`locale/`、`presets/`、`client.js`、`cordis.patch.yml`、`icon.svg`、`README.md` 等；
-  `test/`、`scripts/`、`docs/` 或白名单外的 `node_modules` 一旦进了 tgz 立即失败。`dsh-local-tune` 无 vendored 依赖，tgz 只含 `lib/`、`cordis.patch.yml`、`locale/`、`README.md`、`package.json`。
+  `test/`、`scripts/`、`docs/` 或白名单外的 `node_modules` 一旦进了 tgz 立即失败。`lib/tune/` 无额外依赖，随本包 `lib/` 一起打包。
 - `dsh-local-models` 的 `package.json` 把 `@deepseek-ai/schemastery@3.21.0`、`@deepseek-ai/cosmokit@1.11.0`
   与 `sharp@0.35.6`（及 `@img/colour`、`@img/sharp-win32-x64`、`detect-libc`、`semver`）写在
   `dependencies` + `bundledDependencies` 里，tgz 自带这些 vendored 依赖，装到 profile 后可直接 import。
@@ -249,7 +244,7 @@ node scripts/release.mjs --out "<其他目录>" --apply # 输出到别处
 
   ```bash
   cd ~/.dsh/profiles/desktop
-  pnpm add "file:<仓库绝对路径>/dist/dsh-local-models-0.2.0.tgz" "file:<仓库绝对路径>/dist/dsh-local-tune-0.2.0.tgz"
+  pnpm add "file:<仓库绝对路径>/dist/dsh-local-models-0.2.0.tgz"
   ```
 
 - 切回开发 `link:`：`node scripts/link-dev.mjs --apply && cd ~/.dsh/profiles/desktop && pnpm install`。
@@ -285,7 +280,7 @@ node scripts/seed-dev-state.mjs --state-dir "C:/tmp/lm-state" --apply
 
 ```bash
 npm run verify
-# 等价于：node packages/dsh-local-models/test/verify.mjs && node packages/dsh-local-tune/test/verify.mjs
+# 等价于：node packages/dsh-local-models/test/verify.mjs（含三个组件的全部测试）
 
 npm run verify:stress
 # 发布前暴力随机测试：固定种子；纯临时目录，不联网不启动真实模型

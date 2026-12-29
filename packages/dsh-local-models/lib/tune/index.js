@@ -1,5 +1,5 @@
 /**
- * dsh-local-tune：把本地模型的「状态 / 诊断 / 日志 / 历史 / 调参」按用途拆成 5 个专注的 Agent 工具：
+ * local-tune 组件（dsh-local-models/tune）：把本地模型的「状态 / 诊断 / 日志 / 历史 / 调参」按用途拆成 5 个专注的 Agent 工具：
  * - local_model_status   查看已配置模型、当前参数与显存预算
  * - local_model_diagnose 诊断指定模型（信号 / 最近运行 / 日志尾部 / 实测曲线）
  * - local_model_logs     读取和过滤模型日志尾部
@@ -11,7 +11,7 @@
  *   （list / diagnose / logs / history / preview / apply）；
  * - 只负责工具 schema、调用转发、结果格式化。
  *
- * 依赖方向：dsh-local-tune → localModelsTuner 服务（dsh-local-models）。本地模型插件被停用或未安装时，
+ * 依赖方向：local-tune → localModelsTuner 服务（local-models 运行时组件）。本地模型运行时组件被停用时，
  * 本插件因 inject 不满足而不会注册工具，不会出现调用时报「服务不存在」的悬空工具。
  */
 

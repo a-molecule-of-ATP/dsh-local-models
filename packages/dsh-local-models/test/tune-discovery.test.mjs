@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import * as plugin from '../lib/index.js'
+import * as plugin from '../lib/tune/index.js'
 
 function makeTuner() {
   const calls = []

@@ -1,7 +1,7 @@
 // dsh-local-tune：工具注册、参数转发、输出渲染与错误路径（不依赖 DSH 运行时）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import * as plugin from '../lib/index.js'
+import * as plugin from '../lib/tune/index.js'
 import {
   PRESET_IDS,
   TUNABLE_FIELDS,
@@ -9,7 +9,7 @@ import {
   TOOL_DESCRIPTIONS,
   TOOL_PARAMETERS,
   TOOL_OUTPUT_SCHEMA,
-} from '../lib/index.js'
+} from '../lib/tune/index.js'
 
 function makeHost(tuner) {
   const tools = []

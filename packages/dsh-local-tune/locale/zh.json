@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "本地模型调优工具",
-    "description": "为 Agent 提供 5 个本地模型工具：local_model_status 状态总览、local_model_diagnose 诊断信号/历史/日志、local_model_logs 过滤日志、local_model_history 运行历史、local_model_tune 预览/自定义调参/试启动；预设仅作起点。"
-  }
-}

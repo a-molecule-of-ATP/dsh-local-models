@@ -1,6 +1,7 @@
-// Bundle composition tests: one package exposes two cordis components via cordis.patch.yml.
+// Bundle composition tests: one package exposes three cordis components via cordis.patch.yml.
 // - local-models  → package entry (lib/index.js), runtime + panel bridge host
 // - local-profile → subpath export dsh-local-models/profile (lib/profile/index.js), slimming layer
+// - local-tune    → subpath export dsh-local-models/tune (lib/tune/index.js), agent tools
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -12,20 +13,43 @@ const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pkg = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'package.json'), 'utf8'))
 const patch = fs.readFileSync(path.join(PKG_DIR, 'cordis.patch.yml'), 'utf8')
 
-test('单包双组件：package.json 暴露 ./profile 子路径入口，files 含 presets/', () => {
+test('单包三组件：package.json 暴露 ./profile 与 ./tune 子路径入口，files 含 presets/', () => {
   assert.equal(pkg.exports['.'], './lib/index.js')
   assert.equal(pkg.exports['./profile'], './lib/profile/index.js')
+  assert.equal(pkg.exports['./tune'], './lib/tune/index.js')
   assert.ok(pkg.files.includes('presets/'))
   assert.ok(fs.existsSync(path.join(PKG_DIR, 'lib', 'profile', 'index.js')))
   assert.ok(fs.existsSync(path.join(PKG_DIR, 'lib', 'profile', 'owner-discovery.js')))
+  assert.ok(fs.existsSync(path.join(PKG_DIR, 'lib', 'tune', 'index.js')))
 })
 
-test('cordis.patch.yml：cordis:group 聚合 local-models 与 local-profile 两个组件', () => {
+test('package.json 顶层 dsh.tools 声明 7 个本地模型 Agent 工具（标题/用途/模型说明）', () => {
+  const tools = pkg.dsh?.tools
+  assert.ok(Array.isArray(tools), 'dsh.tools 应为数组')
+  assert.deepEqual(tools.map((item) => item.name), [
+    'local_model_status',
+    'local_model_diagnose',
+    'local_model_logs',
+    'local_model_history',
+    'local_model_tune',
+    'local_model_search',
+    'local_model_eval',
+  ])
+  for (const item of tools) {
+    assert.equal(typeof item.title?.zh, 'string')
+    assert.equal(typeof item.title?.en, 'string')
+    assert.equal(typeof item.userDescription, 'string')
+    assert.equal(typeof item.modelDescription, 'string')
+  }
+})
+
+test('cordis.patch.yml：cordis:group 聚合 local-models、local-profile 与 local-tune 三个组件', () => {
   assert.match(patch, /^\s*-\s+id:\s*local-models-bundle\s*$/m)
   assert.match(patch, /^\s*name:\s*cordis:group\s*$/m)
   assert.match(patch, /^\s*group:\s*true\s*$/m)
   assert.match(patch, /^\s*-\s+id:\s*local-models\s*\n\s*name:\s*dsh-local-models\s*$/m)
   assert.match(patch, /^\s*-\s+id:\s*local-profile\s*\n\s*name:\s*dsh-local-models\/profile\s*$/m)
+  assert.match(patch, /^\s*-\s+id:\s*local-tune\s*\n\s*name:\s*dsh-local-models\/tune\s*$/m)
 })
 
 test('package.json 在顶层 engines.dsh 声明 DSH 兼容范围（0.3 / 0.4），不放在 dsh.engines', () => {
@@ -36,13 +60,17 @@ test('package.json 在顶层 engines.dsh 声明 DSH 兼容范围（0.3 / 0.4）�
   assert.equal(typeof pkg.engines?.node, 'string')
 })
 
-test('两个组件入口各自导出 name / inject / apply，且互不覆盖', async () => {
+test('三个组件入口各自导出 name / inject / apply，且互不覆盖', async () => {
   const runtime = await loadLib('index.js')
   const profile = await loadLib('profile/index.js')
+  const tune = await loadLib('tune/index.js')
   assert.equal(runtime.name, 'dsh-local-models')
   assert.deepEqual([...runtime.inject], ['llm'])
   assert.equal(typeof runtime.apply, 'function')
   assert.equal(profile.name, 'local-profile')
   assert.deepEqual([...profile.inject], ['tools', 'systemPrompt', 'agents'])
   assert.equal(typeof profile.apply, 'function')
+  assert.equal(tune.name, 'local-tune')
+  assert.deepEqual([...tune.inject], ['tools', 'localModelsTuner'])
+  assert.equal(typeof tune.apply, 'function')
 })

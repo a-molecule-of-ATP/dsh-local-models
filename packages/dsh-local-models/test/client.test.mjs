@@ -945,9 +945,12 @@ test('静态契约：样式表只用已核实令牌、选择器以 .dsh-lm- 限�
   assert.equal(/background: var\(--dsw-alias-button-info-fill\)/.test(css), true)
   assert.equal(/\.dsh-lm-tool\.is-on \{[^}]*inset 2px 0 0 var\(--dsw-alias-link\)/.test(css), true, '选中项左条应为蓝色')
   assert.equal(/\.dsh-lm-dot\.third \{[^}]*violet/.test(css), true, '第三方分组圆点应为紫色')
+  assert.match(css, /\.dsh-lm-panel-nav \{[^}]*border-bottom:/, '一级页签应为下划线样式')
+  assert.match(css, /\.dsh-lm-panel-nav \.dsh-lm-tab \{[^}]*flex: 0 0 auto/, '一级页签不得被宿主 tab 样式均分拉伸')
+  assert.match(css, /\.dsh-lm-panel-nav \.dsh-lm-tab\.is-on::after/, '选中页签应有下划线指示条')
 
-  // 选择器全部以 .dsh-lm- 限定（@media 内部规则同样如此）
-  const withoutMedia = css.replace(/@media[^{]*\{/g, '')
+  // 选择器全部以 .dsh-lm- 限定（@media / @container 内部规则同样如此）
+  const withoutMedia = css.replace(/@(?:media|container)[^{]*\{/g, '')
   for (const block of withoutMedia.split('}')) {
     const text = block.trim()
     if (!text) continue
@@ -1076,6 +1079,41 @@ test('首屏：POST /state，渲染页头 / 引擎 / 横向模型条 / 详情 / 
   assert.equal(buttonIn(toolCard, '全部折叠').props.disabled, false)
   checkInlineStyles(tree)
   assert.deepEqual(client.controls.violations, [])
+})
+
+test('面板分页：全局页签与模型内工具页签只切换显隐，卡片保持挂载', async () => {
+  const client = await bootClient()
+  const pane = (name) => findAll(client.tree(), (node) => node.props && node.props['data-panel-pane'] === name)[0]
+  const modelPane = (name) => findAll(client.tree(), (node) => node.props && node.props['data-model-pane'] === name)[0]
+
+  assert.deepEqual(
+    findAll(client.tree(), (node) => node.props && typeof node.props['data-panel-view'] === 'string')
+      .map((node) => node.props['data-panel-view']),
+    ['engine', 'models', 'library', 'history'],
+    '引擎页签应排在模型之前',
+  )
+  assert.equal(pane('models').props.hidden, false)
+  assert.equal(pane('engine').props.hidden, true)
+  assert.equal(pane('library').props.hidden, true)
+  assert.equal(pane('history').props.hidden, true)
+  assert.equal(modelPane('run').props.hidden, false)
+  assert.equal(modelPane('access').props.hidden, true)
+  assert.ok(cardById(client.tree(), 'local-models-tools-card'), '隐藏的工具卡仍在渲染树中，保留草稿与测试可查询性')
+
+  buttonByText(client.tree(), '引擎').props.onClick()
+  await flush()
+  assert.equal(pane('models').props.hidden, true)
+  assert.equal(pane('engine').props.hidden, false)
+  assert.ok(inputById(client.tree(), 'local-models-engine-path'))
+
+  buttonByText(client.tree(), '模型').props.onClick()
+  await flush()
+  buttonByText(client.tree(), '工具权限').props.onClick()
+  await flush()
+  assert.equal(modelPane('run').props.hidden, true)
+  assert.equal(modelPane('access').props.hidden, false)
+  assert.ok(cardById(client.tree(), 'local-models-detail'), '运行页仅隐藏，不卸载详情与未保存草稿')
+  assert.ok(cardById(client.tree(), 'local-models-tools-card'))
 })
 
 test('轮询：2 秒一次；document.hidden 时跳过；卸载时清理定时器', async () => {

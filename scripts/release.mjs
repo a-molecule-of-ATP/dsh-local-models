@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * release.mjs —— 验证并把两个插件包打成可分发的 npm tarball（默认 dry-run）。
+ * release.mjs —— 验证并把插件包打成可分发的 npm tarball（默认 dry-run）。
  *
  * 做的事（且只做这些）：
- *   1. 读取两个包的 package.json（name / version）；
- *   2. `--apply` 时：先跑 `verify`（可 `--skip-verify` 跳过），若给了 `--version` 则把两个包
+ *   1. 读取包的 package.json（name / version）；
+ *   2. `--apply` 时：先跑 `verify`（可 `--skip-verify` 跳过），若给了 `--version` 则把包
  *      的 version 同步改为该值（只改 version 这一行，其余格式不动）；
- *   3. 分别在两个包目录执行 `npm pack --pack-destination <out>`；
+ *   3. 在包目录执行 `npm pack --pack-destination <out>`；
  *   4. 解包校验 tgz 的文件清单：只允许 files 白名单（lib/、locale/、presets/、client.js 等）
  *      以及 dsh-local-models 里 bundled 的 @deepseek-ai/schemastery、@deepseek-ai/cosmokit、
  *      sharp（含 @img/colour、@img/sharp-win32-x64、detect-libc、semver）；
@@ -23,7 +23,7 @@
  *   node scripts/release.mjs --apply --overwrite          # 覆盖同名 tgz
  *
  * 选项：
- *   --version <semver>  同时把两个包版本改成该值（只有 --apply 才写入）
+ *   --version <semver>  把包版本改成该值（只有 --apply 才写入）
  *   --apply             真正执行（默认不写文件、不跑 verify）
  *   --dry-run           只打印计划（默认行为）
  *   --out <dir>         输出目录，默认 <仓库根>/dist
@@ -43,10 +43,9 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
 
-/** 插件包（本地模型 + 精简层已合并为一个包、两个组件）。 */
+/** 插件包（运行时 + 精简层 + 调优工具已合并为一个包、三个组件）。 */
 const PACKAGES = [
   { name: 'dsh-local-models', dir: 'packages/dsh-local-models' },
-  { name: 'dsh-local-tune', dir: 'packages/dsh-local-tune' },
 ]
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
@@ -77,8 +76,8 @@ function usage() {
     '验证并把 dsh-local-models 打成 dist/*.tgz（默认 dry-run，只打印计划）。',
     '',
     '选项：',
-    '  --version <semver>  同时把两个包 version 改为该值（只有 --apply 才写入）',
-    '  --apply             真正执行：verify → 写版本（可选）→ npm pack ×2 → 校验 tgz → SHA256SUMS',
+    '  --version <semver>  把包 version 改为该值（只有 --apply 才写入）',
+    '  --apply             真正执行：verify → 写版本（可选）→ npm pack → 校验 tgz → SHA256SUMS',
     '  --out <dir>         输出目录（默认 <仓库根>/dist）',
     '  --overwrite         允许覆盖已存在的同名 tgz',
     '  --skip-verify       跳过 verify（不推荐）',
@@ -151,8 +150,6 @@ function runVerify() {
   process.stdout.write('[release] 运行 verify…\n')
   const r = run(process.execPath, [path.join(REPO_ROOT, 'packages', 'dsh-local-models', 'test', 'verify.mjs')], { stdio: 'inherit' })
   if (r.status !== 0) fail('dsh-local-models 的 verify 失败，已中止')
-  const tune = run(process.execPath, [path.join(REPO_ROOT, 'packages', 'dsh-local-tune', 'test', 'verify.mjs')], { stdio: 'inherit' })
-  if (tune.status !== 0) fail('dsh-local-tune 的 verify 失败，已中止')
 }
 
 /** 解压 .tgz 并返回文件条目列表（相对 `package/`）。 */
@@ -203,6 +200,8 @@ function validateTarball(pkgName, tgzPath) {
   if (pkgName === 'dsh-local-models') {
     mandatory.push(
       'client.js',
+      'lib/profile/index.js',
+      'lib/tune/index.js',
       'node_modules/@deepseek-ai/schemastery/package.json',
       'node_modules/@deepseek-ai/cosmokit/package.json',
       'node_modules/sharp/package.json',
@@ -239,9 +238,8 @@ function updateShaSums(outDir, tgzPaths) {
 
 function printNextSteps(outDir, tgzs, versionOf) {
   const models = tgzs.get('dsh-local-models')
-  const tune = tgzs.get('dsh-local-tune')
   const profileDir = path.join(process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh'), 'profiles', 'desktop')
-  const addArgs = [models, tune].filter(Boolean).map((file) => `"file:${file}"`).join(' ')
+  const addArgs = [models].filter(Boolean).map((file) => `"file:${file}"`).join(' ')
   process.stdout.write([
     '',
     '[release] 下一步：',
@@ -250,7 +248,7 @@ function printNextSteps(outDir, tgzs, versionOf) {
     `  · 切回开发 link（改仓库即生效）：`,
     `      node scripts/link-dev.mjs --apply && cd "${profileDir}" && pnpm install`,
     `  · 发布到 npm（包名未加 scope，发布前确认归属）：`,
-    `      npm publish "${models}"${tune ? ` && npm publish "${tune}"` : ''}`,
+    `      npm publish "${models}"`,
     `  · 或把 tgz 作为 GitHub Release 附件上传。`,
     '',
   ].join('\n'))
@@ -269,13 +267,6 @@ function main() {
     return { name, dir, pkg }
   })
 
-  const plannedVersion = opts.version ?? targets[0].pkg.json.version
-  if (opts.version !== null) {
-    if (targets[1].pkg.json.version !== targets[0].pkg.json.version) {
-      process.stdout.write(`[release] 提示：两包当前版本不一致（${targets[0].pkg.json.version} / ${targets[1].pkg.json.version}），将统一为 ${opts.version}\n`)
-    }
-  }
-
   const planned = targets.map((t) => ({
     ...t,
     version: opts.version ?? t.pkg.json.version,
@@ -289,7 +280,7 @@ function main() {
       '[release] 计划（dry-run，不写任何文件）：',
       ...planned.map((t) => `  · ${t.name.padEnd(18)} ${t.pkg.json.version}${opts.version ? ` -> ${opts.version}` : ''}`),
       `  · 输出目录：${opts.out}`,
-      `  · 步骤：${opts.skipVerify ? '' : 'verify → '}${opts.version ? '写版本 → ' : ''}npm pack ×2 → 校验 tgz → SHA256SUMS`,
+      `  · 步骤：${opts.skipVerify ? '' : 'verify → '}${opts.version ? '写版本 → ' : ''}npm pack → 校验 tgz → SHA256SUMS`,
     ]
     if (existing.length > 0) {
       lines.push(`  ! 同名 tgz 已存在（需 --overwrite 才会覆盖）：${existing.map((t) => path.basename(t.tgz)).join(', ')}`)
@@ -313,7 +304,7 @@ function main() {
 
   if (opts.version !== null) {
     for (const t of targets) setPackageVersion(t.pkg, opts.version)
-    process.stdout.write(`[release] 已把两个包版本写为 ${opts.version}\n`)
+    process.stdout.write(`[release] 已把包版本写为 ${opts.version}\n`)
   }
 
   fs.mkdirSync(opts.out, { recursive: true })

@@ -16,6 +16,8 @@
       const [toolQuery, setToolQuery] = React.useState('')
       const [sectionQuery, setSectionQuery] = React.useState('')
       const [onlyChecked, setOnlyChecked] = React.useState(false)
+      const [panelView, setPanelView] = React.useState('models')
+      const [modelPane, setModelPane] = React.useState('run')
       const COLLAPSED_KEY = 'dsh-lm:collapsed'
       const [collapsed, setCollapsed] = React.useState(() => {
         try { return JSON.parse(sessionStorage.getItem(COLLAPSED_KEY)) || {} } catch { return {} }
@@ -1364,22 +1366,94 @@
         busy, busyAny, confirmRemoveOrphan, orphanTarget, setOrphanTarget,
       })
 
+      const panelNavItems = [
+        { id: 'engine', label: '引擎' },
+        { id: 'models', label: '模型' },
+        { id: 'library', label: '模型库' },
+        { id: 'history', label: '历史' },
+      ]
+      const panelNav = h(
+        'div',
+        { className: 'dsh-lm-tabbar dsh-lm-panel-nav', role: 'tablist', 'aria-label': '本地面板分页', 'aria-orientation': 'horizontal' },
+        panelNavItems.map((item) => h(
+          'button',
+          {
+            key: item.id,
+            type: 'button',
+            role: 'tab',
+            className: 'dsh-lm-tab' + (panelView === item.id ? ' is-on' : ''),
+            'aria-selected': panelView === item.id,
+            'data-panel-view': item.id,
+            onClick: () => setPanelView(item.id),
+          },
+          item.label,
+        )),
+      )
+      const modelNav = selectedModel === null
+        ? null
+        : h(
+            'div',
+            { className: 'dsh-lm-tabbar dsh-lm-model-nav', role: 'tablist', 'aria-label': '当前模型配置分页', 'aria-orientation': 'horizontal' },
+            [
+              { id: 'run', label: '运行与上下文' },
+              { id: 'access', label: '工具权限' },
+            ].map((item) => h(
+              'button',
+              {
+                key: item.id,
+                type: 'button',
+                role: 'tab',
+                className: 'dsh-lm-tab' + (modelPane === item.id ? ' is-on' : ''),
+                'aria-selected': modelPane === item.id,
+                'data-model-tab': item.id,
+                onClick: () => setModelPane(item.id),
+              },
+              item.label,
+            )),
+          )
+
       return h(
         'div',
         { className: 'dsh-lm-page' },
         h('style', null, CSS_TEXT),
         header,
-        engineCard,
-        presetCard,
+        panelNav,
         messageBar,
-        loadingBlock,
-        emptyBlock,
-        modelsRow,
-        detailBlock,
-        ...whitelistCards,
-        actionBar,
-        libraryCard,
-        historyCard,
+        h(
+          'div',
+          { className: 'dsh-lm-view', 'data-panel-pane': 'models', hidden: panelView !== 'models' },
+          loadingBlock,
+          emptyBlock,
+          modelsRow,
+          modelNav,
+          h(
+            'div',
+            { className: 'dsh-lm-view', 'data-model-pane': 'run', hidden: modelPane !== 'run' },
+            detailBlock,
+            presetCard,
+          ),
+          h(
+            'div',
+            { className: 'dsh-lm-view', 'data-model-pane': 'access', hidden: modelPane !== 'access' },
+            ...whitelistCards,
+            actionBar,
+          ),
+        ),
+        h(
+          'div',
+          { className: 'dsh-lm-view', 'data-panel-pane': 'engine', hidden: panelView !== 'engine' },
+          engineCard,
+        ),
+        h(
+          'div',
+          { className: 'dsh-lm-view', 'data-panel-pane': 'library', hidden: panelView !== 'library' },
+          libraryCard,
+        ),
+        h(
+          'div',
+          { className: 'dsh-lm-view', 'data-panel-pane': 'history', hidden: panelView !== 'history' },
+          historyCard,
+        ),
         previewModal,
         downloadModal,
         importModal,

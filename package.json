@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "verify": "node scripts/build-client.mjs --check && node packages/dsh-local-models/test/verify.mjs && node packages/dsh-local-tune/test/verify.mjs",
+    "verify": "node scripts/build-client.mjs --check && node packages/dsh-local-models/test/verify.mjs",
     "verify:stress": "node scripts/stress-verify.mjs",
     "build:client": "node scripts/build-client.mjs",
     "watch:client": "node scripts/build-client.mjs --watch",
