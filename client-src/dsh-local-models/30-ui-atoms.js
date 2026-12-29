@@ -230,6 +230,9 @@
           budget.note
             ? h('div', { className: 'dsh-lm-muted' }, budget.note)
             : null,
+          budget.semanticNote
+            ? h('div', { className: 'dsh-lm-muted' }, '语义参数：' + budget.semanticNote)
+            : null,
         )
       }
       if (!budget || budget.estimatedMiB === null || budget.estimatedMiB === undefined) {
@@ -261,6 +264,8 @@
       if (driver !== null) runtimeParts.push('驱动 ' + driver)
       if (compute !== null) runtimeParts.push('计算 ' + compute)
       if (vision !== null && vision > 0) runtimeParts.push('视觉 ' + vision)
+      const moeCache = finiteNumber(budget.moeCacheMiB)
+      if (moeCache !== null && moeCache > 0) runtimeParts.push('MoE 缓存 ' + moeCache)
       const runtimeDetail = runtimeParts.length > 0 ? '（' + runtimeParts.join(' + ') + '）' : ''
       return h(
         'div',
@@ -305,6 +310,9 @@
             ' · 安全余量 ' + (budget.safetyMiB ?? '?') + ' MiB' +
             (budget.architectureNote ? ' · ' + budget.architectureNote : ''),
         ),
+        budget.semanticNote
+          ? h('div', { className: 'dsh-lm-muted' }, '语义参数：' + budget.semanticNote)
+          : null,
         // 固定高度槽位：超限提示与「应用建议上下文」按钮出现/消失时不改变预算块高度，避免挤动下方滑轨。
         h(
           'div',

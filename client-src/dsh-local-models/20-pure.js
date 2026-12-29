@@ -524,6 +524,19 @@
         ngl: finiteNumber(source.ngl),
         vision: source.vision === true,
         extraArgs: Array.isArray(source.extraArgs) ? source.extraArgs.map(String).filter(Boolean) : [],
+        cpuMoe: source.cpuMoe === true,
+        nCpuMoe: finiteNumber(source.nCpuMoe),
+        moeCacheMiB: finiteNumber(source.moeCacheMiB),
+        moeCacheCpuShare: finiteNumber(source.moeCacheCpuShare),
+        specType: asString(source.specType),
+        specDraftModel: asString(source.specDraftModel),
+        specDraftMax: finiteNumber(source.specDraftMax),
+        specDraftMin: finiteNumber(source.specDraftMin),
+        specDraftNgl: finiteNumber(source.specDraftNgl),
+        specDraftUbatch: finiteNumber(source.specDraftUbatch),
+        specDraftCpuMoe: source.specDraftCpuMoe === true,
+        cacheRamMiB: finiteNumber(source.cacheRamMiB),
+        ctxCheckpoints: finiteNumber(source.ctxCheckpoints),
       }
     }
 
@@ -651,7 +664,14 @@
       if (p.cpuMoe === true) parts.push('cpuMoe')
       if (finiteNumber(p.nCpuMoe) !== null && finiteNumber(p.nCpuMoe) > 0) parts.push('nCpuMoe ' + finiteNumber(p.nCpuMoe))
       if (finiteNumber(p.moeCacheMiB) !== null && finiteNumber(p.moeCacheMiB) > 0) parts.push('moeCache ' + finiteNumber(p.moeCacheMiB) + ' MiB')
+      if (finiteNumber(p.moeCacheCpuShare) !== null && finiteNumber(p.moeCacheCpuShare) > 0) parts.push('moeShare ' + finiteNumber(p.moeCacheCpuShare))
       if (p.specType) parts.push('spec ' + p.specType)
+      if (p.specDraftModel) parts.push('draft ' + String(p.specDraftModel).split(/[\\/]/).pop())
+      if (finiteNumber(p.specDraftMax) !== null) parts.push('draftMax ' + finiteNumber(p.specDraftMax))
+      if (finiteNumber(p.specDraftMin) !== null && finiteNumber(p.specDraftMin) > 0) parts.push('draftMin ' + finiteNumber(p.specDraftMin))
+      if (finiteNumber(p.specDraftNgl) !== null) parts.push('draftNgl ' + finiteNumber(p.specDraftNgl))
+      if (finiteNumber(p.specDraftUbatch) !== null) parts.push('draftUbatch ' + finiteNumber(p.specDraftUbatch))
+      if (p.specDraftCpuMoe === true) parts.push('draftCpuMoe')
       if (finiteNumber(p.cacheRamMiB) !== null) parts.push('cacheRam ' + finiteNumber(p.cacheRamMiB) + ' MiB')
       if (finiteNumber(p.ctxCheckpoints) !== null) parts.push('checkpoints ' + finiteNumber(p.ctxCheckpoints))
       return parts.length > 0 ? parts.join(' · ') : '默认参数'

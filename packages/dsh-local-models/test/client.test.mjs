@@ -3453,6 +3453,7 @@ test('运行性能历史卡片：空态提示；有记录时展示时间列表�
   const sharedParams = {
     contextWindow: 32768, maxTokens: 4096, kvType: 'q8_0', parallel: 1,
     flashAttention: 'on', fit: true, ngl: 99, vision: true, extraArgs: [],
+    cpuMoe: true, specType: 'draft-mtp', specDraftMax: 3, cacheRamMiB: 4096, ctxCheckpoints: 8,
   }
   const records = [
     {
@@ -3491,6 +3492,10 @@ test('运行性能历史卡片：空态提示；有记录时展示时间列表�
   assert.match(latestText, /已停止/)
   assert.match(latestText, /空闲自动停止/)
   assert.match(latestText, /ctx 32K · max 4096 · kv q8_0 · np 1 · fa on · fit 开 · ngl 99 · vision/)
+  assert.match(latestText, /cpuMoe/)
+  assert.match(latestText, /spec draft-mtp/)
+  assert.match(latestText, /cacheRam 4096 MiB/)
+  assert.match(latestText, /checkpoints 8/)
   assert.match(latestText, /200 ms/)
   assert.match(latestText, /40 tok\/s/)
   assert.match(latestText, /6000 MiB/)

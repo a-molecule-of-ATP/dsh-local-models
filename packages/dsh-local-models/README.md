@@ -94,6 +94,7 @@ node scripts/seed-dev-state.mjs --apply
   运行中的每个模型各自走运行分支：显存使用情况按各自 PID 实测展示，`fitContextWindow` / 建议档按「实时空闲 + 本模型实测占用」这一可用基线重算（见下条）。
 - 预计超过空闲基线时，设置页会标红并建议一个更小的上下文。
 - 建议上下文 `suggestedContextWindow` 只在能容下面板最小档 4K 时给出（按 1K 向下对齐；有实测曲线时按曲线预测档给出），连 4K 都放不下时为 `null`，面板不显示「应用建议上下文」按钮，提示改用更小模型或关闭占用程序；上下文滑轨的档位上限若因空闲不足收缩到当前配置值以下，会把上限扩展到当前值并把当前值并入档位（不再把 24K 钉在 8K 末端标成自定义）。
+- **语义化高级参数纳入预算与历史**：`estimateModelVram` 计入草稿模型文件权重（+128 MiB 保守缓冲）、MoE 卸载节省（GGUF 声明 `expert_count` 时，`cpuMoe` 保守按主权重 75%、`nCpuMoe` 按层数比例扣减，最多扣 85%）、MoE GPU 缓存（`moeCacheMiB × (1 - moeCacheCpuShare)` 计入 runtime）；`cacheRamMiB` 与 `ctxCheckpoints × 每检查点一份 KV` 计入 `hostMemoryMiB` 并在面板标注「不计入显存」；`gpu-process` 实测校准时不再重复加减这些项。运行历史 `runParamsOf` 已快照全部语义字段，面板 `runParamsSummary` 展示并参与按参数分组对比。注意 MoE 卸载节省为保守估算，实际仍以 llama-server 实测为准。
 - **运行中按实测值运算并展示显存使用情况**：模型处于运行/启动/停止中（`budget.running === true`）时不做静态启动预算判定，而是以 PID 实测显存 `measuredTotalMiB`（nvidia-smi / Windows PDH）作为 `estimatedMiB` 参与计算：权重、KV 取实测校准后的值（无校准用静态估算），计算与运行 = 实测占用 − 权重 − KV（实测值已含真实开销，不再叠安全余量），其他占用 = 总计 − 实测占用 − 空闲；前端据此画显存条（权重 / KV / 计算与运行 / 其他占用，剩余底色为空闲）并显示「运行中 · 实测占用 X MiB（占总计 %）· 已用 X / 空闲 Y / 总计 Z」及分段明细。取不到 PID 实测时退回实测校准估算（`measuredBy: 'calibration'`）；两者都没有时 `estimatedMiB` 为 `null`，只显示提示文字。运行中的 `fitContextWindow` / `suggestedContextWindow` 按「可用显存 = 实时空闲 + 本模型实测占用」（`basisFreeMiB`，即停掉自己后可回收的量）重算，避免拿被自己占掉的空闲（如 1148 MiB）把正在跑的 24K 判成「超出可用显存 / 不足以容纳 4K」。
 
 ## 一键实测上下文（probe）

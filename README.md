@@ -5,7 +5,7 @@
 在 DSH（DeepSeek Harness）里托管本地 GGUF 模型的插件仓库：
 管理 `llama.cpp` 引擎与模型库、启停 `llama-server` 进程，并通过 OpenAI 兼容适配器把本地模型接入 DSH 对话。
 
-> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 5 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，覆盖诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 34/34 测试文件（361 例）通过。**
+> **当前状态（2026-12-29）：`dsh-local-models` 一个包通过 `cordis:group` 提供 `local-models`（运行时+面板）与 `local-profile`（精简层）两个可独立启停的组件；原独立包 `dsh-local-profile` 已并入本包并删除。另有独立 Agent 工具包 `dsh-local-tune`（`packages/dsh-local-tune/`），提供 5 个按用途拆分的工具（`local_model_status` / `local_model_diagnose` / `local_model_logs` / `local_model_history` / `local_model_tune`，覆盖诊断→自定义调参→试启动→再诊断，预设仅作起点），通过 `localModelsTuner` Cordis 服务调用本包后端。`npm run verify` 34/34 测试文件（362 例）通过。**
 > 历史契约见 [`docs/archive/CONTRACT-phase1.md`](docs/archive/CONTRACT-phase1.md)，阶段报告见 [`docs/archive/phase1-report.md`](docs/archive/phase1-report.md)（均已归档）；
 > 新版界面的视觉基准见 [`docs/ui-preview-horizontal.html`](docs/ui-preview-horizontal.html)（2026-12-29 同步：显存预算四段条、一键实测/推荐最大、上下文档位滑轨与运行中实测使用条示例）。
 
@@ -320,7 +320,7 @@ WebP/GIF/动图转码，随包内嵌仅覆盖 win32-x64；其他平台由 `sharp
   同一模型只保留一个运行实例，但显存允许时可同时运行多个模型（不同模型各自独立进程/端口）；配置 `baseUrl` 的外部模型直接路由到已有 OpenAI 兼容服务（如 llama-server / Ollama / LM Studio），插件不启动/不结束外部进程、不校验其显存预算；删除模型默认只删配置、不动磁盘上的 GGUF，仅当模型位于模型库内并勾选「同时删除模型库内文件」时才清理 `models/<id>/`，外部 GGUF 永不删除；模型库里的孤儿目录需在磁盘管理卡片中单独确认清理。
 - **运行历史边界**：最多保留 200 条（面板展示最近 50 条），每次运行仅保留最近 30 条请求明细、其余按累计值聚合；显存峰值依赖启动校准与请求结束时的按 PID 实测采样，
   取不到 GPU 进程显存时只显示已拿到校准值的峰值；上下文探测（`origin=probe`）不写入历史。
-- **调优工具边界**：`local_model_tune` 的推荐上下文是预算口径（静态 GGUF 估算 / 实测校准 / 实测曲线），真机启动仍以 llama-server 实测为准；对比全部预设时会按当前空闲显存计算，显存被其它程序占用时推荐档会相应变低；正式应用会停止正在运行的目标模型，`start: true` 时会按新参数试启动，`start` 失败会保留已保存配置并返回启动日志尾部；诊断信号基于日志关键词与历史统计，不会自动改参数，也不提供后台自动调优，参数选择与迭代由 Agent 在对话中决定。
+- **调优工具边界**：`local_model_tune` 的推荐上下文是预算口径（静态 GGUF 估算 / 实测校准 / 实测曲线），已计入草稿模型、MoE 卸载/缓存估算与主机内存提示；MoE 省显存按保守比例估算，真机启动仍以 llama-server 实测为准；对比全部预设时会按当前空闲显存计算，显存被其它程序占用时推荐档会相应变低；正式应用会停止正在运行的目标模型，`start: true` 时会按新参数试启动，`start` 失败会保留已保存配置并返回启动日志尾部；诊断信号基于日志关键词与历史统计，不会自动改参数，也不提供后台自动调优，参数选择与迭代由 Agent 在对话中决定。
 - **日志轮转**：`<stateDir>/plugin.log` 超 2 MiB、`<stateDir>/logs/<id>.log` 在下次启动前超 5 MiB 时改名为 `.1` 备份；不是按天/按大小实时切分，长时间运行仍建议定期清理 `.1`。
 - **白名单限制**：`tools.restrict()` 只过滤 inherited tools，宿主 agent scope 自注册的工具（如 `cua_run_code`）去不掉，面板只能标注「不可移除」并撤回其说明段；白名单至少保留一个工具；来源/中文词典是静态表，新装插件未命中归「其他 / 未归类」。
 - **平台**：GPU/显存探测已按平台接入 provider：Windows/Linux NVIDIA（`nvidia-smi`）、Linux AMD（`rocm-smi` → DRM sysfs）、macOS Apple Silicon 统一内存（`vm_stat` + 系统内存，预算安全余量提高到 12% / 2048–8192 MiB）；Windows 非 NVIDIA 仅当安装 `rocm-smi` 时可探测，否则返回未探测。POSIX 停止进程走独立进程组 `SIGTERM` → 8 秒超时 `SIGKILL`，Windows 仍走 `taskkill /T /F`。当前真机验证仍在 Windows + NVIDIA；其他平台已有解析 fixture 与进程信号单测，未做真机端到端验证。

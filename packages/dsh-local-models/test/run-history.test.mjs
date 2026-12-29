@@ -199,10 +199,45 @@ test('runParamsOf：抽取启动参数快照并补默认值；无效输入返回
     ngl: 48,
     vision: true,
     extraArgs: ['--a', '1'],
+    cpuMoe: false,
+    nCpuMoe: null,
+    moeCacheMiB: null,
+    moeCacheCpuShare: null,
+    specType: '',
+    specDraftModel: '',
+    specDraftMax: null,
+    specDraftMin: null,
+    specDraftNgl: null,
+    specDraftUbatch: null,
+    specDraftCpuMoe: false,
+    cacheRamMiB: null,
+    ctxCheckpoints: null,
   })
   const fallback = runParamsOf(null)
   assert.equal(fallback.kvType, 'q8_0')
   assert.equal(fallback.parallel, 1)
   assert.equal(fallback.ngl, 99)
   assert.deepEqual(fallback.extraArgs, [])
+
+  const advanced = runParamsOf({
+    contextWindow: 32768,
+    cpuMoe: true,
+    moeCacheMiB: 2048,
+    moeCacheCpuShare: 0.25,
+    specType: 'draft-dflash',
+    specDraftModel: 'C:/m/dflash.gguf',
+    specDraftMax: 3.9,
+    specDraftCpuMoe: true,
+    cacheRamMiB: -1,
+    ctxCheckpoints: 8,
+  })
+  assert.equal(advanced.cpuMoe, true)
+  assert.equal(advanced.moeCacheMiB, 2048)
+  assert.equal(advanced.moeCacheCpuShare, 0.25)
+  assert.equal(advanced.specType, 'draft-dflash')
+  assert.equal(advanced.specDraftModel, 'C:/m/dflash.gguf')
+  assert.equal(advanced.specDraftMax, 3)
+  assert.equal(advanced.specDraftCpuMoe, true)
+  assert.equal(advanced.cacheRamMiB, -1)
+  assert.equal(advanced.ctxCheckpoints, 8)
 })

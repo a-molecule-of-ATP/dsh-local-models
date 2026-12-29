@@ -56,6 +56,19 @@
         p.ngl ?? null,
         p.vision === true,
         Array.isArray(p.extraArgs) ? p.extraArgs : [],
+        p.cpuMoe === true,
+        p.nCpuMoe ?? null,
+        p.moeCacheMiB ?? null,
+        p.moeCacheCpuShare ?? null,
+        p.specType ?? '',
+        p.specDraftModel ?? '',
+        p.specDraftMax ?? null,
+        p.specDraftMin ?? null,
+        p.specDraftNgl ?? null,
+        p.specDraftUbatch ?? null,
+        p.specDraftCpuMoe === true,
+        p.cacheRamMiB ?? null,
+        p.ctxCheckpoints ?? null,
       ])
     }
 

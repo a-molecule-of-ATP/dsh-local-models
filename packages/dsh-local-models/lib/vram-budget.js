@@ -179,6 +179,13 @@ export function estimateModelVram(model, gpu = null, options = {}) {
   const kvType = model.kvType === 'f16' ? 'f16' : 'q8_0'
   const bytesPerElement = kvType === 'f16' ? 2 : 1
   const overhead = fixedOverhead(model, gpu)
+  const specTypes = String(model?.specType ?? '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => item.length > 0 && item !== 'none')
+  const usesDraftModel = specTypes.some((item) =>
+    ['draft-simple', 'draft-eagle3', 'draft-dflash', 'draft-dspark', 'draft-dflash2', 'draft-lilicorr'].includes(item),
+  ) || (specTypes.includes('draft-mtp') && typeof model?.specDraftModel === 'string' && model.specDraftModel.trim().length > 0)
   let metadata
   try {
     metadata = readGgufMetadata(model.gguf)
@@ -210,6 +217,24 @@ export function estimateModelVram(model, gpu = null, options = {}) {
   }
 
   const weightsBytes = fileBytes(model.gguf) + (model.mmproj ? fileBytes(model.mmproj) : 0)
+  const metadataArch = String(metadata.architecture ?? '')
+  const rawMeta = metadata.raw && typeof metadata.raw === 'object' ? metadata.raw : {}
+  const pickRawNumber = (...keys) => {
+    for (const key of keys) {
+      const value = rawMeta[key]
+      if (typeof value === 'number' && Number.isFinite(value)) return value
+    }
+    return null
+  }
+  const expertCount = pickRawNumber(
+    `${metadataArch}.expert_count`,
+    `${metadataArch}.expert_used_count`,
+    `${metadataArch}.num_experts`,
+    `${metadataArch}.n_experts`,
+  )
+  const draftBytes = usesDraftModel && typeof model?.specDraftModel === 'string' && model.specDraftModel.trim().length > 0
+    ? fileBytes(model.specDraftModel)
+    : 0
   const interval = Number(metadata.raw?.[`${metadata.architecture}.full_attention_interval`])
   const fullAttentionLayers = Number.isFinite(interval) && interval > 0
     ? Math.ceil((metadata.blockCount ?? 0) / interval)
@@ -263,7 +288,58 @@ export function estimateModelVram(model, gpu = null, options = {}) {
     }
   }
 
-  const runtimeMiB = overhead.driverMiB + computeMiB + overhead.visionMiB
+  // 语义化高级参数的显存/主机内存修正（gpu-process 实测总占用已包含这些开销时不再重复加减）。
+  const measuredByProcess = calibrationSource === 'gpu-process'
+  let moeOffloadMiB = 0
+  let specDraftMiB = 0
+  let moeCacheGpuMiB = 0
+  let hostMemoryMiB = 0
+  if (!measuredByProcess) {
+    const cpuMoe = model?.cpuMoe === true
+    const nCpuMoe = Number(model?.nCpuMoe) || 0
+    if (expertCount !== null && expertCount > 1 && (cpuMoe || nCpuMoe > 0)) {
+      // MoE 模型假定专家权重约占 75%（保守），cpuMoe 全卸载，nCpuMoe 按层数比例卸载；
+      // 最多只扣 85% 权重，避免估算过于乐观。
+      const blockCountForMoe = Number(metadata.blockCount) > 0 ? Number(metadata.blockCount) : 1
+      const fraction = cpuMoe ? 1 : clamp(nCpuMoe / blockCountForMoe, 0, 1)
+      const saved = Math.min(Math.round(weightsMiB * 0.75 * fraction), Math.round(weightsMiB * 0.85))
+      moeOffloadMiB = Math.max(0, saved)
+      weightsMiB = Math.max(0, weightsMiB - moeOffloadMiB)
+    }
+    if (usesDraftModel && draftBytes > 0) {
+      // 草稿模型权重 + 128 MiB 草稿计算/缓冲保守开销；草稿 KV 未单独计。
+      specDraftMiB = Math.ceil(draftBytes / MIB) + 128
+      weightsMiB += specDraftMiB
+    }
+    const moeCacheMiB = finitePositive(model?.moeCacheMiB)
+    if (moeCacheMiB !== null) {
+      const shareRaw = Number(model?.moeCacheCpuShare)
+      const share = Number.isFinite(shareRaw) ? clamp(shareRaw, 0, 1) : 0
+      moeCacheGpuMiB = Math.round(moeCacheMiB * (1 - share))
+    }
+  }
+  const runtimeMiB = overhead.driverMiB + computeMiB + overhead.visionMiB + moeCacheGpuMiB
+  const cacheRamMiB = Number(model?.cacheRamMiB)
+  if (Number.isFinite(cacheRamMiB) && cacheRamMiB > 0) hostMemoryMiB += Math.trunc(cacheRamMiB)
+  const ctxCheckpoints = Number(model?.ctxCheckpoints)
+  if (Number.isFinite(ctxCheckpoints) && ctxCheckpoints > 0) {
+    // 每个上下文检查点近似一份 KV 快照。
+    hostMemoryMiB += Math.round(Math.trunc(ctxCheckpoints) * kvMiB)
+  }
+  const semanticParts = []
+  if (specDraftMiB > 0) semanticParts.push(`草稿模型 +${specDraftMiB} MiB`)
+  if (usesDraftModel && draftBytes <= 0) semanticParts.push('草稿模型文件缺失/未计显存')
+  if (moeOffloadMiB > 0) semanticParts.push(`MoE 卸载 -${moeOffloadMiB} MiB`)
+  if ((model?.cpuMoe === true || (Number(model?.nCpuMoe) || 0) > 0) && (expertCount === null || expertCount <= 1)) {
+    semanticParts.push('MoE 卸载未计入：GGUF 未声明 expert_count')
+  }
+  if (moeCacheGpuMiB > 0) semanticParts.push(`MoE GPU 缓存 +${moeCacheGpuMiB} MiB`)
+  if (hostMemoryMiB > 0) semanticParts.push(`主机内存 ${hostMemoryMiB} MiB（不计入显存）`)
+  if (cacheRamMiB === -1) semanticParts.push('cacheRamMiB=-1 不限制未计入主机内存')
+  if (measuredByProcess && (specDraftMiB > 0 || moeOffloadMiB > 0 || moeCacheGpuMiB > 0)) {
+    semanticParts.push('进程实测已包含语义参数开销')
+  }
+  const semanticNote = semanticParts.length > 0 ? semanticParts.join(' · ') : null
   const safetyMiB = overhead.safetyMiB
   const fixedMiB = weightsMiB + runtimeMiB + safetyMiB
   const estimatedMiB = fixedMiB + kvMiB
@@ -338,6 +414,11 @@ export function estimateModelVram(model, gpu = null, options = {}) {
     confidence: calibrated ? 'calibrated' : metadata.blockCount && headCountKv && headDim ? 'high' : 'low',
     hardware: hardwareSummary(gpu, overhead.backend),
     architectureNote,
+    specDraftMiB,
+    moeOffloadMiB,
+    moeCacheMiB: moeCacheGpuMiB,
+    hostMemoryMiB,
+    ...(semanticNote ? { semanticNote } : {}),
     ...(note ? { note } : {}),
   }
 }

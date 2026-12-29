@@ -391,3 +391,48 @@ test('estimateModelVram：空闲显存为 null/空串时视为未知，不 coerc
   assert.equal(zero.freeMiB, 0, '真正为 0 的空闲仍按 0 正常判定')
   assert.equal(zero.fits, false)
 })
+
+test('estimateModelVram：语义化参数计入显存/主机内存（草稿模型、MoE 卸载、MoE 缓存、cache-ram/checkpoints）', (t) => {
+  const dir = tempDir(t)
+  const gguf = path.join(dir, 'moe.gguf')
+  const draft = path.join(dir, 'draft.gguf')
+  writeGguf(gguf, [
+    metaString('general.architecture', 'qwen3moe'),
+    metaU32('qwen3moe.block_count', 32),
+    metaU32('qwen3moe.attention.head_count_kv', 4),
+    metaU32('qwen3moe.attention.key_length', 128),
+    metaU32('qwen3moe.attention.value_length', 128),
+    metaU32('qwen3moe.expert_count', 8),
+  ], 4000 * MIB)
+  fs.writeFileSync(draft, Buffer.alloc(100 * MIB))
+  const gpu = { totalMiB: 24576, freeMiB: 10000 }
+  const base = { id: 'moe', gguf, mmproj: null, vision: false, contextWindow: 32768, kvType: 'q8_0', parallel: 1, flashAttention: 'on' }
+
+  const withCpuMoe = estimateModelVram({ ...base, cpuMoe: true }, gpu)
+  assert.equal(withCpuMoe.moeOffloadMiB, 3000, 'cpuMoe 保守按主权重 75% 省显存')
+  assert.equal(withCpuMoe.weightsMiB, 1000)
+  assert.match(withCpuMoe.semanticNote, /MoE 卸载 -3000 MiB/)
+
+  const withPartial = estimateModelVram({ ...base, nCpuMoe: 8 }, gpu)
+  assert.equal(withPartial.moeOffloadMiB, 750, 'nCpuMoe 按 block_count 比例卸载')
+  assert.equal(withPartial.weightsMiB, 3250)
+
+  const withSpec = estimateModelVram({
+    ...base,
+    specType: 'draft-dflash',
+    specDraftModel: draft,
+    moeCacheMiB: 1024,
+    moeCacheCpuShare: 0.25,
+    cacheRamMiB: 4096,
+    ctxCheckpoints: 2,
+  }, gpu)
+  assert.equal(withSpec.specDraftMiB, 228, '草稿模型权重 100 + 128 MiB 保守缓冲')
+  assert.equal(withSpec.weightsMiB, 4228)
+  assert.equal(withSpec.moeCacheMiB, 768, 'MoE GPU 缓存按 (1 - cpuShare) 计')
+  assert.equal(withSpec.runtimeMiB, 224 + 560 + 768)
+  const kv = withSpec.kvMiB
+  assert.equal(withSpec.hostMemoryMiB, 4096 + kv * 2, 'cache-ram + 每检查点一份 KV 快照')
+  assert.match(withSpec.semanticNote, /草稿模型 \+228 MiB/)
+  assert.match(withSpec.semanticNote, /主机内存/)
+  assert.equal(withSpec.estimatedMiB, 4228 + kv + (224 + 560 + 768) + withSpec.safetyMiB)
+})

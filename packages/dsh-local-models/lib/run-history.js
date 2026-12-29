@@ -23,6 +23,10 @@ function normalizeParams(raw) {
   const parallel = finiteOrNull(source.parallel)
   const ngl = finiteOrNull(source.ngl)
   const maxTokens = finiteOrNull(source.maxTokens)
+  const intOrNull = (value) => {
+    const num = finiteOrNull(value)
+    return num === null ? null : Math.trunc(num)
+  }
   return {
     contextWindow: contextWindow === null ? null : Math.trunc(contextWindow),
     maxTokens: maxTokens === null ? null : Math.trunc(maxTokens),
@@ -33,6 +37,19 @@ function normalizeParams(raw) {
     ngl: ngl === null ? null : Math.trunc(ngl),
     vision: source.vision === true,
     extraArgs: Array.isArray(source.extraArgs) ? source.extraArgs.map((item) => String(item)).slice(0, 32) : [],
+    cpuMoe: source.cpuMoe === true,
+    nCpuMoe: intOrNull(source.nCpuMoe),
+    moeCacheMiB: intOrNull(source.moeCacheMiB),
+    moeCacheCpuShare: finiteOrNull(source.moeCacheCpuShare),
+    specType: typeof source.specType === 'string' ? source.specType : '',
+    specDraftModel: typeof source.specDraftModel === 'string' ? source.specDraftModel : '',
+    specDraftMax: intOrNull(source.specDraftMax),
+    specDraftMin: intOrNull(source.specDraftMin),
+    specDraftNgl: intOrNull(source.specDraftNgl),
+    specDraftUbatch: intOrNull(source.specDraftUbatch),
+    specDraftCpuMoe: source.specDraftCpuMoe === true,
+    cacheRamMiB: intOrNull(source.cacheRamMiB),
+    ctxCheckpoints: intOrNull(source.ctxCheckpoints),
   }
 }
 
@@ -345,6 +362,19 @@ export function runParamsOf(model) {
     ngl: model.ngl ?? 99,
     vision: model.vision === true,
     extraArgs: model.extraArgs,
+    cpuMoe: model.cpuMoe === true,
+    nCpuMoe: model.nCpuMoe,
+    moeCacheMiB: model.moeCacheMiB,
+    moeCacheCpuShare: model.moeCacheCpuShare,
+    specType: model.specType,
+    specDraftModel: model.specDraftModel,
+    specDraftMax: model.specDraftMax,
+    specDraftMin: model.specDraftMin,
+    specDraftNgl: model.specDraftNgl,
+    specDraftUbatch: model.specDraftUbatch,
+    specDraftCpuMoe: model.specDraftCpuMoe === true,
+    cacheRamMiB: model.cacheRamMiB,
+    ctxCheckpoints: model.ctxCheckpoints,
   })
 }
 
