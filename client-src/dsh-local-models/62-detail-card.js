@@ -116,14 +116,36 @@
       }
       const ctxBelowMaxTokens = draftValue !== null && model.maxTokens !== null && draftValue !== null && draftValue <= model.maxTokens + 1024
       // 拖动/悬停时按未保存的上下文实时折算预算：权重与计算/运行/安全余量不变，KV 按每 token 成本线性缩放。
+      const curveIntercept = finiteNumber(budgetInfo && budgetInfo.curveInterceptMiB)
+      const curveSlopePer1k = finiteNumber(budgetInfo && budgetInfo.curveSlopeMiBPer1k)
       const previewBudget = (() => {
-        if (!budgetInfo || budgetInfo.running === true || kvPerToken === null || draftValue === null) return budgetInfo
+        if (!budgetInfo || budgetInfo.running === true || draftValue === null) return budgetInfo
         if (budgetInfo.freeMiB === null || budgetInfo.freeMiB === undefined) return budgetInfo
-        const kvMiB = Math.ceil(kvPerToken * draftValue)
+        const freeMiB = budgetInfo.freeMiB
         const weightsMiB = finiteNumber(budgetInfo.weightsMiB) ?? 0
+        // 有实测曲线时按曲线口径折算，与后端预算条、推荐值保持一致，
+        // 避免拖动档位又跳回静态估算、出现「推荐能用却报超预算」的自相矛盾。
+        if (curveIntercept !== null && curveSlopePer1k !== null && curveSlopePer1k > 0) {
+          const estimatedMiB = Math.round(curveIntercept + (curveSlopePer1k / 1024) * draftValue)
+          const kvMiB = Math.max(0, estimatedMiB - weightsMiB - baseRuntimeMiB - baseSafetyMiB)
+          const fits = estimatedMiB <= freeMiB
+          const headroomMiB = freeMiB - estimatedMiB
+          return {
+            ...budgetInfo,
+            kvMiB,
+            estimatedMiB,
+            fits,
+            strictFits: fits,
+            headroomMiB,
+            toleranceMiB: 0,
+            note: fits ? undefined : '预计超出空闲显存 ' + Math.abs(headroomMiB) + ' MiB（按实测曲线）',
+            suggestedContextWindow: fits ? null : budgetInfo.suggestedContextWindow,
+          }
+        }
+        if (kvPerToken === null) return budgetInfo
+        const kvMiB = Math.ceil(kvPerToken * draftValue)
         const tolerance = finiteNumber(budgetInfo.toleranceMiB) ?? 0
         const estimatedMiB = weightsMiB + kvMiB + baseRuntimeMiB + baseSafetyMiB
-        const freeMiB = budgetInfo.freeMiB
         const fits = estimatedMiB <= freeMiB + tolerance
         const headroomMiB = freeMiB - estimatedMiB
         return {

@@ -33,7 +33,7 @@ export async function stopOtherModels(supervisor, exceptId) {
 
 // 实测曲线覆盖：若该模型有一键实测固化成果，用「曲线 + 当前实时空闲」预测推荐最大档，
 // 使面板推荐随显存变化自动重算、无需重测；无成果则返回空对象，预算完全走原有静态估算。
-function probeBudgetOverlay(model, probeResults, caps, basis) {
+export function probeBudgetOverlay(model, probeResults, caps, basis, base) {
   if (!probeResults || typeof probeResults !== 'object') return {}
   const record = probeResults[probeResultsKey(model)]
   if (!record || !record.curve) return {}
@@ -51,8 +51,37 @@ function probeBudgetOverlay(model, probeResults, caps, basis) {
     },
     predictedMaxContext: predicted,
   }
-  const predictedNow = predictContextMiB(record.curve, model.contextWindow)
-  if (predictedNow !== null) overlay.predictedContextMiB = predictedNow
+  const curve = record.curve
+  // 下发曲线参数，供前端拖动滑轨时按曲线口径实时折算预算（消除静态估算与实测推荐的矛盾）。
+  if (curve.kind === 'linear') {
+    overlay.curveInterceptMiB = curve.interceptMiB
+    overlay.curveSlopeMiBPer1k = curve.slopeMiBPer1k
+  }
+  const predictedNow = predictContextMiB(curve, model.contextWindow)
+  if (predictedNow !== null) {
+    overlay.predictedContextMiB = predictedNow
+    // 预算条改用实测曲线口径：静态估算的固定开销与每 token KV 成本都是近似，
+    // 曲线直接采自 llama-server 真实起停，用它判定「装不装得下」才与「推荐最大」自洽，
+    // 不再出现「实测推荐能用、预算条却报超预算」的自相矛盾。
+    if (Number.isFinite(free) && base && Number.isFinite(Number(base.weightsMiB))) {
+      const weights = Math.round(Number(base.weightsMiB))
+      const runtime = Math.round(Number(base.runtimeMiB) || 0)
+      const safety = Math.round(Number(base.safetyMiB) || 0)
+      const kvCurve = Math.max(0, Math.round(predictedNow) - weights - runtime - safety)
+      const est = weights + kvCurve + runtime + safety
+      const fits = est <= free
+      const headroom = free - est
+      overlay.measuredByCurve = true
+      overlay.estimatedMiB = est
+      overlay.kvMiB = kvCurve
+      overlay.fits = fits
+      overlay.strictFits = fits
+      overlay.headroomMiB = headroom
+      overlay.toleranceMiB = 0
+      overlay.note = fits ? undefined : '预计超出空闲显存 ' + Math.abs(headroom) + ' MiB（按实测曲线）'
+      if (fits) overlay.suggestedContextWindow = null
+    }
+  }
   // 仅在能预测出档位时才覆盖 fitContextWindow（前端「推荐最大」取数处），不动 suggestedContextWindow。
   if (predicted) overlay.fitContextWindow = predicted
   return overlay
@@ -191,12 +220,15 @@ export function createManager({ ctx, getConfig, log, supervisor, engineManager, 
                 totalMiB: gpu?.totalMiB ?? null,
                 note: '模型运行中，显存由 llama-server 实际占用；停止后再按实时空闲估算启动预算。',
               }
-            : {
-                ...estimateModelVram(model, basis.gpu, { calibration }),
-                ...probeBudgetOverlay(model, probeResults, caps, basis),
-                basisFreeMiB: basis.basisFreeMiB,
-                liveFreeMiB: basis.liveFreeMiB,
-              }
+            : (() => {
+                const base = estimateModelVram(model, basis.gpu, { calibration })
+                return {
+                  ...base,
+                  ...probeBudgetOverlay(model, probeResults, caps, basis, base),
+                  basisFreeMiB: basis.basisFreeMiB,
+                  liveFreeMiB: basis.liveFreeMiB,
+                }
+              })()
           return {
             ...model,
             mmprojExists: fileExists(model.mmproj),

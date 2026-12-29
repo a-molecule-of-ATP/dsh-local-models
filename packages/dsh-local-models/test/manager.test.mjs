@@ -5,7 +5,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { loadLib, makeTempDir, removeDir } from './helpers.mjs'
 
-const { createManager } = await loadLib('manager.js')
+const { createManager, probeBudgetOverlay } = await loadLib('manager.js')
+const { probeResultsKey } = await loadLib('probe-results.js')
 const { ERROR_CODES } = await loadLib('error-codes.js')
 const { logPath, loadConfig } = await loadLib('store.js')
 
@@ -209,4 +210,50 @@ test('createManager：引擎任务、stop、inspect/import 前置校验均走注
   } finally {
     env.cleanup()
   }
+})
+
+// 曲线口径覆盖：预算条在有实测曲线时改用曲线预测，消除「推荐能用却报超预算」的自相矛盾。
+test('probeBudgetOverlay：曲线预测装得下时预算条走曲线口径、不再误报超预算', () => {
+  const model = { id: 'm1', gguf: 'C:/fake/m1.gguf', contextWindow: 32768, kvType: 'q8_0', parallel: 1, flashAttention: 'on', fit: false, ngl: 99, extraArgs: [] }
+  // 线性曲线：MiB = 5000 + 70/1k × ctx。32768 档预测 = 5000 + 70×32 = 7240 MiB。
+  const curve = { kind: 'linear', pointCount: 4, maxFeasibleContext: 32768, anchorContext: 32768, anchorMiB: 7240, interceptMiB: 5000, slopeMiBPer1k: 70, r2: 0.99, points: [] }
+  const record = { curve, nativeContext: null, maxFeasibleContext: 32768, updatedAt: '2026-12-29T00:00:00.000Z' }
+  const probeResults = { [probeResultsKey(model)]: record }
+  const caps = { nativeContextLength: 131072 }
+  const base = { weightsMiB: 4315, runtimeMiB: 709, safetyMiB: 652, kvMiB: 2304, estimatedMiB: 7980, fits: false, suggestedContextWindow: 24576 }
+  // 空闲 7899：静态估算 7980 会误报超 81 MiB；曲线口径 7240 应判可容纳。
+  const overlay = probeBudgetOverlay(model, probeResults, caps, { basisFreeMiB: 7899 }, base)
+  assert.equal(overlay.measuredByCurve, true)
+  assert.equal(overlay.estimatedMiB, 7240)
+  assert.equal(overlay.kvMiB, 1564, 'KV 用曲线残差反推，分段之和等于曲线总值')
+  assert.equal(overlay.fits, true)
+  assert.equal(overlay.strictFits, true)
+  assert.equal(overlay.headroomMiB, 659)
+  assert.equal(overlay.note, undefined, '曲线判定装得下时不再显示超预算红字')
+  assert.equal(overlay.suggestedContextWindow, null)
+  assert.equal(overlay.curveInterceptMiB, 5000)
+  assert.equal(overlay.curveSlopeMiBPer1k, 70)
+  assert.equal(overlay.fitContextWindow, 32768, '推荐最大档取曲线外推与实测上界的较小者')
+})
+
+test('probeBudgetOverlay：曲线预测仍超空闲时按曲线红字提示', () => {
+  const model = { id: 'm1', gguf: 'C:/fake/m1.gguf', contextWindow: 32768, kvType: 'q8_0', parallel: 1, flashAttention: 'on', fit: false, ngl: 99, extraArgs: [] }
+  const curve = { kind: 'linear', pointCount: 4, maxFeasibleContext: 32768, anchorContext: 32768, anchorMiB: 7240, interceptMiB: 5000, slopeMiBPer1k: 70, r2: 0.99, points: [] }
+  const record = { curve, nativeContext: null, maxFeasibleContext: 32768, updatedAt: '2026-12-29T00:00:00.000Z' }
+  const probeResults = { [probeResultsKey(model)]: record }
+  const caps = { nativeContextLength: 131072 }
+  const base = { weightsMiB: 4315, runtimeMiB: 709, safetyMiB: 652, kvMiB: 2304, estimatedMiB: 7980, fits: false, suggestedContextWindow: 24576 }
+  // 空闲降到 7000：曲线口径 7240 仍超 240 MiB，应给出曲线红字。
+  const overlay = probeBudgetOverlay(model, probeResults, caps, { basisFreeMiB: 7000 }, base)
+  assert.equal(overlay.measuredByCurve, true)
+  assert.equal(overlay.estimatedMiB, 7240)
+  assert.equal(overlay.fits, false)
+  assert.equal(overlay.headroomMiB, -240)
+  assert.match(overlay.note, /预计超出空闲显存 240 MiB（按实测曲线）/)
+})
+
+test('probeBudgetOverlay：无曲线记录时返回空覆盖，预算完全走静态估算', () => {
+  const model = { id: 'm1', gguf: 'C:/fake/m1.gguf', contextWindow: 32768 }
+  const overlay = probeBudgetOverlay(model, {}, { nativeContextLength: 131072 }, { basisFreeMiB: 7899 }, { weightsMiB: 4315, runtimeMiB: 709, safetyMiB: 652 })
+  assert.deepEqual(overlay, {})
 })
